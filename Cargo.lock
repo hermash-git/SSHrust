@@ -4423,6 +4423,7 @@ dependencies = [
  "sshrust-core",
  "sshrust-terminal",
  "tokio",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -4444,6 +4445,7 @@ dependencies = [
  "iced",
  "sshrust-core",
  "tokio",
+ "ttf-parser",
 ]
 
 [[package]]

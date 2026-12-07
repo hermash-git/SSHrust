@@ -17,6 +17,7 @@ sshrust-terminal.workspace = true
 # Utilisés par les exemples seulement (étape 2b) ; passeront en dépendances à l'étape 3.
 sshrust-core.workspace = true
 tokio = { workspace = true, features = ["macros", "sync"] }
+ttf-parser.workspace = true
 
 [lints]
 workspace = true

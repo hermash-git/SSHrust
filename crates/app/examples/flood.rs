@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use iced::widget::canvas::{self, Canvas, Geometry};
 use iced::{Element, Length, Rectangle, Renderer, Size, Subscription, Task, mouse, window};
+use sshrust_app::fonts;
 use sshrust_app::theme::Theme;
 use sshrust_terminal::{CellMetrics, Engine, Screen, TerminalView, testdata};
 
@@ -42,7 +43,7 @@ fn boot() -> (Flood, Task<Message>) {
         .nth(1)
         .and_then(|a| a.parse().ok())
         .unwrap_or(20);
-    let metrics = CellMetrics::default();
+    let metrics = fonts::terminal_metrics(14.0);
     let (cols, rows) = metrics.grid_size(WINDOW);
     let engine = Engine::new(cols, rows, Theme::dark().terminal_palette());
     let screen = engine.snapshot();
@@ -134,7 +135,7 @@ fn stats(samples: &[Duration]) -> String {
 
 fn view(app: &Flood) -> Element<'_, Message> {
     Canvas::new(Timed {
-        view: TerminalView::new(&app.screen, app.metrics),
+        view: TerminalView::new(&app.screen, app.metrics).font(fonts::MONO),
         times: &app.draw_times,
     })
     .width(Length::Fill)
@@ -185,8 +186,12 @@ impl canvas::Program<Message> for Timed<'_> {
 }
 
 fn main() -> iced::Result {
-    iced::application(boot, update, view)
-        .subscription(subscription)
+    let app = fonts::ALL
+        .into_iter()
+        .fold(iced::application(boot, update, view), |app, font| {
+            app.font(font)
+        });
+    app.subscription(subscription)
         .title(title)
         .window_size(WINDOW)
         .run()

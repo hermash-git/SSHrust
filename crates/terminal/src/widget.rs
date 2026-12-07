@@ -25,8 +25,7 @@ pub struct CellMetrics {
 }
 
 impl Default for CellMetrics {
-    /// Valeurs provisoires (police mono système, 14 px) : la police mono sera embarquée
-    /// et mesurée à l'étape 3.
+    /// Valeurs de repli (JetBrains Mono 14 px) quand aucune police n'est mesurée.
     fn default() -> Self {
         Self {
             width: 8.4,
@@ -37,6 +36,24 @@ impl Default for CellMetrics {
 }
 
 impl CellMetrics {
+    /// Mesure une police monospace (TTF/OTF) pour une taille en pixels.
+    ///
+    /// Largeur = avance du glyphe « M » ; hauteur = ascendante − descendante + interligne,
+    /// arrondie au pixel pour que les fonds de lignes successives se touchent sans liseré.
+    /// `None` si le fichier n'est pas une police lisible.
+    pub fn from_font(data: &[u8], font_size: f32) -> Option<Self> {
+        let face = ttf_parser::Face::parse(data, 0).ok()?;
+        let scale = font_size / f32::from(face.units_per_em());
+        let advance = face.glyph_hor_advance(face.glyph_index('M')?)?;
+        let line =
+            f32::from(face.ascender()) - f32::from(face.descender()) + f32::from(face.line_gap());
+        Some(Self {
+            width: f32::from(advance) * scale,
+            height: (line * scale).round(),
+            font_size,
+        })
+    }
+
     /// Nombre de colonnes et de lignes qui tiennent dans `size` (minimum 1 × 1).
     pub fn grid_size(&self, size: Size) -> (usize, usize) {
         let cols = (size.width / self.width).floor().max(1.0) as usize;
@@ -94,6 +111,12 @@ impl<'a, Message> TerminalView<'a, Message> {
             font: Font::MONOSPACE,
             on_event: None,
         }
+    }
+
+    /// Police du terminal (monospace ; la même que celle mesurée par [`CellMetrics`]).
+    pub fn font(mut self, font: Font) -> Self {
+        self.font = font;
+        self
     }
 
     /// Active la souris : chaque interaction est transformée en message par `f`.

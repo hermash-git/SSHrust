@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 alacritty_terminal.workspace = true
 iced.workspace = true
+ttf-parser.workspace = true
 
 [dev-dependencies]
 sshrust-core.workspace = true
