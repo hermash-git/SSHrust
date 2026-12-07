@@ -2,13 +2,14 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::client;
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use zeroize::Zeroizing;
 
+use crate::known_hosts::{self, HostKeyStatus, KnownHosts};
 use crate::shell::Shell;
 use crate::{Error, Result};
 
@@ -19,14 +20,22 @@ pub const KEEPALIVE_MAX: usize = 3;
 /// Délai maximal d'établissement d'une connexion (TCP + échange de clés).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Comment juger la clé présentée par le serveur. Jamais d'acceptation silencieuse.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum HostKeyPolicy {
+    /// Empreinte attendue exacte (`SHA256:…`, format de `ssh-keygen -lf`) : tests, CLI.
+    Fingerprint(String),
+    /// Fichiers `known_hosts` : inconnue ou modifiée = erreur explicite.
+    KnownHosts(KnownHosts),
+}
+
 /// Serveur à joindre.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Target {
     pub host: String,
     pub port: u16,
     pub user: String,
-    /// Empreinte attendue de la clé d'hôte, format `SHA256:…` (celui de `ssh-keygen -lf`).
-    pub host_fingerprint: String,
+    pub host_key: HostKeyPolicy,
 }
 
 /// Méthode d'authentification. Les secrets s'effacent de la mémoire à la destruction.
@@ -114,19 +123,18 @@ fn config() -> Arc<client::Config> {
     })
 }
 
-/// Transport + échange de clés + vérification d'empreinte, commun à toutes les méthodes.
+/// Transport + échange de clés + vérification de la clé d'hôte, commun à toutes les méthodes.
 async fn open_transport(target: &Target) -> Result<client::Handle<Client>> {
-    connect_checked(&target.host, target.port, &target.host_fingerprint).await
+    let check = Check::Policy(target.host_key.clone());
+    connect_with(&target.host, target.port, check).await
 }
 
-async fn connect_checked(
-    host: &str,
-    port: u16,
-    expected_fingerprint: &str,
-) -> Result<client::Handle<Client>> {
+async fn connect_with(host: &str, port: u16, check: Check) -> Result<client::Handle<Client>> {
     let addr = format!("{host}:{port}");
     let client = Client {
-        expected_fingerprint: expected_fingerprint.to_owned(),
+        host: host.to_owned(),
+        port,
+        check,
     };
     let connect = client::connect(config(), (host, port), client);
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
@@ -136,14 +144,22 @@ async fn connect_checked(
     }
 }
 
-/// Lit l'empreinte SHA256 de la clé d'hôte SANS l'accepter ni s'authentifier : l'échange de
-/// clés s'arrête dès la vérification (une empreinte attendue vide ne correspond jamais).
-pub async fn probe_fingerprint(host: &str, port: u16) -> Result<String> {
-    match connect_checked(host, port, "").await {
-        Err(Error::HostKeyMismatch { actual, .. }) => Ok(actual),
-        Err(other) => Err(other),
-        Ok(_) => unreachable!("une empreinte attendue vide est toujours refusée"),
+/// Lit la clé d'hôte SANS l'accepter ni s'authentifier : le gestionnaire mémorise la clé puis
+/// la REFUSE, ce qui interrompt l'échange de clés.
+pub async fn probe_host_key(host: &str, port: u16) -> Result<PublicKey> {
+    let seen = Arc::new(Mutex::new(None));
+    let result = connect_with(host, port, Check::Probe(seen.clone())).await;
+    let key = seen.lock().ok().and_then(|mut k| k.take());
+    match (result, key) {
+        (_, Some(key)) => Ok(key),
+        (Err(error), None) => Err(error),
+        (Ok(_), None) => unreachable!("une sonde refuse toujours la clé"),
     }
+}
+
+/// Empreinte SHA256 de la clé d'hôte (voir [`probe_host_key`]).
+pub async fn probe_fingerprint(host: &str, port: u16) -> Result<String> {
+    Ok(known_hosts::fingerprint(&probe_host_key(host, port).await?))
 }
 
 /// Indique si la clé privée est protégée par une passphrase (sans rien demander).
@@ -198,9 +214,18 @@ pub(crate) fn verify_fingerprint(expected: &str, actual: &str) -> Result<()> {
     }
 }
 
+/// Ce que le gestionnaire fait de la clé présentée.
+enum Check {
+    Policy(HostKeyPolicy),
+    /// Mémorise la clé et la refuse (lecture sans connexion).
+    Probe(Arc<Mutex<Option<PublicKey>>>),
+}
+
 /// Gestionnaire russh : ne sert qu'à vérifier la clé d'hôte.
 struct Client {
-    expected_fingerprint: String,
+    host: String,
+    port: u16,
+    check: Check,
 }
 
 impl client::Handler for Client {
@@ -209,10 +234,39 @@ impl client::Handler for Client {
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool> {
         // Certificat d'hôte : pas d'autorité de certification gérée, on vérifie la clé
         // publique certifiée comme une clé ordinaire.
-        let actual = key.public_key().fingerprint(HashAlg::Sha256).to_string();
-        // Renvoyer une erreur (et non `Ok(false)`) permet de remonter l'empreinte reçue.
-        verify_fingerprint(&self.expected_fingerprint, &actual)?;
-        Ok(true)
+        let key = key.public_key();
+        let fingerprint = known_hosts::fingerprint(&key);
+        // Une erreur (plutôt que `Ok(false)`) remonte un diagnostic précis à l'appelant.
+        match &self.check {
+            Check::Probe(seen) => {
+                if let Ok(mut seen) = seen.lock() {
+                    *seen = Some(key);
+                }
+                Ok(false)
+            }
+            Check::Policy(HostKeyPolicy::Fingerprint(expected)) => {
+                verify_fingerprint(expected, &fingerprint)?;
+                Ok(true)
+            }
+            Check::Policy(HostKeyPolicy::KnownHosts(known)) => {
+                match known.check(&self.host, self.port, &key)? {
+                    HostKeyStatus::Known => Ok(true),
+                    HostKeyStatus::Unknown { other_types } => Err(Error::UnknownHostKey {
+                        host: self.host.clone(),
+                        port: self.port,
+                        fingerprint,
+                        key_type: known_hosts::key_type(&key),
+                        other_types,
+                    }),
+                    HostKeyStatus::Changed { file } => Err(Error::HostKeyChanged {
+                        host: self.host.clone(),
+                        port: self.port,
+                        fingerprint,
+                        file,
+                    }),
+                }
+            }
+        }
     }
 }
 

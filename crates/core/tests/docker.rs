@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sshrust_core::{
-    Auth, Error, Session, ShellEvent, Target, Zeroizing, key_needs_passphrase, probe_fingerprint,
+    Auth, Error, HostKeyPolicy, KnownHosts, Session, ShellEvent, Target, Zeroizing,
+    key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
 
 const PASSWORD: &str = "sshrust-test";
@@ -25,7 +26,7 @@ fn target() -> Target {
         host: "127.0.0.1".into(),
         port: 2222,
         user: "test".into(),
-        host_fingerprint: fingerprint(),
+        host_key: HostKeyPolicy::Fingerprint(fingerprint()),
     }
 }
 
@@ -129,7 +130,8 @@ async fn wrong_password_is_rejected() {
 #[ignore = "nécessite le conteneur Docker"]
 async fn wrong_fingerprint_blocks_and_reports_real_one() {
     let mut target = target();
-    let real = std::mem::replace(&mut target.host_fingerprint, "SHA256:bad".into());
+    let real = fingerprint();
+    target.host_key = HostKeyPolicy::Fingerprint("SHA256:bad".into());
     let err = Session::connect(&target, &password(PASSWORD))
         .await
         .err()
@@ -189,4 +191,82 @@ async fn detects_encrypted_test_key() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/test_key");
     assert!(key_needs_passphrase(&path).unwrap());
     assert!(key_needs_passphrase(&path.with_file_name("absente")).is_err());
+}
+
+/// Dossier temporaire unique pour les fichiers known_hosts de test.
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("sshrust-kh-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn known_hosts_flow_unknown_then_known() {
+    let dir = temp_dir("flow");
+    let own = dir.join("known_hosts");
+    let _ = std::fs::remove_file(&own);
+    let known = KnownHosts::new(&own, vec![dir.join("absent")]);
+    let mut target = target();
+    target.host_key = HostKeyPolicy::KnownHosts(known.clone());
+
+    // 1. Inconnue : erreur explicite avec l'empreinte complète, aucune authentification.
+    let err = Session::connect(&target, &password(PASSWORD))
+        .await
+        .err()
+        .unwrap();
+    match &err {
+        Error::UnknownHostKey {
+            fingerprint: fp,
+            key_type,
+            other_types,
+            ..
+        } => {
+            assert_eq!(*fp, fingerprint());
+            assert_eq!(key_type, "ssh-ed25519");
+            assert!(!other_types);
+        }
+        other => panic!("erreur inattendue : {other}"),
+    }
+
+    // 2. L'utilisateur accepte : la clé lue par la sonde est apprise, puis la connexion passe.
+    let key = probe_host_key("127.0.0.1", 2222).await.unwrap();
+    known.learn("127.0.0.1", 2222, &key).unwrap();
+    let session = Session::connect(&target, &password(PASSWORD))
+        .await
+        .expect("connue");
+    session.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn known_hosts_changed_key_blocks() {
+    let dir = temp_dir("changed");
+    let openssh = dir.join("openssh_known_hosts");
+    // Une autre clé Ed25519 enregistrée pour le même hôte et port.
+    std::fs::write(
+        &openssh,
+        "[127.0.0.1]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ\n",
+    )
+    .unwrap();
+    let mut target = target();
+    target.host_key = HostKeyPolicy::KnownHosts(KnownHosts::new(
+        dir.join("own_absent"),
+        vec![openssh.clone()],
+    ));
+    let err = Session::connect(&target, &password(PASSWORD))
+        .await
+        .err()
+        .unwrap();
+    match err {
+        Error::HostKeyChanged {
+            file,
+            fingerprint: fp,
+            ..
+        } => {
+            assert_eq!(file, openssh);
+            assert_eq!(fp, fingerprint());
+        }
+        other => panic!("erreur inattendue : {other}"),
+    }
 }

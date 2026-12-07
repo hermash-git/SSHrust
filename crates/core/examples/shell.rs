@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crossterm::terminal;
-use sshrust_core::{Auth, Session, ShellEvent, Target, Zeroizing};
+use sshrust_core::{Auth, HostKeyPolicy, Session, ShellEvent, Target, Zeroizing};
 use tokio::sync::mpsc;
 
 const USAGE: &str = "usage : shell <SHA256:…> [--key CHEMIN] [--user U] [--host H] [--port P]";
@@ -41,7 +41,7 @@ fn parse_args() -> Result<(Target, Auth), String> {
         host: "127.0.0.1".into(),
         port: 2222,
         user: "test".into(),
-        host_fingerprint: fingerprint,
+        host_key: HostKeyPolicy::Fingerprint(fingerprint),
     };
     let mut key = None;
     while let Some(flag) = args.next() {

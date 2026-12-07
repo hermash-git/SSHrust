@@ -7,7 +7,7 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
-use sshrust_core::{Host, HostAuth, HostStore, Zeroizing};
+use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::form::{FormAction, FormMessage, HostForm};
@@ -181,14 +181,6 @@ impl App {
         let Some(host) = self.host(host_id).cloned() else {
             return Task::none();
         };
-        if host.target().is_none() {
-            self.error(format!(
-                "« {} » : empreinte du serveur non approuvée. Ouvrez « Modifier » puis \
-                 « Tester la connexion ».",
-                host.name
-            ));
-            return Task::none();
-        }
         let kind = match &host.auth {
             HostAuth::Password => Some(SecretKind::Password),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
@@ -224,9 +216,10 @@ impl App {
     }
 
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) {
-        let Some(target) = host.target() else {
+        let Some(paths) = &self.paths else {
             return;
         };
+        let target = host.target(HostKeyPolicy::KnownHosts(paths.known_hosts()));
         let key = match &host.auth {
             HostAuth::Key { path } => Some(path.clone()),
             _ => None,

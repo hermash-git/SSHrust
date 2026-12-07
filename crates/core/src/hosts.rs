@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Target;
+use crate::{HostKeyPolicy, Target};
 
 /// Version du format de `hosts.toml`.
 pub const FORMAT_VERSION: u32 = 1;
@@ -33,7 +33,9 @@ pub struct Host {
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// Empreinte SHA256 approuvée explicitement par l'utilisateur.
+    /// ANCIEN (étape 4) : empreinte approuvée avant l'arrivée de `known_hosts`. Elle n'est
+    /// plus écrite ; à la première connexion qui correspond, la clé est ajoutée à
+    /// `known_hosts` et ce champ est effacé (voir `docs/securite.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,
     /// Dernière connexion réussie (secondes depuis l'époque Unix).
@@ -51,14 +53,14 @@ impl Host {
         format!("{}@{}:{}", self.user, self.address, self.port)
     }
 
-    /// Cible de connexion, seulement si une empreinte a été approuvée.
-    pub fn target(&self) -> Option<Target> {
-        Some(Target {
+    /// Cible de connexion, avec la politique de vérification de la clé d'hôte.
+    pub fn target(&self, host_key: HostKeyPolicy) -> Target {
+        Target {
             host: self.address.clone(),
             port: self.port,
             user: self.user.clone(),
-            host_fingerprint: self.fingerprint.clone()?,
-        })
+            host_key,
+        }
     }
 
     /// Vrai si le nom ou l'adresse contient `query` (sans tenir compte de la casse).
@@ -486,15 +488,13 @@ pub(crate) mod tests {
 
     #[test]
     fn search_and_target() {
-        let mut h = host("Prod Web");
+        let h = host("Prod Web");
         assert!(h.matches("prod") && h.matches("127.0") && h.matches(" "));
         assert!(!h.matches("staging"));
         assert_eq!(h.label(), "test@127.0.0.1:2222");
-        assert_eq!(h.target().unwrap().host_fingerprint, "SHA256:abc");
-        h.fingerprint = None;
-        assert!(
-            h.target().is_none(),
-            "pas de connexion sans empreinte approuvée"
-        );
+        let policy = HostKeyPolicy::Fingerprint("SHA256:abc".into());
+        let target = h.target(policy.clone());
+        assert_eq!((target.host.as_str(), target.port), ("127.0.0.1", 2222));
+        assert_eq!(target.host_key, policy);
     }
 }

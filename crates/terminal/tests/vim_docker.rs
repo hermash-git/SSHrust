@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
-use sshrust_core::{Auth, Session, Shell, ShellEvent, Target, Zeroizing};
+use sshrust_core::{Auth, HostKeyPolicy, Session, Shell, ShellEvent, Target, Zeroizing};
 use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key, encode_paste};
 
 const COLS: usize = 90;
@@ -19,10 +19,12 @@ fn target() -> Target {
         host: "127.0.0.1".into(),
         port: 2222,
         user: "test".into(),
-        host_fingerprint: std::env::var("SSHRUST_TEST_FP")
-            .ok()
-            .filter(|fp| !fp.is_empty())
-            .expect("SSHRUST_TEST_FP absente ou vide (voir docker/README.md)"),
+        host_key: HostKeyPolicy::Fingerprint(
+            std::env::var("SSHRUST_TEST_FP")
+                .ok()
+                .filter(|fp| !fp.is_empty())
+                .expect("SSHRUST_TEST_FP absente ou vide (voir docker/README.md)"),
+        ),
     }
 }
 

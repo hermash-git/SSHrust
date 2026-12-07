@@ -1,6 +1,8 @@
 //! Emplacements des fichiers et petites aides liées au temps.
 
 use std::path::PathBuf;
+
+use sshrust_core::KnownHosts;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Chemins utilisés par l'application.
@@ -11,23 +13,37 @@ pub struct Paths {
     pub home: PathBuf,
     /// `~/.ssh/config` (ou `SSHRUST_SSH_CONFIG`), lu seulement à l'import.
     pub ssh_config: PathBuf,
+    /// `known_hosts` de SSHRUST, à côté de `hosts.toml` (ou `SSHRUST_KNOWN_HOSTS`).
+    pub known_hosts: PathBuf,
+    /// `~/.ssh/known_hosts` d'OpenSSH (ou `SSHRUST_SSH_KNOWN_HOSTS`), LECTURE SEULE.
+    pub ssh_known_hosts: PathBuf,
 }
 
 impl Paths {
     /// `~/.config/sshrust/hosts.toml` sous Linux, équivalents macOS/Windows via `directories`.
-    /// `SSHRUST_HOSTS_FILE` et `SSHRUST_SSH_CONFIG` permettent d'utiliser d'autres fichiers
-    /// (essais, tests manuels) sans toucher à la vraie configuration.
+    /// `SSHRUST_HOSTS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS` et
+    /// `SSHRUST_SSH_KNOWN_HOSTS` permettent d'utiliser d'autres fichiers (essais, tests
+    /// manuels) sans toucher à la vraie configuration.
+    /// Fichiers `known_hosts` consultés : celui de SSHRUST, puis celui d'OpenSSH en lecture.
+    pub fn known_hosts(&self) -> KnownHosts {
+        KnownHosts::new(&self.known_hosts, vec![self.ssh_known_hosts.clone()])
+    }
+
     pub fn detect() -> Option<Self> {
         let base = directories::BaseDirs::new()?;
         let home = base.home_dir().to_owned();
-        let hosts_file = match std::env::var_os("SSHRUST_HOSTS_FILE") {
-            Some(path) => PathBuf::from(path),
-            None => directories::ProjectDirs::from("", "", "sshrust")?
-                .config_dir()
-                .join("hosts.toml"),
-        };
+        let config_dir = directories::ProjectDirs::from("", "", "sshrust")?
+            .config_dir()
+            .to_owned();
+        let var =
+            |name: &str, default: PathBuf| std::env::var_os(name).map_or(default, PathBuf::from);
         Some(Self {
-            hosts_file,
+            hosts_file: var("SSHRUST_HOSTS_FILE", config_dir.join("hosts.toml")),
+            known_hosts: var("SSHRUST_KNOWN_HOSTS", config_dir.join("known_hosts")),
+            ssh_known_hosts: var(
+                "SSHRUST_SSH_KNOWN_HOSTS",
+                home.join(".ssh").join("known_hosts"),
+            ),
             ssh_config: std::env::var_os("SSHRUST_SSH_CONFIG")
                 .map_or_else(|| home.join(".ssh").join("config"), PathBuf::from),
             home,

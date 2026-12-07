@@ -22,6 +22,40 @@ pub enum Error {
     #[error("empreinte de l'hôte inattendue : attendue {expected}, reçue {actual}")]
     HostKeyMismatch { expected: String, actual: String },
 
+    /// Clé d'hôte jamais approuvée : confirmation requise avant toute connexion.
+    #[error(
+        "clé d'hôte inconnue pour {host}:{port} ({key_type}, {fingerprint}){}",
+        if *other_types { " ; l'hôte est connu avec un autre type de clé" } else { "" }
+    )]
+    UnknownHostKey {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        key_type: String,
+        other_types: bool,
+    },
+
+    /// Une autre clé est enregistrée pour cet hôte : connexion BLOQUÉE.
+    #[error(
+        "la clé d'hôte de {host}:{port} a CHANGÉ (reçue {fingerprint}, autre clé enregistrée \
+         dans {}) : connexion bloquée",
+        file.display()
+    )]
+    HostKeyChanged {
+        host: String,
+        port: u16,
+        fingerprint: String,
+        file: PathBuf,
+    },
+
+    /// Fichier `known_hosts` illisible.
+    #[error("fichier de clés d'hôtes {} illisible : {source}", path.display())]
+    KnownHosts {
+        path: PathBuf,
+        #[source]
+        source: russh::keys::Error,
+    },
+
     /// Le serveur a refusé l'authentification.
     #[error("authentification refusée pour « {user} » ({method})")]
     AuthRejected { user: String, method: &'static str },
