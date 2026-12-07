@@ -1,0 +1,135 @@
+# SSHRUST — consignes pour Claude
+
+## État actuel
+
+- **Étape en cours : 0 · Préparation** (en attente de validation).
+- Fait : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (jetons sombres), fenêtre iced vide, serveur SSH de test Docker.
+- Prochaine étape : 1 · Cœur SSH sans interface.
+
+# Mission
+
+Construire de zéro « SSHRUST » : un client SSH desktop 100 % Rust, inspiré de Termius (simple, moderne, thème sombre puis clair).
+Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'interface aussi est en Rust.
+
+# Comment travailler (obligatoire)
+
+- Répondre en français, de façon concise et concrète.
+- Travailler UNE étape de la roadmap à la fois. Ne pas passer à la suivante tant que l'utilisateur n'a pas écrit « étape validée ».
+- Avant de modifier un fichier, le lire, puis faire le plus petit changement possible. Jamais de réécriture complète si un petit diff suffit. Ne rien supprimer sans le dire. Ne pas toucher à ce qui n'est pas demandé.
+- Expliquer en 2 ou 3 phrases le POURQUOI des choix non évidents.
+- Si une API est inconnue ou une version douteuse, le dire : les API d'iced, de russh et d'alacritty_terminal changent. Vérifier dans les sources installées (`~/.cargo/registry/src/...`) ou sur docs.rs avant d'écrire du code, ne pas deviner.
+- Avant toute crate : vérifier version, licence et maintenance (`cargo info`). Ne pas ajouter de dépendance sans l'annoncer en une phrase.
+- Chaque étape se termine par des tests ou une vérification manuelle lançable : donner la commande exacte et ce qu'il faut observer.
+- Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `push` ni de `reset --hard` sans demande.
+- À chaque étape validée, mettre à jour `CLAUDE.md` (section « État actuel ») et `README.md`.
+- Dire honnêtement ce qui n'a pas pu être vérifié (par exemple une fenêtre graphique).
+
+# Pile technique (décidée)
+
+- Interface : **iced =0.14.0** avec les features `canvas` et `tokio` (version fixée, ne pas la changer sans demander).
+- Terminal : **alacritty_terminal 0.26** (Apache-2.0), `default-features = false`, en mode headless, avec un widget de dessin maison en iced (canvas). Ne pas dépendre de `iced_term`.
+- SSH : **russh 0.60** + **tokio** (+ `russh-sftp` plus tard). Erreurs : **thiserror 2** ; **zeroize** pour tous les secrets.
+- Plus tard : `ssh2-config` (lecture de `~/.ssh/config`), `serde` + `toml`, `directories`, `tracing`, `anyhow` (application uniquement), `cargo-packager`. Presse-papiers : à trancher à l'étape 2c entre `iced::clipboard` (intégré) et `arboard`. Coffre : `age` ou `argon2` + `chacha20poly1305` à trancher à l'étape 5, avec justification, avant d'écrire du code.
+- Dev-dependency seulement : `crossterm 0.29` (mode raw pour le petit CLI de test).
+
+# Organisation du workspace Cargo
+
+- `crates/core` : SSH, sessions, known_hosts, SFTP. AUCUNE dépendance à iced. Testable en ligne de commande.
+- `crates/vault` : coffre chiffré, secrets, verrouillage.
+- `crates/terminal` : moteur alacritty_terminal + saisie clavier + widget iced.
+- `crates/app` : application iced (écrans, navigation, thème dans `src/theme.rs`).
+- `docker/` : serveur SSH de test.
+- Edition 2024, rust-version 1.88, `unsafe_code = "forbid"`, clippy `-D warnings`, rustfmt.
+- Le code métier ne dépend jamais de l'interface ; l'interface appelle le cœur par des messages.
+
+# Environnement de test (Docker, jamais un vrai serveur)
+
+`docker/compose.yml` avec l'image `lscr.io/linuxserver/openssh-server`, port lié à `127.0.0.1:2222`, utilisateur `test`, mot de passe jetable `sshrust-test`, `PASSWORD_ACCESS=true`.
+- Volume `./config:/config` : conserve les clés d'hôte, donc l'empreinte reste identique si on recrée le conteneur.
+- Clé Ed25519 de test jetable `docker/test_key` (passphrase `sshrust-key-pass`), `PUBLIC_KEY_FILE=/keys/test_key.pub`. `.gitignore` : `/target`, `/docker/config/`, `/docker/test_key*`.
+- `DOCKER_MODS=linuxserver/mods:universal-package-install` et `INSTALL_PACKAGES=vim|htop|tmux` pour tester le terminal (installation de quelques dizaines de secondes après le démarrage).
+- Génération de la clé : `docker exec sshrust-test ssh-keygen -t ed25519 -N <passphrase> -f /tmp/test_key` puis `docker cp`.
+- Les exemples de test prennent l'empreinte d'hôte en 1er argument. Une mauvaise empreinte renvoie l'erreur `HostKeyMismatch` qui contient la vraie : c'est ainsi qu'on l'obtient la première fois.
+
+# Roadmap (taille : S quelques jours, M 1 à 2 semaines, L 2 semaines ou plus)
+
+- **0 · Préparation (S)** : workspace, rustfmt/clippy, README, serveur Docker de test, `theme.rs` avec les jetons ci-dessous. Fini quand `cargo build` et `cargo clippy` passent et que `ssh` classique se connecte au conteneur.
+- **1 · Cœur SSH sans interface (M)** : connexion par mot de passe puis par clé Ed25519 avec passphrase, shell avec PTY, redimensionnement, keepalive, erreurs claires, petit CLI interactif. Fini quand le CLI donne un shell interactif et se ferme proprement.
+- **2 · Terminal (L), le plus gros risque.** 2a : grille alacritty_terminal dans iced + mesure de fluidité (si impraticable, STOP et le dire : on étudie egui). 2b : canal SSH réel branché sur le moteur, saisie clavier, redimensionnement. 2c : historique de défilement, sélection à la souris, copier-coller. Fini quand vim, htop et tmux fonctionnent dans la fenêtre iced.
+- **3 · Coque (M)** : barre latérale, onglets (plusieurs sessions), composants réutilisables basés sur `theme.rs`, polices embarquées (Inter + une police mono).
+- **4 · Hôtes et stockage (M)** : liste en cartes, formulaire, serde + toml, import de `~/.ssh/config`.
+- **5 · Sécurité (L), à faire relire** : known_hosts avec confirmation à la première connexion et BLOCAGE si l'empreinte change ; coffre avec mot de passe maître, zeroize, verrouillage automatique ; tests unitaires obligatoires.
+- **6 · Fiabilité (M)** : reconnexion automatique, détection de coupure (tester vraiment le keepalive), messages d'erreur clairs.
+- **7 · SFTP basique (M)** : deux volets, envoi et téléchargement de 100 Mo sans bloquer l'interface.
+- **8 · Finitions (M)** : réglages, thème clair/sombre, installeurs, README avec captures.
+- Hors v1, ne PAS implémenter sans demande : tunnels, snippets multi-hôtes, bastion en chaîne, MFA, synchronisation, équipe, enregistrement de sessions, monitoring, palette de commandes, mobile, web.
+
+# Enseignements déjà vérifiés (ne pas les redécouvrir, mais revérifier la version installée)
+
+## russh 0.60 (crate résolue : 0.60.3)
+- `client::connect(Arc<client::Config>, (host, port), handler)`. Le trait `client::Handler` a `type Error = russh::Error` et `async fn check_server_key(&mut self, &PublicKey) -> Result<bool, Error>`. L'empreinte s'obtient avec `key.fingerprint(HashAlg::Sha256).to_string()` (format `SHA256:…`, celui de `ssh-keygen -lf`). Ne renvoyer `Ok(true)` que si elle correspond à l'empreinte attendue ; sinon mémoriser l'empreinte reçue pour construire une erreur claire. Jamais d'acceptation silencieuse.
+- Mot de passe : `handle.authenticate_password(user, &str)` renvoie un `AuthResult` ; tester `.success()`. Russh copie le mot de passe dans un `String` interne non effacé : `Zeroizing` ne protège que notre copie, le noter.
+- Clé : `russh::keys::load_secret_key(path, Option<&str>)` (charger la clé AVANT de se connecter, une mauvaise passphrase échoue tout de suite), puis `authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), None))`, qui ne renvoie pas de `Result` dans cette version.
+- Shell : `channel_open_session()`, `request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])`, `request_shell(false)`, `channel.data(&[u8])`, `channel.window_change(cols, rows, 0, 0)`, `channel.wait()` qui renvoie `Option<ChannelMsg>`.
+- PIÈGE : le serveur envoie `Eof` AVANT `ExitStatus`. S'arrêter sur `Eof` fait perdre le code de sortie. Ne terminer que sur `Close`.
+- Keepalive : `client::Config { keepalive_interval: Some(Duration::from_secs(30)), keepalive_max: 3, ..Default::default() }`. Comportement lors d'une vraie coupure à tester (étape 6).
+- Factoriser la connexion (transport + vérification d'empreinte) pour la partager entre mot de passe et clé.
+
+## alacritty_terminal 0.26 (headless)
+- `Term::new(Config::default(), &dimensions, VoidListener)` ; le trait `Dimensions` n'exige que `total_lines`, `screen_lines`, `columns`. `Processor::new()` puis `parser.advance(&mut term, bytes)` (chemins : `alacritty_terminal::vte::ansi::{Processor, Color, NamedColor}`).
+- Lecture : `term.grid().display_iter()` (cellules visibles), `cursor.point`, `term.mode()` avec `TermMode::{APP_CURSOR, SHOW_CURSOR}`, `Flags::{INVERSE, BOLD, UNDERLINE, WIDE_CHAR, WIDE_CHAR_SPACER, HIDDEN}`.
+- Défilement : `term.scroll_display(Scroll::Delta(n))` (positif = vers l'historique) et `Scroll::Bottom` ; `history_size()` ; 10 000 lignes par défaut. La ligne du curseur à l'écran vaut `cursor.line + display_offset`, et le curseur est masqué quand il sort de la zone visible.
+- Le moteur reçoit une `Palette` (foreground, background, 16 couleurs ANSI) de l'extérieur : aucune couleur en dur. Il fournit des instantanés `Screen` (cellules avec couleurs résolues, curseur, `display_offset`). Un instantané coûte 0,04 ms (100×30) à 0,13 ms (200×50) : copier tout l'écran à chaque image suffit.
+- Le moteur seul analyse 65 à 75 Mo/s en release (test headless à écrire tôt).
+
+## iced 0.14
+- `iced::application(boot, update, view).subscription(..).title(..).window_size(..).theme(..).run()`.
+- Le widget `canvas` n'est pas dans les features par défaut : activer `canvas`. La feature `tokio` est INDISPENSABLE : sans elle l'exécuteur d'iced n'est pas tokio et russh plante.
+- `canvas::Program::draw(&self, &State, &Renderer, &Theme, Rectangle, Cursor) -> Vec<Geometry>`, `Frame::new(renderer, size)`, `fill_rectangle`, `fill_text` ; `canvas::Text` implémente `Default`.
+- Performance du rendu : dessiner les fonds par séries de cellules contiguës de même couleur, et le texte par séries de même couleur et même graisse (jamais une cellule à la fois). Mesuré : 20 Mo en 0,77 s, images moyenne 10,9 ms, p95 12,8 ms, max 16,5 ms. Le canvas iced est viable.
+- Session SSH dans iced : `Subscription::run_with(cible, fn(&Cible) -> impl Stream + use<>)` avec `iced::stream::channel(64, async move |mut sortie| {…})`. Le flux envoie d'abord un `Ready(UnboundedSender<Command>)` à l'interface pour qu'elle puisse envoyer des ordres, puis une boucle `tokio::select!` entre les ordres et `shell.next_event()`. Terminer le flux par `std::future::pending().await` : un abonnement ne doit pas se terminer seul.
+- Clavier : `keyboard::listen()` ; redimensionnement : `window::resize_events()` (cols/rows = taille / dimensions de cellule) ; molette : `iced::event::listen_with(fn)` (3 lignes par cran) ; `window::frames()` seulement pendant un flood (sinon redessin permanent).
+- Dimensions provisoires de cellule : 8,4 × 18 px, police 14. Une police mono différente fait dériver le texte horizontalement : la police mono doit être embarquée et mesurée à l'étape 3.
+
+## Saisie clavier (`crates/terminal/src/input.rs`, module pur et testé)
+- `encode_key(key, modifiers, text, mode) -> Option<Vec<u8>>`. Pour les caractères, utiliser le champ `text` de l'événement iced (disposition, Maj, AltGr déjà appliqués) ; la touche brute sert aux touches nommées et aux Ctrl+lettre.
+- Conventions xterm : flèches `ESC [ A..D`, ou `ESC O A..D` si le mode curseur applicatif (DECCKM) est actif, que vim et tmux activent (le moteur l'expose : `input_mode()`) ; avec modificateurs `ESC [ 1 ; m x` (m = 1 + Maj + 2·Alt + 4·Ctrl) ; Inser/Suppr/Pages `ESC [ n ~` ; F1–F4 `ESC O P..S` ; F5 à F12 `ESC [ 15,17,18,19,20,21,23,24 ~` ; Maj+Tab `ESC [ Z` ; Retour arrière = 0x7f (Ctrl : 0x08) ; Ctrl+lettre = caractère de contrôle ; Alt préfixe `ESC`.
+- AltGr arrive comme Ctrl+Alt sur Windows : si la touche produit un texte imprimable, c'est un caractère à saisir (`@`, `\` sur AZERTY), pas un Ctrl+Alt. Les touches Logo/Commande n'envoient rien.
+- Copier/coller (Ctrl+Maj+C / Ctrl+Maj+V) sont interceptés par l'application avant l'encodage.
+
+## Méthode de test qui a bien marché
+- Test de bout en bout SANS fenêtre : un exemple qui ouvre une vraie session sur le conteneur, nourrit le moteur, envoie des touches via `encode_key`, ouvre `vim`, tape du texte, quitte, et imprime l'écran en texte. Il prouve la chaîne complète (stty size, TERM, écran alternatif, mode curseur applicatif).
+- Pour tout ce qui demande une fenêtre ou un vrai terminal (rendu, souris, mode raw), dire précisément quoi lancer et quoi regarder.
+- Pas de chaîne shell fragile dans les exemples : l'empreinte en argument, mot de passe de test en valeur par défaut.
+
+# Ce qui restait à faire avant le recommencement (2c)
+
+Sélection à la souris (surbrillance, le widget doit alors produire des messages), copier-coller avec le mode « bracketed paste » (`ESC [ 200 ~ … ESC [ 201 ~`) et nettoyage du texte collé (retirer les caractères de contrôle et toute séquence `ESC [ 201 ~` injectée), indicateur de défilement. Plus tard : mouse reporting pour vim/tmux, liens cliquables, recherche.
+
+# Règles de sécurité (non négociables)
+
+- Ne jamais journaliser (tracing, println, debug) un mot de passe, une passphrase, une clé privée ou un contenu de coffre.
+- Les secrets sont dans des types qui s'effacent (`Zeroizing`), jamais clonés inutilement.
+- Pas de cryptographie maison : uniquement des crates reconnues.
+- Empreintes d'hôtes : première connexion = confirmation ; empreinte modifiée = connexion BLOQUÉE. Pas de `NoCheckServerKey` hors tests.
+- Un fichier de coffre ouvert dans un éditeur de texte doit être illisible.
+- Tests uniquement sur le serveur Docker local, jamais sur un vrai serveur.
+- Les identifiants du conteneur de test sont jetables et ne servent nulle part ailleurs.
+
+# Design (écrans dans FigCraft, décrits par l'utilisateur le moment venu)
+
+Jetons centralisés dans `crates/app/src/theme.rs`, sous forme d'une structure (pas de constantes éparpillées, pour pouvoir échanger la palette au thème clair). Jamais de couleur en dur ailleurs.
+- Fond `#0B0F17`, surface `#131A28`, surface 2 `#1A2336`, bordure `#222D42`, bordure forte `#2A3750`, barre latérale `#0E1420`, terminal `#070A10`, navigation modale `#0F1522`.
+- Texte `#E8ECF4`, atténué `#8F9BB3`, discret `#5D6B85`.
+- Primaire `#2DD4BF`, teinte primaire `#12332F`, sur primaire `#06201D`, accent `#38BDF8`, succès `#34D399`, alerte `#FBBF24`, erreur `#F87171`, violet `#A78BFA`, teintes : accent `#12333F`, erreur `#3A1A20`, violet `#271F45`, alerte `#3A2F12`.
+- Palette ANSI provisoire (à valider visuellement) : noir `#1A2336`, rouge erreur, vert succès, jaune alerte, bleu accent, magenta violet, cyan primaire, blanc `#8F9BB3` ; vives : noir `#5D6B85`, blanc `#E8ECF4`, les autres identiques aux normales.
+- Tailles de texte 11, 12, 13, 14, 15, 16, 18, 20, 24, 28 ; rayons 8 / 10 / 14 / 18 ; grille d'espacement de 8. Polices : Inter (interface) + une police mono embarquée (terminal).
+- Écrans : 01 espace de travail, 02 palette de commandes, 03 hôtes, 04 nouvel hôte, 05 SFTP, 06 tunnels, 07 snippets, 08 trousseau, 09 sécurité et journal, 10 équipe et synchro, 11 réglages, 12 verrouillage, 13 alerte d'empreinte (bloquante).
+
+# Format des réponses
+
+1. Rappeler en une ligne l'étape en cours et l'objectif du message.
+2. Petits diffs ou fichiers courts, avec le chemin.
+3. Expliquer en quelques phrases ce que ça fait et pourquoi.
+4. Terminer par la commande de vérification et ce qu'il faut observer.
+5. Signaler les risques ou points à relire (sécurité, performance, API instable). Rappeler le critère « terminé quand » avant chaque étape.
