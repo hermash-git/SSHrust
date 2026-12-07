@@ -8,10 +8,14 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 ## Lancer l'application
 
 ```bash
-cargo run -p sshrust-app -- $(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}')
+cargo run -p sshrust-app
 ```
 
-Sans argument, l'application s'ouvre sur l'accueil (liste d'hôtes à venir, étape 4). Avec l'empreinte du conteneur de test (temporaire), elle ouvre directement une session ; Ctrl+Maj+T ouvre un onglet de plus, Ctrl+Maj+W ferme l'onglet, Ctrl+Tab passe au suivant.
+Ajoutez un hôte (« + Nouvel hôte », ou « Importer ~/.ssh/config »), cliquez sur « Tester la connexion » et approuvez l'empreinte du serveur, enregistrez, puis double-cliquez (ou Entrée) pour ouvrir une session : le mot de passe ou la passphrase est demandé à la connexion et n'est jamais écrit sur disque. Les hôtes sont enregistrés dans `~/.config/sshrust/hosts.toml` (Linux) ; `SSHRUST_HOSTS_FILE=/autre/fichier.toml` permet d'en utiliser un autre.
+
+Pour le conteneur de test : adresse `127.0.0.1`, port `2222`, utilisateur `test`, mot de passe `sshrust-test` (ou clé `docker/test_key`, passphrase `sshrust-key-pass`).
+
+Raccourcis : Ctrl+Maj+T nouvel onglet (accueil), Ctrl+Maj+W fermer l'onglet, Ctrl+Tab onglet suivant ; sur l'accueil, ↑↓ pour choisir, Entrée pour se connecter, Suppr pour supprimer, clic droit pour le menu.
 
 Molette ou Maj+PageHaut/Bas pour l'historique, glisser pour sélectionner (double clic : mot, triple : ligne), Ctrl+Maj+C pour copier, Ctrl+Maj+V ou Maj+Inser pour coller. Mesure de fluidité : `cargo run --release -p sshrust-app --example flood`.
 
