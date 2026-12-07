@@ -2,7 +2,8 @@
 
 ## État actuel
 
-- **Étape en cours : 1 · Cœur SSH sans interface.**
+- **Étape en cours : 2 · Terminal (2a : grille alacritty_terminal dans iced + mesure de fluidité).**
+- Étape 1 validée : `sshrust-core` expose `Session::connect(&Target, &Auth)` (mot de passe ou clé + passphrase, empreinte SHA256 vérifiée, keepalive 30 s × 3), `Session::open_shell` → `Shell { write, resize, next_event }` (`ShellEvent::Output` / `Closed { exit_status }`), erreurs `Error` en français. CLI : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]`. Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-core -- --include-ignored`.
 - Étape 0 validée : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (structure `Theme`, `Theme::dark()`, exposée par `crates/app/src/lib.rs`), fenêtre iced vide, serveur SSH de test Docker (clé de test générée, voir `docker/README.md`).
 - À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest`.
 
@@ -68,8 +69,9 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 
 ## russh 0.60 (crate résolue : 0.60.3)
 - `client::connect(Arc<client::Config>, (host, port), handler)`. Le trait `client::Handler` a `type Error = russh::Error` et `async fn check_server_key(&mut self, &PublicKey) -> Result<bool, Error>`. L'empreinte s'obtient avec `key.fingerprint(HashAlg::Sha256).to_string()` (format `SHA256:…`, celui de `ssh-keygen -lf`). Ne renvoyer `Ok(true)` que si elle correspond à l'empreinte attendue ; sinon mémoriser l'empreinte reçue pour construire une erreur claire. Jamais d'acceptation silencieuse.
-- Mot de passe : `handle.authenticate_password(user, &str)` renvoie un `AuthResult` ; tester `.success()`. Russh copie le mot de passe dans un `String` interne non effacé : `Zeroizing` ne protège que notre copie, le noter.
-- Clé : `russh::keys::load_secret_key(path, Option<&str>)` (charger la clé AVANT de se connecter, une mauvaise passphrase échoue tout de suite), puis `authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), None))`, qui ne renvoie pas de `Result` dans cette version.
+- Mot de passe : `handle.authenticate_password(user, &str)` renvoie un `Result<AuthResult>` ; tester `.success()`. Russh copie le mot de passe dans un `String` interne non effacé : `Zeroizing` ne protège que notre copie, le noter.
+- Clé : `russh::keys::load_secret_key(path, Option<&str>)` (charger la clé AVANT de se connecter, une mauvaise passphrase échoue tout de suite), puis `authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), None))`, qui renvoie `Result<AuthResult>` (vérifié en 0.60.3). `load_secret_key` lit le fichier dans un `String` interne non effacé. Mauvaise passphrase = `keys::Error::SshKey(ssh_key::Error::Crypto)` (échec du `checkint` OpenSSH) ; passphrase absente = `KeyIsEncrypted`.
+- `Handler::Error` est un type associé libre (`From<russh::Error>`) : `check_server_key` renvoie directement notre `Error::HostKeyMismatch { expected, actual }`, qui ressort tel quel de `client::connect`. Les erreurs TCP arrivent en `russh::Error::IO`.
 - Shell : `channel_open_session()`, `request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])`, `request_shell(false)`, `channel.data(&[u8])`, `channel.window_change(cols, rows, 0, 0)`, `channel.wait()` qui renvoie `Option<ChannelMsg>`.
 - PIÈGE : le serveur envoie `Eof` AVANT `ExitStatus`. S'arrêter sur `Eof` fait perdre le code de sortie. Ne terminer que sur `Close`.
 - Keepalive : `client::Config { keepalive_interval: Some(Duration::from_secs(30)), keepalive_max: 3, ..Default::default() }`. Comportement lors d'une vraie coupure à tester (étape 6).
