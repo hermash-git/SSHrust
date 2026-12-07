@@ -13,5 +13,10 @@ path = "src/main.rs"
 iced.workspace = true
 sshrust-terminal.workspace = true
 
+[dev-dependencies]
+# Utilisés par les exemples seulement (étape 2b) ; passeront en dépendances à l'étape 3.
+sshrust-core.workspace = true
+tokio = { workspace = true, features = ["macros", "sync"] }
+
 [lints]
 workspace = true

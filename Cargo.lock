@@ -4420,7 +4420,9 @@ name = "sshrust-app"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "sshrust-core",
  "sshrust-terminal",
+ "tokio",
 ]
 
 [[package]]
