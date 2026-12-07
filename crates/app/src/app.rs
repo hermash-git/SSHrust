@@ -926,7 +926,8 @@ impl App {
                 let detail = match (&tab.state, tab.uptime()) {
                     (_, Some(uptime)) => format_duration(uptime),
                     (TabState::Connecting, _) => "connexion…".into(),
-                    (TabState::Closed(code), _) => format!("fermée ({code:?})"),
+                    (TabState::Exited(code), _) => format!("terminée ({code:?})"),
+                    (TabState::Lost(_), _) => "connexion perdue".into(),
                     (TabState::Failed(_), _) => "erreur".into(),
                     _ => String::new(),
                 };

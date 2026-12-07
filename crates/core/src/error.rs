@@ -76,6 +76,10 @@ pub enum Error {
         source: russh::keys::Error,
     },
 
+    /// Le serveur a refusé le PTY ou le shell.
+    #[error("le serveur a refusé {0}")]
+    ChannelRefused(&'static str),
+
     /// Agent SSH absent, vide ou en erreur.
     #[error("agent SSH : {0}")]
     Agent(String),

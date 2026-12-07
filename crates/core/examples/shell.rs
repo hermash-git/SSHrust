@@ -110,6 +110,7 @@ async fn run(target: &Target, auth: &Auth) -> Result<Option<u32>, Box<dyn std::e
     let mut size = (cols, rows);
     let mut stdout = std::io::stdout();
 
+    let mut lost = None;
     let exit_status = loop {
         tokio::select! {
             event = shell.next_event() => match event {
@@ -117,7 +118,10 @@ async fn run(target: &Target, auth: &Auth) -> Result<Option<u32>, Box<dyn std::e
                     let _ = stdout.write_all(&bytes);
                     let _ = stdout.flush();
                 }
-                Some(ShellEvent::Closed { exit_status }) => break exit_status,
+                Some(ShellEvent::Closed { exit_status, reason }) => {
+                    lost = reason.is_unexpected().then(|| reason.describe());
+                    break exit_status;
+                }
                 None => break None,
             },
             Some(bytes) = input_rx.recv() => shell.write(&bytes).await?,
@@ -133,6 +137,9 @@ async fn run(target: &Target, auth: &Auth) -> Result<Option<u32>, Box<dyn std::e
     };
 
     drop(guard);
+    if let Some(lost) = lost {
+        eprintln!("[{lost}]");
+    }
     session.disconnect().await?;
     Ok(exit_status)
 }

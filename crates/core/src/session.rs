@@ -10,13 +10,30 @@ use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use zeroize::Zeroizing;
 
 use crate::known_hosts::{self, HostKeyStatus, KnownHosts};
-use crate::shell::Shell;
+use crate::shell::{CloseReason, EndSlot, Shell};
 use crate::{Error, Result};
 
-/// Intervalle entre deux keepalives SSH.
-pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
-/// Nombre de keepalives sans réponse avant de considérer la connexion perdue.
+/// Intervalle entre deux keepalives SSH (sans trafic reçu du serveur).
+pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+/// Nombre de keepalives sans réponse avant de considérer la connexion perdue : une coupure
+/// est détectée en ~45 s (compromis entre réactivité et micro-coupures Wi-Fi).
 pub const KEEPALIVE_MAX: usize = 3;
+
+/// Réglages de connexion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnectOptions {
+    pub keepalive_interval: Duration,
+    pub keepalive_max: usize,
+}
+
+impl Default for ConnectOptions {
+    fn default() -> Self {
+        Self {
+            keepalive_interval: KEEPALIVE_INTERVAL,
+            keepalive_max: KEEPALIVE_MAX,
+        }
+    }
+}
 /// Délai maximal d'établissement d'une connexion (TCP + échange de clés).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -70,6 +87,7 @@ impl fmt::Debug for Auth {
 /// Session SSH authentifiée.
 pub struct Session {
     handle: client::Handle<Client>,
+    end: EndSlot,
 }
 
 impl Session {
@@ -78,39 +96,55 @@ impl Session {
     /// La clé privée éventuelle est chargée AVANT toute connexion : une mauvaise passphrase
     /// échoue immédiatement, sans trafic réseau.
     pub async fn connect(target: &Target, auth: &Auth) -> Result<Self> {
+        Self::connect_with(target, auth, ConnectOptions::default()).await
+    }
+
+    /// Comme [`Session::connect`], avec des réglages explicites (keepalive).
+    pub async fn connect_with(
+        target: &Target,
+        auth: &Auth,
+        options: ConnectOptions,
+    ) -> Result<Self> {
         match auth {
             Auth::Password(password) => {
-                let mut handle = open_transport(target).await?;
+                let (mut handle, end) = open_transport(target, options).await?;
                 // Limite connue : russh recopie le mot de passe dans un `String` interne
                 // qui n'est pas effacé. `Zeroizing` ne protège que notre propre copie.
                 let result = handle
                     .authenticate_password(target.user.as_str(), password.as_str())
                     .await?;
                 ensure_success(result.success(), target, "mot de passe")?;
-                Ok(Self { handle })
+                Ok(Self { handle, end })
             }
             Auth::Key { path, passphrase } => {
                 let key = load_key(path, passphrase.as_ref().map(|p| p.as_str()))?;
-                let mut handle = open_transport(target).await?;
+                let (mut handle, end) = open_transport(target, options).await?;
                 let key = PrivateKeyWithHashAlg::new(Arc::new(key), None);
                 let result = handle
                     .authenticate_publickey(target.user.as_str(), key)
                     .await?;
                 ensure_success(result.success(), target, "clé publique")?;
-                Ok(Self { handle })
+                Ok(Self { handle, end })
             }
-            Auth::Agent { socket } => authenticate_with_agent(target, socket.as_deref()).await,
+            Auth::Agent { socket } => {
+                authenticate_with_agent(target, socket.as_deref(), options).await
+            }
         }
     }
 
     /// Ouvre un shell interactif avec un PTY `xterm-256color` de `cols` × `rows`.
+    ///
+    /// Le PTY et le shell sont demandés avec réponse : un refus du serveur donne une erreur
+    /// claire au lieu d'un terminal muet.
     pub async fn open_shell(&self, cols: u32, rows: u32) -> Result<Shell> {
-        let channel = self.handle.channel_open_session().await?;
+        let mut channel = self.handle.channel_open_session().await?;
         channel
-            .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
+            .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
             .await?;
-        channel.request_shell(false).await?;
-        Ok(Shell::new(channel))
+        expect_success(&mut channel, "le terminal (PTY)").await?;
+        channel.request_shell(true).await?;
+        expect_success(&mut channel, "le shell").await?;
+        Ok(Shell::new(channel, self.end.clone()))
     }
 
     /// Ferme proprement la connexion.
@@ -124,7 +158,11 @@ impl Session {
 
 /// Authentification par agent : chaque clé de l'agent est proposée jusqu'à acceptation.
 #[cfg(unix)]
-async fn authenticate_with_agent(target: &Target, socket: Option<&Path>) -> Result<Session> {
+async fn authenticate_with_agent(
+    target: &Target,
+    socket: Option<&Path>,
+    options: ConnectOptions,
+) -> Result<Session> {
     use russh::keys::agent::client::AgentClient;
 
     let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
@@ -145,7 +183,7 @@ async fn authenticate_with_agent(target: &Target, socket: Option<&Path>) -> Resu
     }
 
     // L'agent est joint AVANT le serveur : un agent absent échoue sans trafic réseau.
-    let mut handle = open_transport(target).await?;
+    let (mut handle, end) = open_transport(target, options).await?;
     for identity in identities {
         let key = identity.public_key().into_owned();
         let hash_alg = if key.algorithm().is_rsa() {
@@ -163,7 +201,7 @@ async fn authenticate_with_agent(target: &Target, socket: Option<&Path>) -> Resu
             .await
             .map_err(|e| Error::Agent(e.to_string()))?;
         if result.success() {
-            return Ok(Session { handle });
+            return Ok(Session { handle, end });
         }
     }
     Err(Error::AuthRejected {
@@ -173,38 +211,67 @@ async fn authenticate_with_agent(target: &Target, socket: Option<&Path>) -> Resu
 }
 
 #[cfg(not(unix))]
-async fn authenticate_with_agent(_target: &Target, _socket: Option<&Path>) -> Result<Session> {
+async fn authenticate_with_agent(
+    _target: &Target,
+    _socket: Option<&Path>,
+    _options: ConnectOptions,
+) -> Result<Session> {
     Err(Error::Agent(
         "l'agent SSH n'est pas encore pris en charge sur ce système".into(),
     ))
 }
 
-fn config() -> Arc<client::Config> {
+fn config(options: ConnectOptions) -> Arc<client::Config> {
     Arc::new(client::Config {
-        keepalive_interval: Some(KEEPALIVE_INTERVAL),
-        keepalive_max: KEEPALIVE_MAX,
+        keepalive_interval: Some(options.keepalive_interval),
+        keepalive_max: options.keepalive_max,
         ..Default::default()
     })
 }
 
-/// Transport + échange de clés + vérification de la clé d'hôte, commun à toutes les méthodes.
-async fn open_transport(target: &Target) -> Result<client::Handle<Client>> {
-    let check = Check::Policy(target.host_key.clone());
-    connect_with(&target.host, target.port, check).await
+/// Attend la réponse à une requête de canal envoyée avec `want_reply`.
+async fn expect_success(
+    channel: &mut russh::Channel<client::Msg>,
+    what: &'static str,
+) -> Result<()> {
+    loop {
+        match channel.wait().await {
+            Some(russh::ChannelMsg::Success) => return Ok(()),
+            Some(russh::ChannelMsg::Failure) => return Err(Error::ChannelRefused(what)),
+            Some(russh::ChannelMsg::Close) | None => return Err(Error::ChannelRefused(what)),
+            Some(_) => {}
+        }
+    }
 }
 
-async fn connect_with(host: &str, port: u16, check: Check) -> Result<client::Handle<Client>> {
+/// Transport + échange de clés + vérification de la clé d'hôte, commun à toutes les méthodes.
+async fn open_transport(
+    target: &Target,
+    options: ConnectOptions,
+) -> Result<(client::Handle<Client>, EndSlot)> {
+    let check = Check::Policy(target.host_key.clone());
+    transport(&target.host, target.port, check, options).await
+}
+
+async fn transport(
+    host: &str,
+    port: u16,
+    check: Check,
+    options: ConnectOptions,
+) -> Result<(client::Handle<Client>, EndSlot)> {
     let addr = format!("{host}:{port}");
+    let end = EndSlot::default();
     let client = Client {
         host: host.to_owned(),
         port,
         check,
+        end: end.clone(),
     };
-    let connect = client::connect(config(), (host, port), client);
+    let connect = client::connect(config(options), (host, port), client);
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Err(_) => Err(Error::Timeout { addr }),
         Ok(Err(Error::Ssh(russh::Error::IO(source)))) => Err(Error::Connect { addr, source }),
-        Ok(result) => result,
+        Ok(result) => result.map(|handle| (handle, end)),
     }
 }
 
@@ -212,7 +279,8 @@ async fn connect_with(host: &str, port: u16, check: Check) -> Result<client::Han
 /// la REFUSE, ce qui interrompt l'échange de clés.
 pub async fn probe_host_key(host: &str, port: u16) -> Result<PublicKey> {
     let seen = Arc::new(Mutex::new(None));
-    let result = connect_with(host, port, Check::Probe(seen.clone())).await;
+    let check = Check::Probe(seen.clone());
+    let result = transport(host, port, check, ConnectOptions::default()).await;
     let key = seen.lock().ok().and_then(|mut k| k.take());
     match (result, key) {
         (_, Some(key)) => Ok(key),
@@ -290,10 +358,43 @@ struct Client {
     host: String,
     port: u16,
     check: Check,
+    /// Raison de fin de la connexion, lue par le shell quand son canal se termine.
+    end: EndSlot,
+}
+
+/// Texte lisible pour une connexion qui s'arrête sur erreur.
+fn lost_reason(error: &Error) -> String {
+    match error {
+        Error::Ssh(russh::Error::KeepaliveTimeout) => {
+            "le serveur ne répond plus (keepalive sans réponse)".into()
+        }
+        Error::Ssh(russh::Error::InactivityTimeout) => "inactivité prolongée".into(),
+        Error::Ssh(russh::Error::IO(e)) => format!("erreur réseau ({e})"),
+        Error::Ssh(russh::Error::HUP | russh::Error::Disconnect) => {
+            "la connexion a été coupée".into()
+        }
+        other => other.to_string(),
+    }
 }
 
 impl client::Handler for Client {
     type Error = Error;
+
+    /// Appelé par russh à la fin de la connexion, AVANT la libération des canaux.
+    async fn disconnected(&mut self, reason: client::DisconnectReason<Error>) -> Result<()> {
+        let end = match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                CloseReason::ServerDisconnected(info.message)
+            }
+            client::DisconnectReason::Error(error) => {
+                CloseReason::ConnectionLost(lost_reason(&error))
+            }
+        };
+        if let Ok(mut slot) = self.end.lock() {
+            slot.get_or_insert(end);
+        }
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool> {
         // Certificat d'hôte : pas d'autorité de certification gérée, on vérifie la clé
@@ -358,6 +459,44 @@ mod tests {
     #[test]
     fn empty_expected_fingerprint_is_rejected() {
         assert!(verify_fingerprint("", "SHA256:xyz").is_err());
+    }
+
+    #[test]
+    fn connection_loss_reasons_are_readable() {
+        let keepalive = lost_reason(&Error::Ssh(russh::Error::KeepaliveTimeout));
+        assert!(keepalive.contains("ne répond plus"), "{keepalive}");
+        let io = lost_reason(&Error::Ssh(russh::Error::IO(std::io::Error::other("x"))));
+        assert!(io.starts_with("erreur réseau"), "{io}");
+        assert_eq!(
+            lost_reason(&Error::Ssh(russh::Error::HUP)),
+            "la connexion a été coupée"
+        );
+    }
+
+    #[test]
+    fn close_reason_descriptions() {
+        assert!(!CloseReason::Exited.is_unexpected());
+        let lost = CloseReason::ConnectionLost("le serveur ne répond plus".into());
+        assert!(lost.is_unexpected());
+        assert_eq!(
+            lost.describe(),
+            "connexion perdue : le serveur ne répond plus"
+        );
+        assert_eq!(
+            CloseReason::ServerDisconnected(String::new()).describe(),
+            "connexion fermée par le serveur"
+        );
+        assert_eq!(
+            Error::ChannelRefused("le terminal (PTY)").to_string(),
+            "le serveur a refusé le terminal (PTY)"
+        );
+    }
+
+    #[test]
+    fn default_keepalive_detects_loss_in_about_45_seconds() {
+        let options = ConnectOptions::default();
+        let detection = options.keepalive_interval * options.keepalive_max as u32;
+        assert_eq!(detection, Duration::from_secs(45));
     }
 
     #[test]

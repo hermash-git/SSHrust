@@ -155,7 +155,7 @@ async fn vim_round_trip_through_engine() {
         loop {
             match t.shell.next_event().await {
                 Some(ShellEvent::Output(bytes)) => t.engine.feed(&bytes),
-                Some(ShellEvent::Closed { exit_status }) => return exit_status,
+                Some(ShellEvent::Closed { exit_status, .. }) => return exit_status,
                 None => return None,
             }
         }

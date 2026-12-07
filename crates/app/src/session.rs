@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{Auth, HostAuth, Session, ShellEvent, Target, Zeroizing};
+use sshrust_core::{Auth, CloseReason, HostAuth, Session, ShellEvent, Target, Zeroizing};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// Identifiant d'un onglet de session.
@@ -86,7 +86,8 @@ pub enum Command {
 pub enum SessionEvent {
     Ready(UnboundedSender<Command>),
     Output(Vec<u8>),
-    Closed(Option<u32>),
+    /// Fin de session : code de sortie éventuel et raison (fin normale ou coupure).
+    Closed(Option<u32>, CloseReason),
     Failed(String),
 }
 
@@ -151,8 +152,10 @@ async fn run(
                 Some(ShellEvent::Output(bytes)) => {
                     let _ = output.send((id, SessionEvent::Output(bytes))).await;
                 }
-                Some(ShellEvent::Closed { exit_status }) => {
-                    let _ = output.send((id, SessionEvent::Closed(exit_status))).await;
+                Some(ShellEvent::Closed { exit_status, reason }) => {
+                    let _ = output
+                        .send((id, SessionEvent::Closed(exit_status, reason)))
+                        .await;
                     break;
                 }
                 None => break,

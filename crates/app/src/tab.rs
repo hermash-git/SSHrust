@@ -15,8 +15,14 @@ use crate::ui::Status;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TabState {
     Connecting,
-    Connected { since: Instant },
-    Closed(Option<u32>),
+    Connected {
+        since: Instant,
+    },
+    /// Fin normale (`exit`) : code de sortie éventuel.
+    Exited(Option<u32>),
+    /// Connexion perdue sans que l'utilisateur l'ait demandé (keepalive, réseau, serveur).
+    Lost(String),
+    /// Échec de connexion (authentification, réseau, clé d'hôte…).
     Failed(String),
 }
 
@@ -68,7 +74,8 @@ impl Tab {
         match self.state {
             TabState::Connecting => Status::Pending,
             TabState::Connected { .. } => Status::Ok,
-            TabState::Closed(_) | TabState::Failed(_) => Status::Error,
+            TabState::Exited(_) => Status::Idle,
+            TabState::Lost(_) | TabState::Failed(_) => Status::Error,
         }
     }
 
@@ -121,10 +128,16 @@ impl Tab {
                 }
                 self.refresh();
             }
-            SessionEvent::Closed(code) => {
-                self.state = TabState::Closed(code);
+            SessionEvent::Closed(code, reason) => {
                 self.commands = None;
-                self.notice(&format!("session fermée, code de sortie : {code:?}"));
+                if reason.is_unexpected() {
+                    let why = reason.describe();
+                    self.notice(&why);
+                    self.state = TabState::Lost(why);
+                } else {
+                    self.notice(&format!("session terminée, code de sortie : {code:?}"));
+                    self.state = TabState::Exited(code);
+                }
             }
             SessionEvent::Failed(error) => {
                 self.notice(&format!("erreur : {error}"));

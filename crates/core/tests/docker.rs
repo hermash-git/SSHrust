@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sshrust_core::{
-    Auth, Error, HostKeyPolicy, KnownHosts, Session, ShellEvent, Target, Zeroizing,
+    Auth, CloseReason, Error, HostKeyPolicy, KnownHosts, Session, ShellEvent, Target, Zeroizing,
     key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
 
@@ -61,7 +61,13 @@ async fn run_shell(
         loop {
             match shell.next_event().await {
                 Some(ShellEvent::Output(bytes)) => output.extend_from_slice(&bytes),
-                Some(ShellEvent::Closed { exit_status }) => return exit_status,
+                Some(ShellEvent::Closed {
+                    exit_status,
+                    reason,
+                }) => {
+                    assert_eq!(reason, CloseReason::Exited, "fin normale attendue");
+                    return exit_status;
+                }
                 None => unreachable!("Closed est toujours émis avant None"),
             }
         }
