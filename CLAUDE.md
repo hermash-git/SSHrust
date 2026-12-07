@@ -2,10 +2,11 @@
 
 ## État actuel
 
-- **Étape en cours : 2 · Terminal (2a : grille alacritty_terminal dans iced + mesure de fluidité).**
+- **Étape en cours : 3 · Coque** (barre latérale, onglets, composants, polices embarquées).
+- Étape 2 validée : `sshrust-terminal` = `engine.rs` (alacritty_terminal headless, sans iced : `Engine { feed, resize, scroll, snapshot, take_replies, input_mode, title, start/update/clear_selection, selection_text }`, palette externe avec couleur de sélection), `input.rs` (pur : `encode_key`, `key_for_terminal`, `encode_paste`), `widget.rs` (`TerminalView` canvas + `TerminalEvent` souris/molette, indicateur de défilement). `Theme::terminal_palette()` dans l'app. Démos : `cargo run --release -p sshrust-app --example flood`, `cargo run -p sshrust-app --example terminal -- <SHA256:…>`. Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-terminal --test vim_docker -- --ignored`. Mesures : 71 Mo/s headless, images ~11 ms (p95 12,7 ms) en 130×40. `sshrust-core` et `tokio` sont encore des dev-dependencies de `app` (exemples).
 - Étape 1 validée : `sshrust-core` expose `Session::connect(&Target, &Auth)` (mot de passe ou clé + passphrase, empreinte SHA256 vérifiée, keepalive 30 s × 3), `Session::open_shell` → `Shell { write, resize, next_event }` (`ShellEvent::Output` / `Closed { exit_status }`), erreurs `Error` en français. CLI : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]`. Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-core -- --include-ignored`.
 - Étape 0 validée : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (structure `Theme`, `Theme::dark()`, exposée par `crates/app/src/lib.rs`), fenêtre iced vide, serveur SSH de test Docker (clé de test générée, voir `docker/README.md`).
-- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest`.
+- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest` ; le commit `22d0d08` ne compile pas seul (dépend du suivant).
 
 # Mission
 
@@ -97,16 +98,26 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 - `encode_key(key, modifiers, text, mode) -> Option<Vec<u8>>`. Pour les caractères, utiliser le champ `text` de l'événement iced (disposition, Maj, AltGr déjà appliqués) ; la touche brute sert aux touches nommées et aux Ctrl+lettre.
 - Conventions xterm : flèches `ESC [ A..D`, ou `ESC O A..D` si le mode curseur applicatif (DECCKM) est actif, que vim et tmux activent (le moteur l'expose : `input_mode()`) ; avec modificateurs `ESC [ 1 ; m x` (m = 1 + Maj + 2·Alt + 4·Ctrl) ; Inser/Suppr/Pages `ESC [ n ~` ; F1–F4 `ESC O P..S` ; F5 à F12 `ESC [ 15,17,18,19,20,21,23,24 ~` ; Maj+Tab `ESC [ Z` ; Retour arrière = 0x7f (Ctrl : 0x08) ; Ctrl+lettre = caractère de contrôle ; Alt préfixe `ESC`.
 - AltGr arrive comme Ctrl+Alt sur Windows : si la touche produit un texte imprimable, c'est un caractère à saisir (`@`, `\` sur AZERTY), pas un Ctrl+Alt. Les touches Logo/Commande n'envoient rien.
-- Copier/coller (Ctrl+Maj+C / Ctrl+Maj+V) sont interceptés par l'application avant l'encodage.
+- Copier/coller (Ctrl+Maj+C / Ctrl+Maj+V, Maj+Inser) sont interceptés par l'application avant l'encodage. Ctrl+Maj+C sans sélection ne fait rien (pas de Ctrl+C surprise).
+- PAVÉ NUMÉRIQUE : le `key` d'iced est SANS modificateurs, et sous Linux Verr Num en est un (le « 1 » arrive comme `End`). Pour `Location::Numpad`, utiliser `modified_key` (`key_for_terminal`). Mode pavé applicatif (DECKPAM) non géré.
+- Collage : `encode_paste` convertit les fins de ligne en `\r`, retire tous les contrôles sauf `\t`/`\r` (donc `ESC` et les C1 comme `0x9B`), encadre par `ESC[200~ … ESC[201~` si `bracketed_paste`.
+
+## Sélection, presse-papiers, défilement (vérifié en 2c)
+- Presse-papiers : `iced::clipboard::{read, write}` (aucune dépendance ; `read_primary`/`write_primary` existent si besoin).
+- Sélection : celle d'alacritty (`term.selection = Some(Selection::new(SelectionType::{Simple, Semantic, Lines}, point, side))`, `selection_to_string()`, `content.selection` → `SelectionRange::contains`). Point de la vue → grille : `Line(row - display_offset)`. Le `/` ne coupe pas un mot (chemins entiers).
+- `iced::mouse` ne réexporte pas `Click` (feature `advanced`) : double/triple clic détectés à la main (même cellule, < 400 ms).
+- Le canvas publie des messages via `Program::update` → `Action::publish(..).and_capture()` ; `cursor.position_from(bounds.position())` pour suivre un glisser hors du widget.
+- Écran alternatif (`TermMode::ALT_SCREEN`) : la molette envoie des flèches (pas d'historique).
+- Réponses du terminal : un `EventListener` maison met les `Event` en file (`Mutex`), le moteur transforme `PtyWrite` et `ColorRequest` en octets à renvoyer au shell après chaque `feed`.
 
 ## Méthode de test qui a bien marché
 - Test de bout en bout SANS fenêtre : un exemple qui ouvre une vraie session sur le conteneur, nourrit le moteur, envoie des touches via `encode_key`, ouvre `vim`, tape du texte, quitte, et imprime l'écran en texte. Il prouve la chaîne complète (stty size, TERM, écran alternatif, mode curseur applicatif).
 - Pour tout ce qui demande une fenêtre ou un vrai terminal (rendu, souris, mode raw), dire précisément quoi lancer et quoi regarder.
 - Pas de chaîne shell fragile dans les exemples : l'empreinte en argument, mot de passe de test en valeur par défaut.
 
-# Ce qui restait à faire avant le recommencement (2c)
+# Reste à faire côté terminal (plus tard, sur demande)
 
-Sélection à la souris (surbrillance, le widget doit alors produire des messages), copier-coller avec le mode « bracketed paste » (`ESC [ 200 ~ … ESC [ 201 ~`) et nettoyage du texte collé (retirer les caractères de contrôle et toute séquence `ESC [ 201 ~` injectée), indicateur de défilement. Plus tard : mouse reporting pour vim/tmux, liens cliquables, recherche.
+Mouse reporting pour vim/tmux, liens cliquables, recherche, mode pavé applicatif (DECKPAM), défilement automatique pendant une sélection au-delà du bord, regroupement du rendu par image en cas de gros flot, canal d'ordres borné pour les gros collages.
 
 # Règles de sécurité (non négociables)
 

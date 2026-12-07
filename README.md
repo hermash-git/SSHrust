@@ -3,7 +3,15 @@
 Client SSH desktop 100 % Rust, inspiré de Termius : simple, moderne, thème sombre (puis clair).
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : étapes 0 (préparation) et 1 (cœur SSH sans interface) terminées ; étape 2 (terminal) en cours.
+> Statut : étapes 0 (préparation), 1 (cœur SSH) et 2 (terminal) terminées ; étape 3 (coque de l'application) à venir.
+
+## Essayer le terminal (fenêtre iced)
+
+```bash
+cargo run -p sshrust-app --example terminal -- $(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}')
+```
+
+Molette ou Maj+PageHaut/Bas pour l'historique, glisser pour sélectionner (double clic : mot, triple : ligne), Ctrl+Maj+C pour copier, Ctrl+Maj+V ou Maj+Inser pour coller. Mesure de fluidité : `cargo run --release -p sshrust-app --example flood`.
 
 ## Essayer le cœur SSH (CLI de test)
 
