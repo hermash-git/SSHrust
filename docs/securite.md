@@ -1,7 +1,7 @@
 # SSHRUST : sécurité (document de relecture)
 
-État : étape 5, sous-étapes **5a** (russh 0.66.1) et **5b** (known_hosts). Le coffre (5c),
-le verrouillage (5d) et l'agent SSH (5e) seront ajoutés ici.
+État : étape 5, sous-étapes **5a** (russh 0.66.1), **5b** (known_hosts) et **5c** (coffre).
+Le verrouillage automatique (5d) et l'agent SSH (5e) seront ajoutés ici.
 
 ## Menaces prises en compte
 
@@ -9,7 +9,7 @@ le verrouillage (5d) et l'agent SSH (5e) seront ajoutés ici.
 |---|---|
 | Interception de la connexion (homme du milieu) | Vérification de la clé d'hôte à chaque connexion ; clé modifiée = connexion bloquée |
 | Serveur malveillant qui exploite le client | russh relevé à 0.66.1 (RUSTSEC-2026-0492, -0493, -0494 corrigées) |
-| Secrets lisibles sur disque | Aucun mot de passe ni passphrase écrit sur disque (coffre chiffré à venir en 5c) |
+| Secrets lisibles sur disque | Uniquement dans le coffre chiffré (age), sur demande explicite ; rien en clair |
 | Secrets dans les journaux | Aucun `println!`/`tracing` de secret ; `Debug` masqué (`Auth`, `SecretSlot`) |
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
 
@@ -80,6 +80,66 @@ plus jamais écrit.
 `HostKeyPolicy::Fingerprint` (empreinte exacte attendue) sert aux tests et au CLI
 (`crates/core/examples/shell.rs`). Il n'existe **aucune** politique qui accepte toute clé.
 
+## Coffre chiffré (5c)
+
+Code : `crates/vault/src/lib.rs` (cœur), `crates/app/src/locking.rs` (application).
+
+### Choix cryptographique
+
+**age** (crate `age` 0.13, sans options) : le mot de passe maître est dérivé par **scrypt**,
+le contenu chiffré et authentifié par **ChaCha20-Poly1305** en flux. Nous n'avons écrit ni
+format, ni gestion de nonces, ni paramètres : tout est délégué à age (format spécifié,
+récupérable avec l'outil `age`/`rage`). Coût scrypt réglé par age pour ~1 s : **1,2 s**
+mesuré ici en release (`cargo run --release -p sshrust-vault --example kdf_timing`). À
+l'ouverture, age refuse un coût supérieur d'un facteur 16 à celui de la machine
+(protection contre un fichier piégé).
+
+### Fichier
+
+`~/.config/sshrust/vault.age` (`SSHRUST_VAULT_FILE`), écrit de façon atomique (temporaire puis
+renommage), droits **0600**. Contenu déchiffré : TOML `version` + liste `host_id` / `secret`
+(mots de passe et passphrases uniquement ; les clés privées restent dans leurs fichiers).
+Illisible dans un éditeur : vérifié par un test (ni secret, ni nom de champ, ni mot de passe
+maître dans les octets).
+
+### En mémoire
+
+- Coffre ouvert : secrets dans des `Zeroizing<String>`, mot de passe maître dans un
+  `SecretString` (effacés à la destruction). **Verrouiller = détruire la valeur `Vault`.**
+- Le contenu déchiffré lu sur disque passe par un tampon `Zeroizing`, puis chaque `String`
+  est **déplacé** (même tampon) dans un `Zeroizing`.
+- Pour écrire, `save_job` sérialise dans un tampon `Zeroizing` et efface les copies
+  temporaires des secrets ; le chiffrement (lent) s'exécute ensuite dans `spawn_blocking`.
+- `Debug` de `Vault`, `SaveJob` et `VaultHandoff` : aucun secret.
+
+### Application
+
+- Création depuis la barre de statut : mot de passe maître saisi deux fois, **10 caractères
+  minimum** (`check_master`), avertissement « ne peut pas être récupéré ».
+- Coffre existant : **écran de verrouillage** au démarrage, fond **opaque** (rien de visible
+  dessous) ; au démarrage seulement, « Continuer sans le coffre » est possible. Pendant
+  l'affichage de cet écran, **aucune touche** n'atteint les sessions ni les raccourcis.
+- Mauvais mot de passe : message, champ vidé, nouvel essai.
+- Secrets : la modale de connexion propose « Enregistrer dans le coffre » (si ouvert) ;
+  à la connexion, ordre de recherche : coffre, puis mémorisé pour la session, puis saisie.
+  Supprimer un hôte oublie son secret ; le menu de l'hôte permet d'oublier un secret devenu
+  faux (il n'est jamais effacé automatiquement).
+- Verrouillage manuel (bouton de la barre de statut) : coffre détruit, secrets « pour la
+  session » effacés, écran de verrouillage NON contournable. Les sessions ouvertes restent
+  actives dessous.
+- Écritures : une seule à la fois (`SaveQueue`) ; une demande pendant une écriture en
+  relance une avec l'état le plus récent, pour qu'une ancienne sauvegarde n'en écrase
+  jamais une plus récente.
+
+### Limites connues (coffre)
+
+- Le texte tapé (mot de passe maître, secrets) transite par des `String` d'iced et par les
+  tampons internes de `toml`/`age` : non effacés.
+- Le mot de passe maître reste en mémoire tant que le coffre est ouvert (nécessaire pour
+  rechiffrer à chaque modification).
+- Pas encore de changement de mot de passe maître dans l'interface (l'API existe :
+  `Vault::change_master`) ; prévu avec les réglages (étape 8).
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
@@ -100,6 +160,11 @@ plus jamais écrit.
   journalisées.
 
 ## Tests
+
+- `crates/vault` (9) : aller-retour, suppression persistée, mauvais mot de passe, fichier
+  illisible et en 0600, falsification détectée (en-tête et contenu), changement de mot de
+  passe maître, refus d'écraser un coffre, `Debug` sans secret, règles du mot de passe maître.
+- `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent).
 
 - `known_hosts.rs` (9) : connue / inconnue / autres types, clé changée dans le fichier en
   lecture seule, « changée » l'emporte sur « connue », noms hachés, écriture limitée au
