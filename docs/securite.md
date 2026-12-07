@@ -1,7 +1,7 @@
 # SSHRUST : sécurité (document de relecture)
 
-État : étape 5, sous-étapes **5a** (russh 0.66.1), **5b** (known_hosts), **5c** (coffre) et
-**5d** (verrouillage). L'agent SSH (5e) sera ajouté ici.
+État : étape 5 complète : **5a** (russh 0.66.1), **5b** (known_hosts), **5c** (coffre),
+**5d** (verrouillage), **5e** (agent SSH).
 
 ## Menaces prises en compte
 
@@ -155,6 +155,20 @@ maître dans les octets).
 - Pas encore de changement de mot de passe maître dans l'interface (l'API existe :
   `Vault::change_master`) ; prévu avec les réglages (étape 8).
 
+## Agent SSH (5e)
+
+Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
+
+- Les clés privées **restent dans l'agent** : SSHRUST ne lit ni ne reçoit jamais la clé,
+  l'agent signe le défi d'authentification. Aucun secret n'est demandé ni stocké.
+- Socket : `SSH_AUTH_SOCK` (ou un chemin explicite, utilisé par les tests). L'agent est
+  joint **avant** le serveur : agent absent ou vide = erreur claire, sans trafic réseau.
+- Chaque identité de l'agent est proposée jusqu'à acceptation (meilleur hachage RSA choisi
+  si besoin). Attention : un agent chargé de nombreuses clés peut atteindre le
+  `MaxAuthTries` du serveur, comme avec OpenSSH.
+- Unix uniquement pour l'instant (Pageant / OpenSSH Windows : plus tard).
+- La transmission de l'agent au serveur (*agent forwarding*) n'est **pas** activée.
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
@@ -190,7 +204,9 @@ maître dans les octets).
 - `app.rs` : confirmation du remplacement (nom exact, casse comprise, jamais vide).
 - `form.rs` : confiance explicite obligatoire, clé modifiée non acceptable, migration.
 - Docker (`crates/core/tests/docker.rs`) : `known_hosts_flow_unknown_then_known`,
-  `known_hosts_changed_key_blocks`, mauvaise empreinte fixée.
+  `known_hosts_changed_key_blocks`, mauvaise empreinte fixée,
+  `agent_authentication_with_real_ssh_agent` (vrai `ssh-agent` : vide, puis `ssh-add`,
+  connexion réussie, socket absente).
 
 ```bash
 cargo test --workspace
