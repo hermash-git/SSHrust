@@ -88,6 +88,51 @@ impl KnownHosts {
     }
 }
 
+impl KnownHosts {
+    /// Remplace la clé enregistrée pour `host:port` dans le fichier de SSHRUST (action
+    /// volontaire après une clé modifiée) : retire les entrées de cet hôte, garde une copie
+    /// `<fichier>.old` comme `ssh-keygen -R`, puis enregistre `key`.
+    ///
+    /// Ne touche JAMAIS aux fichiers en lecture seule : si l'ancienne clé s'y trouve, la
+    /// vérification restera `Changed`. Seules les entrées en clair sont retirées (SSHRUST
+    /// n'écrit pas de noms hachés).
+    pub fn replace(&self, host: &str, port: u16, key: &PublicKey) -> Result<()> {
+        let io = |source| Error::KnownHosts {
+            path: self.own.clone(),
+            source: russh::keys::Error::IO(source),
+        };
+        match std::fs::read_to_string(&self.own) {
+            Ok(text) => {
+                let entry = host_entry(host, port);
+                let kept: String = text
+                    .lines()
+                    .filter(|line| {
+                        let hosts = line.split_whitespace().next().unwrap_or("");
+                        line.starts_with('#') || !hosts.split(',').any(|h| h == entry)
+                    })
+                    .map(|line| format!("{line}\n"))
+                    .collect();
+                std::fs::write(self.own.with_extension("old"), &text).map_err(io)?;
+                let tmp = self.own.with_extension("tmp");
+                std::fs::write(&tmp, kept).map_err(io)?;
+                std::fs::rename(&tmp, &self.own).map_err(io)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
+        }
+        self.learn(host, port, key)
+    }
+}
+
+/// Nom d'hôte tel qu'écrit dans `known_hosts` : `hôte` (port 22) ou `[hôte]:port`.
+fn host_entry(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_owned()
+    } else {
+        format!("[{host}]:{port}")
+    }
+}
+
 /// Empreinte SHA256 au format de `ssh-keygen -lf` (`SHA256:…`).
 pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
@@ -101,11 +146,7 @@ pub fn key_type(key: &PublicKey) -> String {
 /// Commande OpenSSH standard pour retirer les clés enregistrées d'un hôte d'un fichier
 /// (fonctionne aussi avec les noms d'hôtes hachés).
 pub fn removal_command(host: &str, port: u16, file: &Path) -> String {
-    let entry = if port == 22 {
-        host.to_owned()
-    } else {
-        format!("[{host}]:{port}")
-    };
+    let entry = host_entry(host, port);
     format!("ssh-keygen -R \"{entry}\" -f \"{}\"", file.display())
 }
 
@@ -223,6 +264,55 @@ mod tests {
         assert!(matches!(
             kh.check("srv", 22, &key(ED)),
             Err(Error::KnownHosts { .. })
+        ));
+    }
+
+    #[test]
+    fn replace_swaps_key_in_own_file_only() {
+        let own_lines = format!(
+            "# commentaire\n[10.0.0.1]:2222 ssh-ed25519 {ED_OTHER}\nautre ssh-ed25519 {ED_OTHER}\n\
+             [10.0.0.1]:22 ssh-ed25519 {ED_OTHER}\n"
+        );
+        let (kh, own, _) = setup(&own_lines, "");
+        assert!(matches!(
+            kh.check("10.0.0.1", 2222, &key(ED)).unwrap(),
+            HostKeyStatus::Changed { .. }
+        ));
+        kh.replace("10.0.0.1", 2222, &key(ED)).unwrap();
+        assert_eq!(
+            kh.check("10.0.0.1", 2222, &key(ED)).unwrap(),
+            HostKeyStatus::Known
+        );
+        let text = std::fs::read_to_string(&own).unwrap();
+        // Les autres hôtes (et le même hôte sur un autre port) sont conservés.
+        assert!(text.contains("# commentaire"), "{text}");
+        assert!(
+            text.contains(&format!("autre ssh-ed25519 {ED_OTHER}")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("[10.0.0.1]:22 ssh-ed25519 {ED_OTHER}")),
+            "{text}"
+        );
+        assert!(
+            !text.contains(&format!("[10.0.0.1]:2222 ssh-ed25519 {ED_OTHER}")),
+            "{text}"
+        );
+        // Copie de sauvegarde de l'ancien fichier.
+        let backup = std::fs::read_to_string(own.with_extension("old")).unwrap();
+        assert_eq!(backup, own_lines);
+    }
+
+    #[test]
+    fn replace_never_touches_read_only_files() {
+        let openssh_lines = format!("srv ssh-ed25519 {ED_OTHER}\n");
+        let (kh, _, openssh) = setup("", &openssh_lines);
+        kh.replace("srv", 22, &key(ED)).unwrap();
+        assert_eq!(std::fs::read_to_string(&openssh).unwrap(), openssh_lines);
+        // L'ancienne clé d'OpenSSH bloque toujours.
+        assert!(matches!(
+            kh.check("srv", 22, &key(ED)).unwrap(),
+            HostKeyStatus::Changed { file } if file == openssh
         ));
     }
 
