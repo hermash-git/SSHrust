@@ -9,7 +9,7 @@ use std::time::Duration;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use sshrust_core::{Auth, Session, Shell, ShellEvent, Target, Zeroizing};
-use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key};
+use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key, encode_paste};
 
 const COLS: usize = 90;
 const ROWS: usize = 26;
@@ -161,5 +161,44 @@ async fn vim_round_trip_through_engine() {
     .await
     .expect("fermeture");
     assert_eq!(closed, Some(0));
+    session.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn bracketed_paste_round_trip() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    assert!(
+        t.engine.input_mode().bracketed_paste,
+        "le shell (readline) doit activer le collage encadré"
+    );
+
+    // Collage multiligne avec une fausse fin de collage injectée : rien ne doit s'exécuter
+    // avant la touche Entrée.
+    let pasted = encode_paste("echo \"A$((40+2))\x1b[201~\necho PIEGE\"", true);
+    t.shell.write(&pasted).await.unwrap();
+    t.wait_for("texte collé affiché", |s| contains(s, "echo PIEGE"))
+        .await;
+    assert!(
+        !contains(&t.engine.snapshot(), "A42"),
+        "exécuté avant Entrée !"
+    );
+
+    t.key(Key::Named(Named::Enter), None).await;
+    t.wait_for("exécution", |s| {
+        (0..s.rows).any(|r| s.row_text(r) == "A42[201~")
+    })
+    .await;
+    println!("{}", dump(&t.engine.snapshot()));
     session.disconnect().await.unwrap();
 }
