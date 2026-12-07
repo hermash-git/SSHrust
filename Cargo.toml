@@ -12,7 +12,7 @@ publish = false
 sshrust-core = { path = "crates/core" }
 sshrust-terminal = { path = "crates/terminal" }
 iced = { version = "=0.14.0", features = ["canvas", "tokio"] }
-russh = "0.60"
+russh = "0.66"
 alacritty_terminal = { version = "0.26", default-features = false }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 thiserror = "2"

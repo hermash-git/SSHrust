@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use russh::client;
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKey};
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use zeroize::Zeroizing;
 
 use crate::shell::Shell;
@@ -206,8 +206,10 @@ struct Client {
 impl client::Handler for Client {
     type Error = Error;
 
-    async fn check_server_key(&mut self, key: &PublicKey) -> Result<bool> {
-        let actual = key.fingerprint(HashAlg::Sha256).to_string();
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool> {
+        // Certificat d'hôte : pas d'autorité de certification gérée, on vérifie la clé
+        // publique certifiée comme une clé ordinaire.
+        let actual = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         // Renvoyer une erreur (et non `Ok(false)`) permet de remonter l'empreinte reçue.
         verify_fingerprint(&self.expected_fingerprint, &actual)?;
         Ok(true)
