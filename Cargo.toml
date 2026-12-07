@@ -10,6 +10,11 @@ publish = false
 
 [workspace.dependencies]
 iced = { version = "=0.14.0", features = ["canvas", "tokio"] }
+russh = "0.60"
+thiserror = "2"
+zeroize = "1.9"
+tokio = "1.48"
+crossterm = "0.29"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
