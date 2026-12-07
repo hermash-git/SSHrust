@@ -1,7 +1,7 @@
 # SSHRUST : sécurité (document de relecture)
 
-État : étape 5, sous-étapes **5a** (russh 0.66.1), **5b** (known_hosts) et **5c** (coffre).
-Le verrouillage automatique (5d) et l'agent SSH (5e) seront ajoutés ici.
+État : étape 5, sous-étapes **5a** (russh 0.66.1), **5b** (known_hosts), **5c** (coffre) et
+**5d** (verrouillage). L'agent SSH (5e) sera ajouté ici.
 
 ## Menaces prises en compte
 
@@ -131,6 +131,21 @@ maître dans les octets).
   relance une avec l'état le plus récent, pour qu'une ancienne sauvegarde n'en écrase
   jamais une plus récente.
 
+### Verrouillage (5d)
+
+- **Automatique** après **15 minutes** sans activité (`AUTO_LOCK_AFTER` ;
+  `SSHRUST_AUTO_LOCK_SECS` pour les essais, minimum 5 s). Activité = touche, clic, molette,
+  y compris dans un champ ; PAS les mouvements de souris (trop fréquents) ni la sortie des
+  sessions (qui n'est pas une présence humaine).
+- **Manuel** : Ctrl+Maj+L ou le bouton de la barre de statut.
+- Actif seulement si un coffre existe (son mot de passe maître déverrouille) et que l'écran
+  n'est pas déjà verrouillé. Sans coffre, Ctrl+Maj+L explique qu'il faut en créer un.
+- Effet : coffre déchiffré détruit, secrets « pour la session » effacés, modale fermée,
+  écran de verrouillage **non contournable** et opaque ; aucune touche n'atteint les
+  sessions, qui continuent de tourner dessous.
+- Au déverrouillage, l'horloge d'inactivité repart de zéro (sinon reverrouillage immédiat).
+- Vérification par minuterie toutes les `délai / 4` (bornée entre 1 et 30 s).
+
 ### Limites connues (coffre)
 
 - Le texte tapé (mot de passe maître, secrets) transite par des `String` d'iced et par les
@@ -164,7 +179,8 @@ maître dans les octets).
 - `crates/vault` (9) : aller-retour, suppression persistée, mauvais mot de passe, fichier
   illisible et en 0600, falsification détectée (en-tête et contenu), changement de mot de
   passe maître, refus d'écraser un coffre, `Debug` sans secret, règles du mot de passe maître.
-- `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent).
+- `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent),
+  délai d'inactivité exact (et horloge qui recule), intervalle de vérification borné.
 
 - `known_hosts.rs` (9) : connue / inconnue / autres types, clé changée dans le fichier en
   lecture seule, « changée » l'emporte sur « connue », noms hachés, écriture limitée au
