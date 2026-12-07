@@ -16,6 +16,8 @@ russh = "0.60"
 alacritty_terminal = { version = "0.26", default-features = false }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 thiserror = "2"
+serde = { version = "1.0", features = ["derive"] }
+toml = "1.2"
 zeroize = "1.9"
 tokio = "1.48"
 crossterm = "0.29"

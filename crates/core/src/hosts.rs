@@ -1,0 +1,369 @@
+//! Hôtes enregistrés et leur stockage TOML. Aucun secret n'est stocké ici.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::Target;
+
+/// Version du format de `hosts.toml`.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// Méthode d'authentification d'un hôte (le secret éventuel est demandé à la connexion).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "kebab-case")]
+pub enum HostAuth {
+    Password,
+    Key { path: PathBuf },
+    Agent,
+}
+
+/// Un hôte enregistré.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Host {
+    pub id: u64,
+    pub name: String,
+    pub address: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    pub user: String,
+    pub auth: HostAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Empreinte SHA256 approuvée explicitement par l'utilisateur.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+    /// Dernière connexion réussie (secondes depuis l'époque Unix).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_connected: Option<u64>,
+}
+
+fn default_port() -> u16 {
+    22
+}
+
+impl Host {
+    /// `utilisateur@adresse:port`
+    pub fn label(&self) -> String {
+        format!("{}@{}:{}", self.user, self.address, self.port)
+    }
+
+    /// Cible de connexion, seulement si une empreinte a été approuvée.
+    pub fn target(&self) -> Option<Target> {
+        Some(Target {
+            host: self.address.clone(),
+            port: self.port,
+            user: self.user.clone(),
+            host_fingerprint: self.fingerprint.clone()?,
+        })
+    }
+
+    /// Vrai si le nom ou l'adresse contient `query` (sans tenir compte de la casse).
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.is_empty()
+            || self.name.to_lowercase().contains(&query)
+            || self.address.to_lowercase().contains(&query)
+    }
+}
+
+/// Erreurs de lecture ou d'écriture du fichier d'hôtes.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("impossible de lire ou d'écrire {} : {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("fichier d'hôtes illisible ({}) : {source}", path.display())]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+    #[error("impossible d'encoder les hôtes : {0}")]
+    Encode(#[from] toml::ser::Error),
+    #[error("format de fichier d'hôtes non pris en charge (version {0})")]
+    UnsupportedVersion(u32),
+}
+
+#[derive(Serialize, Deserialize)]
+struct HostFile {
+    version: u32,
+    #[serde(default)]
+    hosts: Vec<Host>,
+}
+
+/// Liste d'hôtes persistée dans un fichier TOML.
+#[derive(Debug)]
+pub struct HostStore {
+    path: PathBuf,
+    hosts: Vec<Host>,
+}
+
+impl HostStore {
+    /// Charge le fichier ; un fichier absent donne une liste vide. Un fichier illisible est
+    /// une erreur (on ne l'écrase jamais, pour ne pas perdre de données).
+    pub fn load(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
+        let path = path.into();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    path,
+                    hosts: Vec::new(),
+                });
+            }
+            Err(source) => return Err(StoreError::Io { path, source }),
+        };
+        let file: HostFile = match toml::from_str(&text) {
+            Ok(file) => file,
+            Err(source) => return Err(StoreError::Parse { path, source }),
+        };
+        if file.version != FORMAT_VERSION {
+            return Err(StoreError::UnsupportedVersion(file.version));
+        }
+        Ok(Self {
+            path,
+            hosts: file.hosts,
+        })
+    }
+
+    /// Écrit le fichier de façon atomique : fichier temporaire puis renommage, pour qu'une
+    /// coupure n'en laisse jamais une version à moitié écrite.
+    pub fn save(&self) -> Result<(), StoreError> {
+        let text = toml::to_string_pretty(&HostFile {
+            version: FORMAT_VERSION,
+            hosts: self.hosts.clone(),
+        })?;
+        let io = |source| StoreError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        let tmp = self.path.with_extension("toml.tmp");
+        let mut file = open_private(&tmp).map_err(io)?;
+        file.write_all(text.as_bytes()).map_err(io)?;
+        file.sync_all().map_err(io)?;
+        std::fs::rename(&tmp, &self.path).map_err(io)?;
+        Ok(())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn hosts(&self) -> &[Host] {
+        &self.hosts
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Host> {
+        self.hosts.iter().find(|h| h.id == id)
+    }
+
+    fn next_id(&self) -> u64 {
+        self.hosts.iter().map(|h| h.id).max().unwrap_or(0) + 1
+    }
+
+    /// Ajoute (si `host.id == 0` ou inconnu) ou remplace un hôte ; renvoie son identifiant.
+    pub fn upsert(&mut self, mut host: Host) -> u64 {
+        if let Some(existing) = self
+            .hosts
+            .iter_mut()
+            .find(|h| h.id == host.id && host.id != 0)
+        {
+            *existing = host;
+            return existing.id;
+        }
+        host.id = self.next_id();
+        let id = host.id;
+        self.hosts.push(host);
+        id
+    }
+
+    pub fn remove(&mut self, id: u64) -> Option<Host> {
+        let index = self.hosts.iter().position(|h| h.id == id)?;
+        Some(self.hosts.remove(index))
+    }
+
+    /// Copie un hôte sous le nom « … (copie) » ; renvoie l'identifiant de la copie.
+    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+        let mut copy = self.get(id)?.clone();
+        copy.id = 0;
+        copy.name = format!("{} (copie)", copy.name);
+        copy.last_connected = None;
+        Some(self.upsert(copy))
+    }
+
+    /// Note une connexion réussie.
+    pub fn touch(&mut self, id: u64, now: u64) {
+        if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
+            host.last_connected = Some(now);
+        }
+    }
+
+    /// Ajoute les hôtes dont le nom n'existe pas encore ; renvoie le nombre d'ajouts.
+    pub fn import(&mut self, hosts: Vec<Host>) -> usize {
+        let mut added = 0;
+        for host in hosts {
+            if !self.hosts.iter().any(|h| h.name == host.name) {
+                self.upsert(Host { id: 0, ..host });
+                added += 1;
+            }
+        }
+        added
+    }
+}
+
+/// Fichier lisible par son seul propriétaire sous Unix (il ne contient pas de secret, mais
+/// la liste des serveurs n'a pas à être publique).
+fn open_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Dossier temporaire unique (sans dépendance supplémentaire).
+    pub(crate) fn temp_dir() -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("sshrust-test-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    pub(crate) fn host(name: &str) -> Host {
+        Host {
+            id: 0,
+            name: name.into(),
+            address: "127.0.0.1".into(),
+            port: 2222,
+            user: "test".into(),
+            auth: HostAuth::Password,
+            group: Some("Docker".into()),
+            tags: vec!["test".into()],
+            fingerprint: Some("SHA256:abc".into()),
+            last_connected: None,
+        }
+    }
+
+    #[test]
+    fn missing_file_is_empty_store() {
+        let store = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        assert!(store.hosts().is_empty());
+    }
+
+    #[test]
+    fn save_and_reload_round_trip() {
+        let path = temp_dir().join("sub/hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let a = store.upsert(host("a"));
+        let mut key_host = host("b");
+        key_host.auth = HostAuth::Key {
+            path: "/home/u/.ssh/id_ed25519".into(),
+        };
+        key_host.fingerprint = None;
+        let b = store.upsert(key_host);
+        store.touch(a, 1_700_000_000);
+        store.save().unwrap();
+        assert!(!path.with_extension("toml.tmp").exists());
+
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.hosts(), store.hosts());
+        assert_eq!((a, b), (1, 2));
+        assert_eq!(reloaded.get(a).unwrap().last_connected, Some(1_700_000_000));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn file_format_is_readable_toml() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        store.upsert(host("docker"));
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("version = 1"), "{text}");
+        assert!(text.contains("name = \"docker\""), "{text}");
+        assert!(text.contains("method = \"password\""), "{text}");
+    }
+
+    #[test]
+    fn corrupted_file_is_an_error_and_is_kept() {
+        let path = temp_dir().join("hosts.toml");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "version = 1\n[[hosts]]\nname = ").unwrap();
+        assert!(matches!(
+            HostStore::load(&path),
+            Err(StoreError::Parse { .. })
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "version = 1\n[[hosts]]\nname = "
+        );
+        std::fs::write(&path, "version = 99\n").unwrap();
+        assert!(matches!(
+            HostStore::load(&path),
+            Err(StoreError::UnsupportedVersion(99))
+        ));
+    }
+
+    #[test]
+    fn upsert_remove_duplicate() {
+        let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+        let id = store.upsert(host("a"));
+        let mut edited = store.get(id).unwrap().clone();
+        edited.name = "renamed".into();
+        assert_eq!(store.upsert(edited), id);
+        assert_eq!(store.hosts().len(), 1);
+        let copy = store.duplicate(id).unwrap();
+        assert_eq!(store.get(copy).unwrap().name, "renamed (copie)");
+        assert_eq!(store.remove(id).unwrap().name, "renamed");
+        assert_eq!(store.hosts().len(), 1);
+        // Les identifiants ne sont pas réutilisés tant qu'un plus grand existe.
+        assert_eq!(store.upsert(host("c")), 3);
+    }
+
+    #[test]
+    fn import_skips_existing_names() {
+        let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+        store.upsert(host("a"));
+        assert_eq!(store.import(vec![host("a"), host("b")]), 1);
+        assert_eq!(store.hosts().len(), 2);
+    }
+
+    #[test]
+    fn search_and_target() {
+        let mut h = host("Prod Web");
+        assert!(h.matches("prod") && h.matches("127.0") && h.matches(" "));
+        assert!(!h.matches("staging"));
+        assert_eq!(h.label(), "test@127.0.0.1:2222");
+        assert_eq!(h.target().unwrap().host_fingerprint, "SHA256:abc");
+        h.fingerprint = None;
+        assert!(
+            h.target().is_none(),
+            "pas de connexion sans empreinte approuvée"
+        );
+    }
+}
