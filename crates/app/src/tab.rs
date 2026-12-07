@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
+use sshrust_core::Zeroizing;
 use sshrust_terminal::{
     Engine, Palette, Screen, TerminalEvent, encode_key, encode_paste, key_for_terminal,
 };
@@ -34,6 +35,24 @@ pub enum KeyOutcome {
     Paste,
 }
 
+/// Délai avant l'essai automatique n° `attempt` (1, 2, 3), `None` au-delà : 2 s, 5 s, 10 s.
+pub fn retry_delay(attempt: u8) -> Option<Duration> {
+    match attempt {
+        1 => Some(Duration::from_secs(2)),
+        2 => Some(Duration::from_secs(5)),
+        3 => Some(Duration::from_secs(10)),
+        _ => None,
+    }
+}
+
+/// Prochain essai automatique de reconnexion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retry {
+    /// Numéro de l'essai (1 à 3).
+    pub attempt: u8,
+    pub at: Instant,
+}
+
 pub struct Tab {
     pub id: TabId,
     /// Nom de l'hôte, affiché dans l'onglet.
@@ -45,6 +64,12 @@ pub struct Tab {
     pub screen: Screen,
     pub state: TabState,
     commands: Option<UnboundedSender<Command>>,
+    /// Essai automatique programmé (connexion perdue).
+    pub retry: Option<Retry>,
+    /// Essais automatiques déjà faits depuis la dernière connexion réussie.
+    attempts: u8,
+    /// La connexion en cours est une reconnexion (messages adaptés).
+    reconnecting: bool,
 }
 
 impl Tab {
@@ -67,6 +92,9 @@ impl Tab {
             screen,
             state: TabState::Connecting,
             commands: None,
+            retry: None,
+            attempts: 0,
+            reconnecting: false,
         }
     }
 
@@ -113,6 +141,12 @@ impl Tab {
     pub fn on_session(&mut self, event: SessionEvent) {
         match event {
             SessionEvent::Ready(commands) => {
+                if self.reconnecting {
+                    self.notice("reconnecté");
+                }
+                self.reconnecting = false;
+                self.attempts = 0;
+                self.retry = None;
                 self.commands = Some(commands);
                 self.state = TabState::Connected {
                     since: Instant::now(),
@@ -139,9 +173,9 @@ impl Tab {
                     self.state = TabState::Exited(code);
                 }
             }
-            SessionEvent::Failed(error) => {
-                self.notice(&format!("erreur : {error}"));
-                self.state = TabState::Failed(error);
+            SessionEvent::Failed { message, .. } => {
+                self.notice(&format!("erreur : {message}"));
+                self.state = TabState::Failed(message);
                 self.commands = None;
             }
         }
@@ -153,6 +187,54 @@ impl Tab {
             self.refresh();
             self.send(Command::Resize(cols as u32, rows as u32));
         }
+    }
+
+    /// Vrai si une reconnexion automatique est pertinente après cet événement : connexion
+    /// perdue, ou échec passager d'une reconnexion déjà en cours. Jamais après un `exit`.
+    pub fn wants_auto_reconnect(&self, event: &SessionEvent) -> bool {
+        match event {
+            SessionEvent::Closed(_, reason) => reason.is_unexpected(),
+            SessionEvent::Failed { retryable, .. } => *retryable && self.reconnecting,
+            _ => false,
+        }
+    }
+
+    /// Programme l'essai automatique suivant ; `false` si les 3 essais sont épuisés.
+    pub fn schedule_retry(&mut self, now: Instant) -> bool {
+        let attempt = self.attempts + 1;
+        match retry_delay(attempt) {
+            Some(delay) => {
+                self.retry = Some(Retry {
+                    attempt,
+                    at: now + delay,
+                });
+                true
+            }
+            None => {
+                self.retry = None;
+                false
+            }
+        }
+    }
+
+    /// Relance la session dans le même onglet (le terminal garde son contenu).
+    /// `automatic` : compte comme un essai automatique.
+    pub fn restart(&mut self, secret: Option<Zeroizing<String>>, automatic: bool) {
+        if automatic {
+            self.attempts += 1;
+        } else {
+            self.attempts = 0;
+        }
+        self.retry = None;
+        self.reconnecting = true;
+        self.commands = None;
+        self.state = TabState::Connecting;
+        // Nouvel emplacement de secret = nouvelle identité d'abonnement : iced lance une
+        // nouvelle tâche de session.
+        self.secret = SecretSlot::new(secret);
+        self.engine
+            .feed(b"\r\n\x1b[0m\xe2\x94\x80\xe2\x94\x80 reconnexion \xe2\x94\x80\xe2\x94\x80\r\n");
+        self.refresh();
     }
 
     /// Demande la fermeture propre de la connexion (avant de retirer l'onglet).
@@ -253,5 +335,113 @@ impl Tab {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use sshrust_core::{CloseReason, HostAuth, HostKeyPolicy, Target};
+
+    fn tab() -> Tab {
+        let connection = Connection {
+            host_id: 1,
+            target: Target {
+                host: "127.0.0.1".into(),
+                port: 2222,
+                user: "test".into(),
+                host_key: HostKeyPolicy::Fingerprint("SHA256:x".into()),
+            },
+            auth: HostAuth::Password,
+        };
+        let palette = Palette {
+            foreground: Default::default(),
+            background: Default::default(),
+            cursor: Default::default(),
+            selection: Default::default(),
+            ansi: Default::default(),
+        };
+        Tab::new(
+            1,
+            "Docker".into(),
+            connection,
+            SecretSlot::default(),
+            (80, 24),
+            palette,
+        )
+    }
+
+    fn lost() -> SessionEvent {
+        SessionEvent::Closed(None, CloseReason::ConnectionLost("keepalive".into()))
+    }
+
+    fn network_failure() -> SessionEvent {
+        SessionEvent::Failed {
+            message: "réseau".into(),
+            retryable: true,
+        }
+    }
+
+    #[test]
+    fn auto_reconnect_only_after_an_unexpected_loss() {
+        let mut t = tab();
+        assert!(t.wants_auto_reconnect(&lost()));
+        assert!(!t.wants_auto_reconnect(&SessionEvent::Closed(Some(0), CloseReason::Exited)));
+        // Échec réseau à la PREMIÈRE connexion : bandeau, pas de boucle automatique.
+        assert!(!t.wants_auto_reconnect(&network_failure()));
+        // Pendant une reconnexion : un échec passager relance, un refus non.
+        t.restart(None, true);
+        assert!(t.wants_auto_reconnect(&network_failure()));
+        let refused = SessionEvent::Failed {
+            message: "clé d'hôte modifiée".into(),
+            retryable: false,
+        };
+        assert!(!t.wants_auto_reconnect(&refused));
+    }
+
+    #[test]
+    fn three_automatic_attempts_then_manual() {
+        let mut t = tab();
+        let now = Instant::now();
+        t.on_session(lost());
+        assert!(matches!(t.state, TabState::Lost(_)));
+        for (attempt, delay) in [(1, 2), (2, 5), (3, 10)] {
+            assert!(t.schedule_retry(now));
+            assert_eq!(
+                t.retry,
+                Some(Retry {
+                    attempt,
+                    at: now + Duration::from_secs(delay)
+                })
+            );
+            t.restart(None, true);
+            assert_eq!(t.state, TabState::Connecting);
+            t.on_session(network_failure());
+        }
+        assert!(
+            !t.schedule_retry(now),
+            "plus d'essai automatique après le 3e"
+        );
+        assert_eq!(t.retry, None);
+    }
+
+    #[test]
+    fn manual_restart_resets_the_attempt_counter() {
+        let mut t = tab();
+        t.restart(None, true);
+        t.restart(None, true);
+        t.restart(None, false);
+        assert!(t.schedule_retry(Instant::now()));
+        assert_eq!(t.retry.map(|r| r.attempt), Some(1));
+    }
+
+    #[test]
+    fn retry_schedule_is_2_5_10_seconds_then_stops() {
+        assert_eq!(retry_delay(1), Some(Duration::from_secs(2)));
+        assert_eq!(retry_delay(2), Some(Duration::from_secs(5)));
+        assert_eq!(retry_delay(3), Some(Duration::from_secs(10)));
+        assert_eq!(retry_delay(4), None);
+        assert_eq!(retry_delay(0), None);
     }
 }

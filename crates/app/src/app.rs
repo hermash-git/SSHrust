@@ -41,7 +41,21 @@ pub struct SecretPrompt {
     pub remember: bool,
     /// Enregistrer aussi dans le coffre (s'il est ouvert).
     pub save_to_vault: bool,
+    /// Reconnexion d'un onglet existant (au lieu d'en ouvrir un nouveau).
+    pub reconnect_tab: Option<TabId>,
 }
+
+/// Onglet fermé dont la tâche envoie encore la déconnexion SSH propre : son abonnement est
+/// gardé vivant jusqu'à l'accusé de réception (ou `CLOSE_GRACE`).
+struct Closing {
+    id: TabId,
+    connection: Connection,
+    secret: SecretSlot,
+    deadline: Instant,
+}
+
+/// Délai maximal accordé à une déconnexion propre.
+const CLOSE_GRACE: Duration = Duration::from_secs(5);
 
 pub enum Modal {
     Secret(SecretPrompt),
@@ -99,6 +113,7 @@ pub struct App {
     pub(crate) save_queue: SaveQueue,
     /// Dernière activité (touche, clic, molette) et délai de verrouillage automatique.
     pub(crate) last_activity: Instant,
+    closing: Vec<Closing>,
     auto_lock_after: Duration,
 }
 
@@ -144,6 +159,9 @@ pub enum Message {
     // Verrouillage automatique
     Activity,
     LockTick(Instant),
+    // Fiabilité
+    Reconnect(TabId),
+    RetryTick(Instant),
 }
 
 impl App {
@@ -187,6 +205,7 @@ impl App {
             create_vault: None,
             save_queue: SaveQueue::default(),
             last_activity: Instant::now(),
+            closing: Vec::new(),
             auto_lock_after: locking::auto_lock_after(),
         }
     }
@@ -430,6 +449,7 @@ impl App {
                     value: Zeroizing::new(String::new()),
                     remember: false,
                     save_to_vault: false,
+                    reconnect_tab: None,
                 }));
                 return iced::widget::operation::focus(SECRET_INPUT);
             }
@@ -465,22 +485,129 @@ impl App {
         let ids = self.ids();
         if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
             tab.close();
+            // Session active : on garde son abonnement le temps de la déconnexion propre.
+            if tab.is_connected() {
+                self.closing.push(Closing {
+                    id,
+                    connection: tab.connection.clone(),
+                    secret: tab.secret.clone(),
+                    deadline: Instant::now() + CLOSE_GRACE,
+                });
+            }
         }
         if self.active == Some(id) {
             self.active = neighbour_after_close(&ids, id);
         }
-        // Retirer l'onglet retire aussi son abonnement : la tâche de session est abandonnée.
         self.tabs.retain(|t| t.id != id);
     }
 
+    /// Secret utilisable SANS rien demander (coffre ouvert, mémorisé pour la session, clé non
+    /// chiffrée, agent) : `Some(secret)` ; `None` s'il faudrait demander à l'utilisateur.
+    fn secret_without_prompt(&self, host_id: u64) -> Option<Option<Zeroizing<String>>> {
+        let host = self.host(host_id)?;
+        let stored = || {
+            self.vault_secret(host_id)
+                .or_else(|| self.remembered.get(&host_id).cloned())
+        };
+        match &host.auth {
+            HostAuth::Password => stored().map(Some),
+            HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
+                Ok(false) => Some(None),
+                Ok(true) => stored().map(Some),
+                Err(_) => None,
+            },
+            HostAuth::Agent => Some(None),
+        }
+    }
+
+    /// « Reconnecter » (bandeau) : tout de suite si le secret est disponible, sinon on le
+    /// demande, puis l'onglet est relancé sur place.
+    fn reconnect(&mut self, id: TabId) -> Task<Message> {
+        let Some(host_id) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.connection.host_id)
+        else {
+            return Task::none();
+        };
+        if let Some(secret) = self.secret_without_prompt(host_id) {
+            if let Some(tab) = self.tab_mut(id) {
+                tab.restart(secret, false);
+            }
+            return Task::none();
+        }
+        let kind = match self.host(host_id).map(|h| &h.auth) {
+            Some(HostAuth::Password) => SecretKind::Password,
+            Some(HostAuth::Key { .. }) => SecretKind::Passphrase,
+            _ => return Task::none(),
+        };
+        self.modal = Some(Modal::Secret(SecretPrompt {
+            host_id,
+            kind,
+            value: Zeroizing::new(String::new()),
+            remember: false,
+            save_to_vault: false,
+            reconnect_tab: Some(id),
+        }));
+        iced::widget::operation::focus(SECRET_INPUT)
+    }
+
+    /// Essais automatiques arrivés à échéance, et déconnexions propres trop longues.
+    fn retry_tick(&mut self, now: Instant) {
+        self.closing.retain(|c| c.deadline > now);
+        let due: Vec<(TabId, u64)> = self
+            .tabs
+            .iter()
+            .filter(|t| t.retry.is_some_and(|r| r.at <= now))
+            .map(|t| (t.id, t.connection.host_id))
+            .collect();
+        for (id, host_id) in due {
+            let secret = self.secret_without_prompt(host_id);
+            if let Some(tab) = self.tab_mut(id) {
+                match secret {
+                    Some(secret) => tab.restart(secret, true),
+                    // Le secret n'est plus disponible (coffre verrouillé…) : reconnexion manuelle.
+                    None => tab.retry = None,
+                }
+            }
+        }
+    }
+
     fn on_session(&mut self, id: TabId, event: SessionEvent) {
+        // Onglet déjà fermé : on attend seulement l'accusé de la déconnexion propre.
+        if self.closing.iter().any(|c| c.id == id) {
+            if matches!(
+                event,
+                SessionEvent::Closed(..) | SessionEvent::Failed { .. }
+            ) {
+                self.closing.retain(|c| c.id != id);
+            }
+            return;
+        }
         let ready = matches!(event, SessionEvent::Ready(_));
-        let failed = matches!(event, SessionEvent::Failed(_));
-        let Some(tab) = self.tab_mut(id) else {
+        let hard_failure = matches!(
+            event,
+            SessionEvent::Failed {
+                retryable: false,
+                ..
+            }
+        );
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
             return;
         };
         let host_id = tab.connection.host_id;
+        let auto = tab.wants_auto_reconnect(&event);
+        let can_auto = auto && self.secret_without_prompt(host_id).is_some();
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
         tab.on_session(event);
+        if can_auto {
+            tab.schedule_retry(Instant::now());
+        } else if auto {
+            tab.retry = None;
+        }
         if ready {
             if let Ok(store) = &mut self.store {
                 store.touch(host_id, storage::now_secs());
@@ -489,8 +616,9 @@ impl App {
                 self.error(e);
             }
         }
-        // Un secret mémorisé qui a échoué ne doit pas être réessayé en boucle.
-        if failed {
+        // Un secret mémorisé refusé ne doit pas être réessayé en boucle (une panne réseau,
+        // elle, ne remet pas le secret en cause).
+        if hard_failure {
             self.remembered.remove(&host_id);
         }
     }
@@ -618,6 +746,7 @@ impl App {
                         value,
                         remember,
                         save_to_vault,
+                        reconnect_tab,
                         ..
                     } = prompt;
                     if remember {
@@ -628,8 +757,13 @@ impl App {
                     } else {
                         Task::none()
                     };
-                    if let Some(host) = self.host(host_id).cloned() {
-                        self.open_tab(&host, Some(value));
+                    match reconnect_tab.and_then(|id| self.tab_mut(id)) {
+                        Some(tab) => tab.restart(Some(value), false),
+                        None => {
+                            if let Some(host) = self.host(host_id).cloned() {
+                                self.open_tab(&host, Some(value));
+                            }
+                        }
                     }
                     return saved;
                 }
@@ -644,6 +778,8 @@ impl App {
             Message::ReplaceHostKey => return self.replace_host_key(),
             Message::Vault(message) => return self.vault_update(message),
             Message::Activity => self.last_activity = Instant::now(),
+            Message::Reconnect(id) => return self.reconnect(id),
+            Message::RetryTick(now) => self.retry_tick(now),
             Message::LockTick(now) => {
                 if self.can_lock()
                     && locking::should_lock(self.last_activity, now, self.auto_lock_after)
@@ -907,7 +1043,7 @@ impl App {
         let terminal = TerminalView::new(&tab.screen, self.metrics)
             .font(fonts::MONO)
             .on_event(move |event| Message::Terminal(id, event));
-        container(
+        let terminal = container(
             Canvas::new(terminal)
                 .width(Length::Fill)
                 .height(Length::Fill),
@@ -915,8 +1051,70 @@ impl App {
         .padding(t.layout.terminal_padding)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(move |_| ui::surface(t.colors.terminal, None))
-        .into()
+        .style(move |_| ui::surface(t.colors.terminal, None));
+        match self.connection_banner(tab) {
+            // Superposé : la grille du terminal (et sa taille côté serveur) ne bouge pas.
+            Some(banner) => iced::widget::stack![terminal, banner].into(),
+            None => terminal.into(),
+        }
+    }
+
+    /// Bandeau « connexion perdue » (écran 3 de la spécification) : raison, compte à rebours
+    /// de la reconnexion automatique, « Reconnecter » et « Fermer ».
+    fn connection_banner<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
+        let t = &self.theme;
+        let c = t.colors;
+        let (title, detail) = match &tab.state {
+            TabState::Lost(why) => ("Connexion perdue", why.as_str()),
+            TabState::Failed(why) => ("Connexion impossible", why.as_str()),
+            _ => return None,
+        };
+        let countdown = tab.retry.map(|retry| {
+            let left = retry.at.saturating_duration_since(Instant::now()).as_secs() + 1;
+            format!("Nouvel essai dans {left} s (essai {} sur 3)", retry.attempt)
+        });
+        let mut text_col = iced::widget::column![
+            iced::widget::text(title).size(t.text.base).color(c.text),
+            iced::widget::text(detail)
+                .size(t.text.sm)
+                .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(0.25));
+        if let Some(countdown) = countdown {
+            text_col = text_col.push(
+                iced::widget::text(countdown)
+                    .size(t.text.sm)
+                    .color(c.warning),
+            );
+        }
+        let radius = t.radius.md;
+        let banner = container(
+            row![
+                ui::status_dot(t, ui::Status::Error),
+                container(text_col).width(Length::Fill),
+                ui::primary_button(t, "Reconnecter", Some(Message::Reconnect(tab.id))),
+                ui::ghost_button(t, "Fermer", Some(Message::Close(tab.id))),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center),
+        )
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(c.error_tint)),
+            border: iced::Border {
+                color: c.error,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        Some(
+            container(banner)
+                .padding(t.spacing.x(2.0))
+                .width(Length::Fill)
+                .into(),
+        )
     }
 
     fn status_bar(&self) -> Element<'_, Message> {
@@ -982,6 +1180,21 @@ impl App {
         // Horloge seulement quand une durée de session est affichée.
         if self.active_tab().is_some_and(|tab| tab.uptime().is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        }
+        // Déconnexions propres en cours : leurs abonnements restent vivants.
+        for closing in &self.closing {
+            subscriptions.push(
+                session::subscription(
+                    closing.id,
+                    closing.connection.clone(),
+                    closing.secret.clone(),
+                )
+                .map(Message::Session),
+            );
+        }
+        // Compte à rebours des reconnexions et délai des déconnexions propres.
+        if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
+            subscriptions.push(time::every(Duration::from_secs(1)).map(Message::RetryTick));
         }
         Subscription::batch(subscriptions)
     }

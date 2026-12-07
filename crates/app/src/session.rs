@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{Auth, CloseReason, HostAuth, Session, ShellEvent, Target, Zeroizing};
+use sshrust_core::{
+    Auth, CloseReason, ConnectOptions, HostAuth, Session, ShellEvent, Target, Zeroizing,
+};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// Identifiant d'un onglet de session.
@@ -88,7 +90,11 @@ pub enum SessionEvent {
     Output(Vec<u8>),
     /// Fin de session : code de sortie éventuel et raison (fin normale ou coupure).
     Closed(Option<u32>, CloseReason),
-    Failed(String),
+    /// Échec ; `retryable` : problème passager (réseau), reconnexion automatique possible.
+    Failed {
+        message: String,
+        retryable: bool,
+    },
 }
 
 /// Abonnement de la session de l'onglet `id`. Il vit tant que l'onglet existe : fermer
@@ -107,13 +113,28 @@ fn stream(
     let (id, connection, secret) = data.clone();
     iced::stream::channel(64, async move |mut output| {
         if let Err(error) = run(id, &connection, &secret, &mut output).await {
-            let _ = output
-                .send((id, SessionEvent::Failed(error.to_string())))
-                .await;
+            let failed = SessionEvent::Failed {
+                message: error.to_string(),
+                retryable: error.is_retryable(),
+            };
+            let _ = output.send((id, failed)).await;
         }
         // Un abonnement ne doit pas se terminer seul.
         std::future::pending::<()>().await;
     })
+}
+
+/// Réglages de connexion ; `SSHRUST_KEEPALIVE_SECS` raccourcit l'intervalle de keepalive
+/// pour les essais (détection d'une coupure en ~3 × l'intervalle).
+fn connect_options() -> ConnectOptions {
+    let mut options = ConnectOptions::default();
+    if let Some(secs) = std::env::var("SSHRUST_KEEPALIVE_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        options.keepalive_interval = std::time::Duration::from_secs(secs.max(1));
+    }
+    options
 }
 
 /// Authentification à partir du secret saisi (pris dans l'emplacement, qui se vide).
@@ -138,7 +159,7 @@ async fn run(
 ) -> sshrust_core::Result<()> {
     let session = {
         let auth = auth(connection, secret);
-        Session::connect(&connection.target, &auth).await?
+        Session::connect_with(&connection.target, &auth, connect_options()).await?
     };
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
     let mut shell = session.open_shell(80, 24).await?;
@@ -163,7 +184,15 @@ async fn run(
             order = orders.recv() => match order {
                 Some(Command::Write(bytes)) => shell.write(&bytes).await?,
                 Some(Command::Resize(cols, rows)) => shell.resize(cols, rows).await?,
-                Some(Command::Close) | None => break,
+                Some(Command::Close) | None => {
+                    // Fermeture demandée : déconnexion SSH propre, PUIS accusé de réception
+                    // (l'application garde l'abonnement vivant jusque-là).
+                    let _ = session.disconnect().await;
+                    let _ = output
+                        .send((id, SessionEvent::Closed(None, CloseReason::Exited)))
+                        .await;
+                    return Ok(());
+                }
             },
         }
     }
