@@ -5,11 +5,13 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 
 > Statut : étapes 0 (préparation), 1 (cœur SSH) et 2 (terminal) terminées ; étape 3 (coque de l'application) à venir.
 
-## Essayer le terminal (fenêtre iced)
+## Lancer l'application
 
 ```bash
-cargo run -p sshrust-app --example terminal -- $(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}')
+cargo run -p sshrust-app -- $(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}')
 ```
+
+Sans argument, l'application s'ouvre sur l'accueil (liste d'hôtes à venir, étape 4). Avec l'empreinte du conteneur de test (temporaire), elle ouvre directement une session ; Ctrl+Maj+T ouvre un onglet de plus, Ctrl+Maj+W ferme l'onglet, Ctrl+Tab passe au suivant.
 
 Molette ou Maj+PageHaut/Bas pour l'historique, glisser pour sélectionner (double clic : mot, triple : ligne), Ctrl+Maj+C pour copier, Ctrl+Maj+V ou Maj+Inser pour coller. Mesure de fluidité : `cargo run --release -p sshrust-app --example flood`.
 
