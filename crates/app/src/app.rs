@@ -448,6 +448,13 @@ impl App {
         let Some(paths) = self.paths.clone() else {
             return;
         };
+        // Cas courant (pas de configuration SSH) : un message clair, pas une erreur système.
+        if !paths.ssh_config.is_file() {
+            return self.info(format!(
+                "Aucun fichier {} : rien à importer.",
+                paths.ssh_config.display()
+            ));
+        }
         let hosts = match sshrust_core::import_ssh_config(
             &paths.ssh_config,
             &paths.home,
