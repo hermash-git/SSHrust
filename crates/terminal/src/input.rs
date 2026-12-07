@@ -4,7 +4,7 @@
 //! doit être intercepté par l'application AVANT l'appel à [`encode_key`].
 
 use iced::keyboard::key::Named;
-use iced::keyboard::{Key, Modifiers};
+use iced::keyboard::{Key, Location, Modifiers};
 
 /// Modes du terminal distant qui changent l'encodage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -18,6 +18,19 @@ pub struct InputMode {
 }
 
 const ESC: u8 = 0x1b;
+
+/// Choisit la touche à passer à [`encode_key`] pour un événement iced.
+///
+/// iced fournit `key` SANS modificateurs ; or sous Linux, Verr Num en est un : le « 1 » du pavé
+/// numérique y arrive comme `End`, le « 8 » comme `ArrowUp`… Pour le pavé, on prend donc
+/// `modified_key`, qui reflète l'état de Verr Num (chiffre si actif, navigation sinon).
+pub fn key_for_terminal<'a>(key: &'a Key, modified_key: &'a Key, location: Location) -> &'a Key {
+    if location == Location::Numpad {
+        modified_key
+    } else {
+        key
+    }
+}
 
 /// Encode une touche. `text` est le texte produit par l'événement iced (disposition, Maj et
 /// AltGr déjà appliqués) ; `key` sert aux touches nommées et aux Ctrl+touche.
@@ -354,5 +367,32 @@ mod tests {
             encode_paste("héllo 日本", true),
             "\x1b[200~héllo 日本\x1b[201~".as_bytes()
         );
+    }
+
+    #[test]
+    fn numpad_follows_num_lock() {
+        let end = Key::Named(Named::End);
+        let one = Key::Character("1".into());
+        // Verr Num actif : `key` sans modificateurs vaut End, `modified_key` vaut « 1 ».
+        let key = key_for_terminal(&end, &one, Location::Numpad);
+        assert_eq!(encode_key(key, NONE, Some("1"), NORMAL).unwrap(), b"1");
+        // Verr Num inactif : les deux valent End, la touche navigue.
+        let key = key_for_terminal(&end, &end, Location::Numpad);
+        assert_eq!(encode_key(key, NONE, None, NORMAL).unwrap(), b"\x1b[F");
+        // Opérateurs et Entrée du pavé.
+        let plus = Key::Character("+".into());
+        let key = key_for_terminal(&plus, &plus, Location::Numpad);
+        assert_eq!(encode_key(key, NONE, Some("+"), NORMAL).unwrap(), b"+");
+        let enter = Key::Named(Named::Enter);
+        let key = key_for_terminal(&enter, &enter, Location::Numpad);
+        assert_eq!(encode_key(key, NONE, None, NORMAL).unwrap(), b"\r");
+    }
+
+    #[test]
+    fn standard_keys_ignore_modified_key() {
+        // Hors pavé, `key` (sans Maj) reste la référence pour les Ctrl+touche.
+        let c = Key::Character("c".into());
+        let upper = Key::Character("C".into());
+        assert_eq!(key_for_terminal(&c, &upper, Location::Standard), &c);
     }
 }

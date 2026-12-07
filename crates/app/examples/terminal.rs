@@ -19,6 +19,7 @@ use sshrust_app::theme::Theme;
 use sshrust_core::{Auth, Session, ShellEvent, Target, Zeroizing};
 use sshrust_terminal::{
     CellMetrics, Engine, Screen, TerminalEvent, TerminalView, encode_key, encode_paste,
+    key_for_terminal,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -173,6 +174,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
         },
         Message::Key(keyboard::Event::KeyPressed {
             key,
+            modified_key,
+            location,
             modifiers,
             text,
             ..
@@ -201,7 +204,8 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
                 }
             }
 
-            if let Some(bytes) = encode_key(&key, modifiers, text.as_deref(), mode) {
+            let key = key_for_terminal(&key, &modified_key, location);
+            if let Some(bytes) = encode_key(key, modifiers, text.as_deref(), mode) {
                 app.engine.scroll_to_bottom();
                 app.screen = app.engine.snapshot();
                 app.send(Command::Write(bytes));
