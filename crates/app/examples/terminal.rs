@@ -1,4 +1,8 @@
-//! Étape 2b : vraie session SSH dans la fenêtre iced (moteur + saisie + redimensionnement).
+//! Étapes 2b/2c : vraie session SSH dans la fenêtre iced (moteur, saisie, redimensionnement,
+//! historique à la molette, sélection à la souris, copier-coller).
+//!
+//! Raccourcis : Ctrl+Maj+C copie la sélection, Ctrl+Maj+V ou Maj+Inser colle,
+//! Maj+PageHaut/PageBas fait défiler l'historique.
 //!
 //! `cargo run -p sshrust-app --example terminal -- <SHA256:…> [--key CHEMIN] [--user U] [--host H] [--port P]`
 //!
@@ -8,11 +12,14 @@
 use std::path::PathBuf;
 
 use iced::futures::{SinkExt, Stream};
+use iced::keyboard::{Key, key::Named};
 use iced::widget::canvas::Canvas;
-use iced::{Element, Length, Size, Subscription, Task, keyboard, window};
+use iced::{Element, Length, Size, Subscription, Task, clipboard, keyboard, window};
 use sshrust_app::theme::Theme;
 use sshrust_core::{Auth, Session, ShellEvent, Target, Zeroizing};
-use sshrust_terminal::{CellMetrics, Engine, Screen, TerminalView, encode_key};
+use sshrust_terminal::{
+    CellMetrics, Engine, Screen, TerminalEvent, TerminalView, encode_key, encode_paste,
+};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 const WINDOW: Size = Size::new(1100.0, 720.0);
@@ -44,6 +51,8 @@ enum SessionEvent {
 enum Message {
     Session(SessionEvent),
     Key(keyboard::Event),
+    Terminal(TerminalEvent),
+    Paste(Option<String>),
     Resized(Size),
 }
 
@@ -118,6 +127,13 @@ impl App {
         }
     }
 
+    /// Défile dans l'historique (positif = vers le haut).
+    fn scroll(&mut self, lines: i32) -> Task<Message> {
+        self.engine.scroll(lines);
+        self.screen = self.engine.snapshot();
+        Task::none()
+    }
+
     /// Message local affiché dans le terminal (connexion fermée, erreur).
     fn notice(&mut self, text: &str) {
         self.engine
@@ -162,11 +178,82 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             ..
         }) => {
             let mode = app.engine.input_mode();
+            let is = |c: &str| matches!(&key, Key::Character(k) if k.eq_ignore_ascii_case(c));
+            let ctrl_shift = modifiers.control() && modifiers.shift();
+
+            // Raccourcis de l'application, interceptés AVANT l'encodage.
+            if ctrl_shift && is("c") {
+                return app
+                    .engine
+                    .selection_text()
+                    .map_or(Task::none(), clipboard::write);
+            }
+            if (ctrl_shift && is("v")) || (modifiers.shift() && key == Key::Named(Named::Insert)) {
+                return clipboard::read().map(Message::Paste);
+            }
+            // Dans l'écran alternatif (vim, less…), Maj+PageHaut/Bas reste au programme.
+            if modifiers.shift() && !mode.alt_screen {
+                let page = app.engine.size().1 as i32;
+                match key {
+                    Key::Named(Named::PageUp) => return app.scroll(page),
+                    Key::Named(Named::PageDown) => return app.scroll(-page),
+                    _ => {}
+                }
+            }
+
             if let Some(bytes) = encode_key(&key, modifiers, text.as_deref(), mode) {
+                app.engine.scroll_to_bottom();
+                app.screen = app.engine.snapshot();
                 app.send(Command::Write(bytes));
             }
         }
         Message::Key(_) => {}
+        Message::Terminal(event) => match event {
+            TerminalEvent::SelectionStart {
+                row,
+                col,
+                right_half,
+                kind,
+            } => {
+                app.engine.start_selection(row, col, right_half, kind);
+                app.screen = app.engine.snapshot();
+            }
+            TerminalEvent::SelectionUpdate {
+                row,
+                col,
+                right_half,
+            } => {
+                app.engine.update_selection(row, col, right_half);
+                app.screen = app.engine.snapshot();
+            }
+            TerminalEvent::SelectionEnd => {}
+            TerminalEvent::Scroll(lines) => {
+                let mode = app.engine.input_mode();
+                if mode.alt_screen {
+                    // Pas d'historique dans l'écran alternatif : la molette envoie des flèches,
+                    // comme xterm et alacritty (vim, less, man défilent ainsi).
+                    let arrow = if lines > 0 {
+                        Named::ArrowUp
+                    } else {
+                        Named::ArrowDown
+                    };
+                    let key = Key::Named(arrow);
+                    if let Some(bytes) = encode_key(&key, keyboard::Modifiers::empty(), None, mode)
+                    {
+                        app.send(Command::Write(bytes.repeat(lines.unsigned_abs() as usize)));
+                    }
+                } else {
+                    return app.scroll(lines);
+                }
+            }
+        },
+        Message::Paste(Some(text)) => {
+            let bytes = encode_paste(&text, app.engine.input_mode().bracketed_paste);
+            app.engine.scroll_to_bottom();
+            app.screen = app.engine.snapshot();
+            app.send(Command::Write(bytes));
+        }
+        Message::Paste(None) => {}
         Message::Resized(size) => {
             let (cols, rows) = app.metrics.grid_size(size);
             if (cols, rows) != app.engine.size() {
@@ -180,7 +267,7 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
 }
 
 fn view(app: &App) -> Element<'_, Message> {
-    Canvas::new(TerminalView::new(&app.screen, app.metrics))
+    Canvas::new(TerminalView::new(&app.screen, app.metrics).on_event(Message::Terminal))
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
