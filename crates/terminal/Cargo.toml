@@ -9,5 +9,9 @@ publish.workspace = true
 alacritty_terminal.workspace = true
 iced.workspace = true
 
+[dev-dependencies]
+sshrust-core.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
 [lints]
 workspace = true

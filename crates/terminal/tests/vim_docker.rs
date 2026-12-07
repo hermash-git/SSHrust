@@ -1,0 +1,164 @@
+//! Bout en bout SANS fenêtre : vraie session SSH → moteur → touches via `encode_key`.
+//! Prouve la chaîne complète (taille du PTY, TERM, écran alternatif, mode curseur applicatif,
+//! réponses du terminal).
+//!
+//! `SSHRUST_TEST_FP=SHA256:… cargo test -p sshrust-terminal --test vim_docker -- --ignored --nocapture`
+
+use std::time::Duration;
+
+use iced::keyboard::key::Named;
+use iced::keyboard::{Key, Modifiers};
+use sshrust_core::{Auth, Session, Shell, ShellEvent, Target, Zeroizing};
+use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key};
+
+const COLS: usize = 90;
+const ROWS: usize = 26;
+
+fn target() -> Target {
+    Target {
+        host: "127.0.0.1".into(),
+        port: 2222,
+        user: "test".into(),
+        host_fingerprint: std::env::var("SSHRUST_TEST_FP")
+            .ok()
+            .filter(|fp| !fp.is_empty())
+            .expect("SSHRUST_TEST_FP absente ou vide (voir docker/README.md)"),
+    }
+}
+
+fn palette() -> Palette {
+    Palette {
+        foreground: Rgb::new(232, 236, 244),
+        background: Rgb::new(7, 10, 16),
+        cursor: Rgb::new(45, 212, 191),
+        ansi: [Rgb::new(128, 128, 128); 16],
+    }
+}
+
+struct Term {
+    shell: Shell,
+    engine: Engine,
+}
+
+impl Term {
+    /// Lit la sortie jusqu'à ce que `done(écran)` soit vrai (échec après 10 s).
+    async fn wait_for(&mut self, what: &str, done: impl Fn(&Screen) -> bool) {
+        let result = tokio::time::timeout(Duration::from_secs(10), async {
+            while !done(&self.engine.snapshot()) {
+                match self.shell.next_event().await {
+                    Some(ShellEvent::Output(bytes)) => {
+                        self.engine.feed(&bytes);
+                        let replies = self.engine.take_replies();
+                        if !replies.is_empty() {
+                            self.shell.write(&replies).await.unwrap();
+                        }
+                    }
+                    other => panic!("shell fermé pendant « {what} » : {other:?}"),
+                }
+            }
+        })
+        .await;
+        if result.is_err() {
+            panic!(
+                "délai dépassé pour « {what} »\n{}",
+                dump(&self.engine.snapshot())
+            );
+        }
+    }
+
+    async fn key(&mut self, key: Key, text: Option<&str>) {
+        let bytes = encode_key(&key, Modifiers::empty(), text, self.engine.input_mode())
+            .expect("la touche doit produire des octets");
+        self.shell.write(&bytes).await.unwrap();
+    }
+
+    async fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            let s = c.to_string();
+            match c {
+                '\r' => self.key(Key::Named(Named::Enter), None).await,
+                ' ' => self.key(Key::Named(Named::Space), Some(" ")).await,
+                _ => self.key(Key::Character(s.as_str().into()), Some(&s)).await,
+            }
+        }
+    }
+}
+
+fn dump(screen: &Screen) -> String {
+    (0..screen.rows)
+        .map(|r| format!("|{}", screen.row_text(r)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn contains(screen: &Screen, needle: &str) -> bool {
+    (0..screen.rows).any(|r| screen.row_text(r).contains(needle))
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn vim_round_trip_through_engine() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    t.type_text("rm -f /tmp/sshrust.txt; stty size; echo T=$TERM\r")
+        .await;
+    t.wait_for("stty", |s| contains(s, "T=xterm-256color"))
+        .await;
+    assert!(contains(&t.engine.snapshot(), &format!("{ROWS} {COLS}")));
+
+    // vim : écran alternatif + mode curseur applicatif.
+    t.type_text("vim /tmp/sshrust.txt\r").await;
+    t.wait_for("vim", |s| s.row_text(1).starts_with('~')).await;
+    assert!(t.engine.input_mode().app_cursor, "vim doit activer DECCKM");
+
+    t.type_text("iBonjour SSHRUST").await;
+    t.key(Key::Named(Named::Escape), None).await;
+    t.wait_for("texte saisi", |s| s.row_text(0) == "Bonjour SSHRUST")
+        .await;
+
+    // Flèche gauche (encodée ESC O D) puis `x` : supprime le « R » avant le « T » final.
+    t.key(Key::Named(Named::ArrowLeft), None).await;
+    t.type_text("x").await;
+    t.wait_for("flèche + x", |s| s.row_text(0) == "Bonjour SSHRUT")
+        .await;
+
+    t.type_text(":wq\r").await;
+    t.wait_for("retour au shell", |s| !s.row_text(1).starts_with('~'))
+        .await;
+    t.type_text("cat /tmp/sshrust.txt\r").await;
+    t.wait_for("cat", |s| {
+        (0..s.rows).any(|r| s.row_text(r) == "Bonjour SSHRUT")
+    })
+    .await;
+    assert!(
+        !t.engine.input_mode().app_cursor,
+        "DECCKM désactivé en quittant vim"
+    );
+
+    println!("{}", dump(&t.engine.snapshot()));
+
+    t.type_text("exit\r").await;
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match t.shell.next_event().await {
+                Some(ShellEvent::Output(bytes)) => t.engine.feed(&bytes),
+                Some(ShellEvent::Closed { exit_status }) => return exit_status,
+                None => return None,
+            }
+        }
+    })
+    .await
+    .expect("fermeture");
+    assert_eq!(closed, Some(0));
+    session.disconnect().await.unwrap();
+}
