@@ -1,8 +1,10 @@
 //! Moteur de terminal, saisie clavier et widget iced.
 
 pub mod engine;
+pub mod input;
 pub mod widget;
 
 pub use engine::{Cursor, CursorShape, Engine, Palette, Rgb, Screen, ScreenCell};
+pub use input::{InputMode, encode_key};
 pub use widget::{CellMetrics, TerminalView};
 pub mod testdata;
