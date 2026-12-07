@@ -42,7 +42,7 @@ SSHRUST_TEST_FP=$(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/
 
 ## Prérequis
 
-- Rust ≥ 1.88 (edition 2024)
+- Rust ≥ 1.92 (edition 2024)
 - Docker + Docker Compose (pour le serveur de test)
 
 ## Commandes

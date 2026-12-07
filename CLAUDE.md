@@ -42,7 +42,7 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 - `crates/terminal` : moteur alacritty_terminal + saisie clavier + widget iced.
 - `crates/app` : application iced (écrans, navigation, thème dans `src/theme.rs`).
 - `docker/` : serveur SSH de test.
-- Edition 2024, rust-version 1.88, `unsafe_code = "forbid"`, clippy `-D warnings`, rustfmt.
+- Edition 2024, rust-version 1.92 (relevée de 1.88 à l'étape 4 pour `rfd`), `unsafe_code = "forbid"`, clippy `-D warnings`, rustfmt.
 - Le code métier ne dépend jamais de l'interface ; l'interface appelle le cœur par des messages.
 
 # Environnement de test (Docker, jamais un vrai serveur)
