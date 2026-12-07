@@ -92,3 +92,74 @@ pub enum Error {
     #[error("erreur SSH : {0}")]
     Ssh(#[from] russh::Error),
 }
+
+impl Error {
+    /// Vrai pour un problème passager (réseau, délai) qui justifie une reconnexion
+    /// automatique. Jamais pour une clé d'hôte inconnue ou modifiée, une authentification
+    /// refusée ou un problème de clé : ceux-là demandent l'utilisateur.
+    pub fn is_retryable(&self) -> bool {
+        matches!(
+            self,
+            Self::Connect { .. }
+                | Self::Timeout { .. }
+                | Self::Ssh(
+                    russh::Error::IO(_)
+                        | russh::Error::Disconnect
+                        | russh::Error::HUP
+                        | russh::Error::KeepaliveTimeout
+                        | russh::Error::ConnectionTimeout
+                )
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_transient_errors_are_retryable() {
+        let io = || std::io::Error::other("réseau");
+        assert!(
+            Error::Connect {
+                addr: "h:22".into(),
+                source: io()
+            }
+            .is_retryable()
+        );
+        assert!(
+            Error::Timeout {
+                addr: "h:22".into()
+            }
+            .is_retryable()
+        );
+        assert!(Error::Ssh(russh::Error::IO(io())).is_retryable());
+        assert!(
+            !Error::HostKeyChanged {
+                host: "h".into(),
+                port: 22,
+                fingerprint: "SHA256:x".into(),
+                file: "/k".into()
+            }
+            .is_retryable()
+        );
+        assert!(
+            !Error::UnknownHostKey {
+                host: "h".into(),
+                port: 22,
+                fingerprint: "SHA256:x".into(),
+                key_type: "ssh-ed25519".into(),
+                other_types: false
+            }
+            .is_retryable()
+        );
+        assert!(
+            !Error::AuthRejected {
+                user: "u".into(),
+                method: "mot de passe"
+            }
+            .is_retryable()
+        );
+        assert!(!Error::ChannelRefused("le shell").is_retryable());
+    }
+}
