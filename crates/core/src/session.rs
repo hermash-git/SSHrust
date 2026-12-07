@@ -136,8 +136,13 @@ async fn open_transport(target: &Target) -> Result<client::Handle<Client>> {
 
 fn load_key(path: &PathBuf, passphrase: Option<&str>) -> Result<russh::keys::PrivateKey> {
     // Limite connue : russh lit le fichier de clé dans un `String` interne non effacé.
+    use russh::keys::{Error as KeyError, ssh_key};
     russh::keys::load_secret_key(path, passphrase).map_err(|source| match source {
-        russh::keys::Error::KeyIsEncrypted => Error::KeyNeedsPassphrase { path: path.clone() },
+        KeyError::KeyIsEncrypted => Error::KeyNeedsPassphrase { path: path.clone() },
+        // Le déchiffrement OpenSSH échoue sur son contrôle interne (`checkint`) : mauvaise passphrase.
+        KeyError::SshKey(ssh_key::Error::Crypto) if passphrase.is_some() => {
+            Error::WrongPassphrase { path: path.clone() }
+        }
         source => Error::KeyLoad {
             path: path.clone(),
             source,

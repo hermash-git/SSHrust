@@ -150,7 +150,7 @@ async fn bad_or_missing_passphrase_fails_before_connecting() {
         .await
         .err()
         .unwrap();
-    assert!(matches!(err, Error::KeyLoad { .. }), "{err}");
+    assert!(matches!(err, Error::WrongPassphrase { .. }), "{err}");
     let err = Session::connect(&target, &key(None)).await.err().unwrap();
     assert!(matches!(err, Error::KeyNeedsPassphrase { .. }), "{err}");
 }

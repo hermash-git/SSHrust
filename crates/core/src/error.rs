@@ -30,7 +30,11 @@ pub enum Error {
     #[error("la clé {} est protégée par une passphrase", path.display())]
     KeyNeedsPassphrase { path: PathBuf },
 
-    /// La clé privée n'a pas pu être chargée (fichier absent, format, mauvaise passphrase).
+    /// La passphrase fournie ne déchiffre pas la clé privée.
+    #[error("passphrase incorrecte pour la clé {}", path.display())]
+    WrongPassphrase { path: PathBuf },
+
+    /// La clé privée n'a pas pu être chargée (fichier absent, format non pris en charge…).
     #[error("impossible de charger la clé {} : {source}", path.display())]
     KeyLoad {
         path: PathBuf,
