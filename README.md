@@ -3,7 +3,7 @@
 Client SSH desktop 100 % Rust, inspiré de Termius : simple, moderne, thème sombre (puis clair).
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : étape 0 (préparation). Rien d'utilisable pour l'instant.
+> Statut : étape 0 (préparation) terminée ; étape 1 (cœur SSH) en cours. Rien d'utilisable pour l'instant.
 
 ## Structure
 

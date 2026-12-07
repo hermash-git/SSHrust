@@ -2,9 +2,9 @@
 
 ## État actuel
 
-- **Étape en cours : 0 · Préparation** (en attente de validation).
-- Fait : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (jetons sombres), fenêtre iced vide, serveur SSH de test Docker.
-- Prochaine étape : 1 · Cœur SSH sans interface.
+- **Étape en cours : 1 · Cœur SSH sans interface.**
+- Étape 0 validée : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (structure `Theme`, `Theme::dark()`, exposée par `crates/app/src/lib.rs`), fenêtre iced vide, serveur SSH de test Docker (clé de test générée, voir `docker/README.md`).
+- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest`.
 
 # Mission
 
