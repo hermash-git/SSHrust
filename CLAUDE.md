@@ -128,7 +128,7 @@ Mouse reporting pour vim/tmux, liens cliquables, recherche, mode pavé applicati
 - Ne jamais journaliser (tracing, println, debug) un mot de passe, une passphrase, une clé privée ou un contenu de coffre.
 - Les secrets sont dans des types qui s'effacent (`Zeroizing`), jamais clonés inutilement.
 - Pas de cryptographie maison : uniquement des crates reconnues.
-- Empreintes d'hôtes : première connexion = confirmation ; empreinte modifiée = connexion BLOQUÉE. Pas de `NoCheckServerKey` hors tests.
+- Empreintes d'hôtes : première connexion = confirmation ; empreinte modifiée = connexion BLOQUÉE (aucun bouton d'acceptation par défaut). Décision de l'utilisateur (étape 5) : remplacement possible seulement par une action secondaire volontaire (retaper le nom de l'hôte), et seulement si l'ancienne clé est dans un fichier de SSHRUST ; `~/.ssh/known_hosts` n'est jamais modifié. Pas de `NoCheckServerKey` hors tests.
 - Un fichier de coffre ouvert dans un éditeur de texte doit être illisible.
 - Tests uniquement sur le serveur Docker local, jamais sur un vrai serveur.
 - Les identifiants du conteneur de test sont jetables et ne servent nulle part ailleurs.

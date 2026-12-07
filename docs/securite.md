@@ -51,9 +51,17 @@ certificat d'hôte est vérifié par sa clé publique (aucune autorité gérée)
    `unknown` → modale « Clé d'hôte inconnue » : type, empreinte SHA256 complète,
    « Accepter et continuer » / « Annuler » (Échap = annuler). Accepter **ajoute la clé
    lue** au fichier de SSHRUST.
-   `changed` → écran rouge **bloquant** sans bouton d'acceptation ; il indique le fichier et
-   la commande standard `ssh-keygen -R "[hôte]:port" -f "<fichier>"` (les numéros de ligne de
-   russh sont faux après une ligne de commentaire, on ne les affiche pas).
+   `changed` → écran rouge **bloquant** sans bouton d'acceptation par défaut ; il indique le
+   fichier et la commande standard `ssh-keygen -R "[hôte]:port" -f "<fichier>"` (les numéros
+   de ligne de russh sont faux après une ligne de commentaire, on ne les affiche pas).
+   **Remplacement volontaire** (décision de l'utilisateur) : si l'ancienne clé est dans le
+   fichier de SSHRUST (ou est une empreinte de l'étape 4), un bouton rouge secondaire
+   « Remplacer l'ancienne clé » apparaît ; il reste désactivé tant que le **nom exact de
+   l'hôte** n'a pas été retapé (`replace_confirmed`). `KnownHosts::replace` retire alors les
+   entrées en clair de cet hôte du fichier de SSHRUST (copie `<fichier>.old`, comme
+   `ssh-keygen -R`) puis enregistre la nouvelle clé, et la clé est revérifiée. Si l'ancienne
+   clé est dans un fichier en lecture seule (`~/.ssh/known_hosts`), aucun bouton : seule la
+   commande est proposée, et la connexion reste bloquée tant qu'elle n'est pas retirée.
 3. La session revérifie la clé avec la politique `KnownHosts` : si elle a changé entre la
    lecture et la connexion, la connexion échoue (`UnknownHostKey` / `HostKeyChanged`).
 
@@ -93,9 +101,12 @@ plus jamais écrit.
 
 ## Tests
 
-- `known_hosts.rs` (7) : connue / inconnue / autres types, clé changée dans le fichier en
+- `known_hosts.rs` (9) : connue / inconnue / autres types, clé changée dans le fichier en
   lecture seule, « changée » l'emporte sur « connue », noms hachés, écriture limitée au
-  fichier de SSHRUST, fichiers absents, entrée illisible = erreur, commande `ssh-keygen -R`.
+  fichier de SSHRUST, fichiers absents, entrée illisible = erreur, commande `ssh-keygen -R`,
+  remplacement (autres hôtes conservés, sauvegarde `.old`, fichiers en lecture seule jamais
+  modifiés).
+- `app.rs` : confirmation du remplacement (nom exact, casse comprise, jamais vide).
 - `form.rs` : confiance explicite obligatoire, clé modifiée non acceptable, migration.
 - Docker (`crates/core/tests/docker.rs`) : `known_hosts_flow_unknown_then_known`,
   `known_hosts_changed_key_blocks`, mauvaise empreinte fixée.
