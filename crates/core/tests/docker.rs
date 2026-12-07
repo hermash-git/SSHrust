@@ -13,7 +13,9 @@ const KEY_PASSPHRASE: &str = "sshrust-key-pass";
 
 fn fingerprint() -> String {
     std::env::var("SSHRUST_TEST_FP")
-        .expect("définir SSHRUST_TEST_FP avec l'empreinte du conteneur (voir docker/README.md)")
+        .ok()
+        .filter(|fp| !fp.is_empty())
+        .expect("SSHRUST_TEST_FP absente ou vide : y mettre l'empreinte du conteneur (voir docker/README.md)")
 }
 
 fn target() -> Target {
