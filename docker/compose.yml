@@ -1,0 +1,26 @@
+# Serveur SSH de test LOCAL. Identifiants jetables, jamais réutilisés ailleurs.
+services:
+  sshrust-test:
+    image: lscr.io/linuxserver/openssh-server:latest
+    container_name: sshrust-test
+    hostname: sshrust-test
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=Etc/UTC
+      - USER_NAME=test
+      - USER_PASSWORD=sshrust-test
+      - PASSWORD_ACCESS=true
+      - SUDO_ACCESS=false
+      - PUBLIC_KEY_FILE=/keys/test_key.pub
+      - DOCKER_MODS=linuxserver/mods:universal-package-install
+      - INSTALL_PACKAGES=vim|htop|tmux
+    volumes:
+      # Clés d'hôte persistantes : l'empreinte ne change pas si on recrée le conteneur.
+      - ./config:/config
+      # Dossier docker/ en lecture seule, pour lire test_key.pub.
+      - ./:/keys:ro
+    ports:
+      # Lié à 127.0.0.1 uniquement : jamais exposé sur le réseau.
+      - "127.0.0.1:2222:2222"
+    restart: unless-stopped

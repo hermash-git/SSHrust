@@ -1,0 +1,60 @@
+# Serveur SSH de test
+
+Conteneur `lscr.io/linuxserver/openssh-server`, **local uniquement** (`127.0.0.1:2222`).
+Les identifiants ci-dessous sont jetables et ne servent nulle part ailleurs.
+
+| Élément              | Valeur                                  |
+|----------------------|-----------------------------------------|
+| Hôte / port          | `127.0.0.1` / `2222`                    |
+| Utilisateur          | `test`                                  |
+| Mot de passe         | `sshrust-test`                          |
+| Clé de test          | `docker/test_key` (Ed25519)             |
+| Passphrase de la clé | `sshrust-key-pass`                      |
+
+`docker/config/` (clés d'hôte, persistantes) et `docker/test_key*` sont ignorés par git.
+
+## Démarrer
+
+```bash
+docker compose -f docker/compose.yml up -d
+```
+
+vim, htop et tmux sont installés par un mod au démarrage : comptez quelques dizaines de secondes
+(`docker logs -f sshrust-test` jusqu'à `[ls.io-init] done.`).
+
+## Générer la clé de test (une seule fois)
+
+La clé publique n'existe pas au premier démarrage : on la génère dans le conteneur,
+on la copie dans `docker/`, puis on redémarre pour qu'elle soit autorisée.
+
+```bash
+docker exec sshrust-test ssh-keygen -t ed25519 -N sshrust-key-pass -C sshrust-test -f /tmp/test_key
+docker cp sshrust-test:/tmp/test_key docker/test_key
+docker cp sshrust-test:/tmp/test_key.pub docker/test_key.pub
+docker exec sshrust-test rm /tmp/test_key /tmp/test_key.pub
+chmod 600 docker/test_key
+docker restart sshrust-test
+```
+
+## Empreinte de la clé d'hôte
+
+```bash
+docker exec sshrust-test sh -c 'ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub'
+```
+
+Les exemples de SSHRUST prennent cette empreinte (`SHA256:…`) en premier argument.
+
+## Se connecter avec `ssh`
+
+Les options évitent de polluer votre `~/.ssh/known_hosts` avec ce serveur jetable.
+
+```bash
+ssh -p 2222 -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no test@127.0.0.1
+ssh -p 2222 -i docker/test_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no test@127.0.0.1
+```
+
+## Arrêter
+
+```bash
+docker compose -f docker/compose.yml down
+```
