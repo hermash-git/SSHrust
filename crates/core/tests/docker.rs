@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use sshrust_core::{Auth, Error, Session, ShellEvent, Target, Zeroizing};
+use sshrust_core::{
+    Auth, Error, Session, ShellEvent, Target, Zeroizing, key_needs_passphrase, probe_fingerprint,
+};
 
 const PASSWORD: &str = "sshrust-test";
 const KEY_PASSPHRASE: &str = "sshrust-key-pass";
@@ -168,4 +170,23 @@ async fn unreachable_port_gives_connect_error() {
         .unwrap();
     assert!(matches!(err, Error::Connect { .. }), "{err}");
     assert!(err.to_string().contains("127.0.0.1:1"), "{err}");
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn probe_reads_fingerprint_without_authenticating() {
+    assert_eq!(
+        probe_fingerprint("127.0.0.1", 2222).await.unwrap(),
+        fingerprint()
+    );
+    let err = probe_fingerprint("127.0.0.1", 1).await.unwrap_err();
+    assert!(matches!(err, Error::Connect { .. }), "{err}");
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn detects_encrypted_test_key() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/test_key");
+    assert!(key_needs_passphrase(&path).unwrap());
+    assert!(key_needs_passphrase(&path.with_file_name("absente")).is_err());
 }

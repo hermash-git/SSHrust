@@ -42,6 +42,10 @@ pub enum Error {
         source: russh::keys::Error,
     },
 
+    /// Le serveur n'a pas répondu à temps.
+    #[error("délai dépassé en se connectant à {addr}")]
+    Timeout { addr: String },
+
     /// Autre erreur du protocole SSH.
     #[error("erreur SSH : {0}")]
     Ssh(#[from] russh::Error),

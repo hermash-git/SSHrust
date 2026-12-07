@@ -12,6 +12,7 @@ zeroize.workspace = true
 serde.workspace = true
 toml.workspace = true
 ssh2-config.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync"] }

@@ -1,7 +1,7 @@
 //! Connexion SSH : transport, vérification de l'empreinte d'hôte, authentification.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,6 +16,8 @@ use crate::{Error, Result};
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 /// Nombre de keepalives sans réponse avant de considérer la connexion perdue.
 pub const KEEPALIVE_MAX: usize = 3;
+/// Délai maximal d'établissement d'une connexion (TCP + échange de clés).
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Serveur à joindre.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -25,12 +27,6 @@ pub struct Target {
     pub user: String,
     /// Empreinte attendue de la clé d'hôte, format `SHA256:…` (celui de `ssh-keygen -lf`).
     pub host_fingerprint: String,
-}
-
-impl Target {
-    fn addr(&self) -> String {
-        format!("{}:{}", self.host, self.port)
-    }
 }
 
 /// Méthode d'authentification. Les secrets s'effacent de la mémoire à la destruction.
@@ -120,31 +116,60 @@ fn config() -> Arc<client::Config> {
 
 /// Transport + échange de clés + vérification d'empreinte, commun à toutes les méthodes.
 async fn open_transport(target: &Target) -> Result<client::Handle<Client>> {
-    let client = Client {
-        expected_fingerprint: target.host_fingerprint.clone(),
-    };
-    client::connect(config(), (target.host.as_str(), target.port), client)
-        .await
-        .map_err(|err| match err {
-            Error::Ssh(russh::Error::IO(source)) => Error::Connect {
-                addr: target.addr(),
-                source,
-            },
-            other => other,
-        })
+    connect_checked(&target.host, target.port, &target.host_fingerprint).await
 }
 
-fn load_key(path: &PathBuf, passphrase: Option<&str>) -> Result<russh::keys::PrivateKey> {
+async fn connect_checked(
+    host: &str,
+    port: u16,
+    expected_fingerprint: &str,
+) -> Result<client::Handle<Client>> {
+    let addr = format!("{host}:{port}");
+    let client = Client {
+        expected_fingerprint: expected_fingerprint.to_owned(),
+    };
+    let connect = client::connect(config(), (host, port), client);
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Err(_) => Err(Error::Timeout { addr }),
+        Ok(Err(Error::Ssh(russh::Error::IO(source)))) => Err(Error::Connect { addr, source }),
+        Ok(result) => result,
+    }
+}
+
+/// Lit l'empreinte SHA256 de la clé d'hôte SANS l'accepter ni s'authentifier : l'échange de
+/// clés s'arrête dès la vérification (une empreinte attendue vide ne correspond jamais).
+pub async fn probe_fingerprint(host: &str, port: u16) -> Result<String> {
+    match connect_checked(host, port, "").await {
+        Err(Error::HostKeyMismatch { actual, .. }) => Ok(actual),
+        Err(other) => Err(other),
+        Ok(_) => unreachable!("une empreinte attendue vide est toujours refusée"),
+    }
+}
+
+/// Indique si la clé privée est protégée par une passphrase (sans rien demander).
+pub fn key_needs_passphrase(path: &Path) -> Result<bool> {
+    match load_key(path, None) {
+        Ok(_) => Ok(false),
+        Err(Error::KeyNeedsPassphrase { .. }) => Ok(true),
+        Err(other) => Err(other),
+    }
+}
+
+fn load_key(path: &Path, passphrase: Option<&str>) -> Result<russh::keys::PrivateKey> {
     // Limite connue : russh lit le fichier de clé dans un `String` interne non effacé.
     use russh::keys::{Error as KeyError, ssh_key};
     russh::keys::load_secret_key(path, passphrase).map_err(|source| match source {
-        KeyError::KeyIsEncrypted => Error::KeyNeedsPassphrase { path: path.clone() },
+        KeyError::KeyIsEncrypted => Error::KeyNeedsPassphrase {
+            path: path.to_owned(),
+        },
         // Le déchiffrement OpenSSH échoue sur son contrôle interne (`checkint`) : mauvaise passphrase.
         KeyError::SshKey(ssh_key::Error::Crypto) if passphrase.is_some() => {
-            Error::WrongPassphrase { path: path.clone() }
+            Error::WrongPassphrase {
+                path: path.to_owned(),
+            }
         }
         source => Error::KeyLoad {
-            path: path.clone(),
+            path: path.to_owned(),
             source,
         },
     })
