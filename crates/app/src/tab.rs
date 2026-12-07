@@ -8,7 +8,7 @@ use sshrust_terminal::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::session::{Command, Connection, SessionEvent, TabId};
+use crate::session::{Command, Connection, SecretSlot, SessionEvent, TabId};
 use crate::ui::Status;
 
 /// État de la connexion d'un onglet.
@@ -30,7 +30,11 @@ pub enum KeyOutcome {
 
 pub struct Tab {
     pub id: TabId,
+    /// Nom de l'hôte, affiché dans l'onglet.
+    pub title: String,
     pub connection: Connection,
+    /// Secret de la session, lu (et vidé) par la tâche à la connexion.
+    pub secret: SecretSlot,
     pub engine: Engine,
     pub screen: Screen,
     pub state: TabState,
@@ -38,12 +42,21 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub fn new(id: TabId, connection: Connection, grid: (usize, usize), palette: Palette) -> Self {
+    pub fn new(
+        id: TabId,
+        title: String,
+        connection: Connection,
+        secret: SecretSlot,
+        grid: (usize, usize),
+        palette: Palette,
+    ) -> Self {
         let engine = Engine::new(grid.0, grid.1, palette);
         let screen = engine.snapshot();
         Self {
             id,
+            title,
             connection,
+            secret,
             engine,
             screen,
             state: TabState::Connecting,
@@ -59,10 +72,9 @@ impl Tab {
         }
     }
 
-    /// Libellé de l'onglet : `utilisateur@hôte`.
-    pub fn label(&self) -> String {
-        let t = &self.connection.target;
-        format!("{}@{}", t.user, t.host)
+    /// Vrai si la session est connectée.
+    pub fn is_connected(&self) -> bool {
+        matches!(self.state, TabState::Connected { .. })
     }
 
     /// Durée de la session connectée.

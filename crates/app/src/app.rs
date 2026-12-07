@@ -1,32 +1,70 @@
-//! Coque de l'application : onglet d'accueil, onglets de session, barre de statut.
+//! Coque de l'application : onglet d'accueil (hôtes), onglets de session, barre de statut.
 
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Canvas;
-use iced::widget::{Space, column, container, row, text};
+use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
+use sshrust_core::{Host, HostAuth, HostStore, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
-use crate::session::{self, Connection, SessionEvent, TabId};
-use crate::tab::{KeyOutcome, Tab};
+use crate::form::{FormAction, FormMessage, HostForm};
+use crate::session::{self, Connection, SecretSlot, SessionEvent, TabId};
+use crate::storage::{self, Paths};
+use crate::tab::{KeyOutcome, Tab, TabState};
 use crate::theme::Theme;
 use crate::{fonts, ui};
 
 /// Taille initiale de la fenêtre.
 pub const WINDOW: Size = Size::new(1180.0, 760.0);
 
+/// Identifiant du champ de la modale de secret (pour lui donner le focus).
+pub(crate) const SECRET_INPUT: &str = "secret-input";
+
+/// Secret demandé à la connexion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKind {
+    Password,
+    Passphrase,
+}
+
+pub struct SecretPrompt {
+    pub host_id: u64,
+    pub kind: SecretKind,
+    pub value: Zeroizing<String>,
+    pub remember: bool,
+}
+
+pub enum Modal {
+    Secret(SecretPrompt),
+    ConfirmDelete(u64),
+}
+
 pub struct App {
-    theme: Theme,
+    pub(crate) theme: Theme,
     metrics: CellMetrics,
     window: Size,
-    tabs: Vec<Tab>,
+    pub(crate) tabs: Vec<Tab>,
     /// Onglet affiché ; `None` = accueil.
-    active: Option<TabId>,
+    pub(crate) active: Option<TabId>,
     next_id: TabId,
-    search: String,
-    /// Cible passée en ligne de commande (TEMPORAIRE, jusqu'à la liste d'hôtes de l'étape 4).
-    test_target: Option<Connection>,
+    pub(crate) search: String,
+    pub(crate) paths: Option<Paths>,
+    /// Hôtes enregistrés, ou message d'erreur si le fichier est illisible (il n'est alors
+    /// jamais réécrit).
+    pub(crate) store: Result<HostStore, String>,
+    pub(crate) selected: Option<u64>,
+    pub(crate) collapsed: HashSet<String>,
+    /// Hôte dont le menu contextuel est ouvert.
+    pub(crate) menu: Option<u64>,
+    pub(crate) form: Option<HostForm>,
+    pub(crate) modal: Option<Modal>,
+    /// Message affiché en haut de l'accueil (texte, erreur ?).
+    pub(crate) notice: Option<(String, bool)>,
+    /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
+    remembered: HashMap<u64, Zeroizing<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -39,16 +77,41 @@ pub enum Message {
     ShowHome,
     Select(TabId),
     Close(TabId),
-    NewSession,
-    Search(String),
     Tick,
+    // Accueil
+    Search(String),
+    SelectHost(u64),
+    OpenHost(u64),
+    HostMenu(u64),
+    CloseMenu,
+    NewHost,
+    EditHost(u64),
+    DuplicateHost(u64),
+    AskDelete(u64),
+    ConfirmDelete,
+    ImportSshConfig,
+    ToggleGroup(String),
+    DismissNotice,
+    Form(FormMessage),
+    // Modale de secret
+    SecretInput(String),
+    SecretRemember(bool),
+    SecretSubmit,
+    CancelModal,
 }
 
 impl App {
-    pub fn new(test_target: Option<Connection>) -> Self {
+    pub fn new() -> Self {
         let theme = Theme::dark();
         let metrics = fonts::terminal_metrics(theme.text.base);
-        let mut app = Self {
+        let paths = Paths::detect();
+        let store = match &paths {
+            Some(paths) => HostStore::load(&paths.hosts_file).map_err(|e| e.to_string()),
+            None => {
+                Err("dossier personnel introuvable : impossible d'enregistrer les hôtes".into())
+            }
+        };
+        Self {
             theme,
             metrics,
             window: WINDOW,
@@ -56,11 +119,16 @@ impl App {
             active: None,
             next_id: 1,
             search: String::new(),
-            test_target,
-        };
-        // Lancé avec une cible : on ouvre directement une session, comme `ssh hôte`.
-        app.open_session();
-        app
+            paths,
+            store,
+            selected: None,
+            collapsed: HashSet::new(),
+            menu: None,
+            form: None,
+            modal: None,
+            notice: None,
+            remembered: HashMap::new(),
+        }
     }
 
     fn ids(&self) -> Vec<TabId> {
@@ -80,15 +148,106 @@ impl App {
         terminal_grid(self.window, &self.theme, &self.metrics)
     }
 
-    fn open_session(&mut self) {
-        let Some(connection) = self.test_target.clone() else {
+    pub(crate) fn host(&self, id: u64) -> Option<&Host> {
+        self.store.as_ref().ok()?.get(id)
+    }
+
+    /// Vrai si une session connectée existe pour cet hôte (pastille verte).
+    pub(crate) fn host_online(&self, id: u64) -> bool {
+        self.tabs
+            .iter()
+            .any(|t| t.connection.host_id == id && t.is_connected())
+    }
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), false));
+    }
+
+    fn error(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), true));
+    }
+
+    /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
+    fn save_store(&mut self) -> Result<(), String> {
+        match &self.store {
+            Ok(store) => store.save().map_err(|e| e.to_string()),
+            Err(e) => Err(e.clone()),
+        }
+    }
+
+    /// Ouvre une session vers un hôte : vérifie l'empreinte approuvée, puis demande le secret
+    /// si nécessaire (sauf s'il a été mémorisé pour cette session).
+    fn connect(&mut self, host_id: u64) -> Task<Message> {
+        let Some(host) = self.host(host_id).cloned() else {
+            return Task::none();
+        };
+        if host.target().is_none() {
+            self.error(format!(
+                "« {} » : empreinte du serveur non approuvée. Ouvrez « Modifier » puis \
+                 « Tester la connexion ».",
+                host.name
+            ));
+            return Task::none();
+        }
+        let kind = match &host.auth {
+            HostAuth::Password => Some(SecretKind::Password),
+            HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
+                Ok(true) => Some(SecretKind::Passphrase),
+                Ok(false) => None,
+                Err(e) => {
+                    self.error(format!("« {} » : {e}", host.name));
+                    return Task::none();
+                }
+            },
+            HostAuth::Agent => {
+                self.error("L'authentification par agent SSH n'est pas encore disponible.");
+                return Task::none();
+            }
+        };
+        match kind {
+            None => self.open_tab(&host, None),
+            Some(_) if self.remembered.contains_key(&host_id) => {
+                let secret = self.remembered.get(&host_id).cloned();
+                self.open_tab(&host, secret);
+            }
+            Some(kind) => {
+                self.modal = Some(Modal::Secret(SecretPrompt {
+                    host_id,
+                    kind,
+                    value: Zeroizing::new(String::new()),
+                    remember: false,
+                }));
+                return iced::widget::operation::focus(SECRET_INPUT);
+            }
+        }
+        Task::none()
+    }
+
+    fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) {
+        let Some(target) = host.target() else {
             return;
+        };
+        let key = match &host.auth {
+            HostAuth::Key { path } => Some(path.clone()),
+            _ => None,
+        };
+        let connection = Connection {
+            host_id: host.id,
+            target,
+            key,
         };
         let id = self.next_id;
         self.next_id += 1;
-        let tab = Tab::new(id, connection, self.grid(), self.theme.terminal_palette());
-        self.tabs.push(tab);
+        self.tabs.push(Tab::new(
+            id,
+            host.name.clone(),
+            connection,
+            SecretSlot::new(secret),
+            self.grid(),
+            self.theme.terminal_palette(),
+        ));
         self.active = Some(id);
+        self.notice = None;
     }
 
     fn close(&mut self, id: TabId) {
@@ -103,13 +262,31 @@ impl App {
         self.tabs.retain(|t| t.id != id);
     }
 
+    fn on_session(&mut self, id: TabId, event: SessionEvent) {
+        let ready = matches!(event, SessionEvent::Ready(_));
+        let failed = matches!(event, SessionEvent::Failed(_));
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        let host_id = tab.connection.host_id;
+        tab.on_session(event);
+        if ready {
+            if let Ok(store) = &mut self.store {
+                store.touch(host_id, storage::now_secs());
+            }
+            if let Err(e) = self.save_store() {
+                self.error(e);
+            }
+        }
+        // Un secret mémorisé qui a échoué ne doit pas être réessayé en boucle.
+        if failed {
+            self.remembered.remove(&host_id);
+        }
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Session((id, event)) => {
-                if let Some(tab) = self.tab_mut(id) {
-                    tab.on_session(event);
-                }
-            }
+            Message::Session((id, event)) => self.on_session(id, event),
             Message::Terminal(id, event) => {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.terminal_event(event);
@@ -140,12 +317,157 @@ impl App {
             Message::ShowHome => self.active = None,
             Message::Select(id) => self.active = Some(id),
             Message::Close(id) => self.close(id),
-            Message::NewSession => self.open_session(),
-            Message::Search(value) => self.search = value,
             // Seul effet : redessiner (durée de session dans la barre de statut).
             Message::Tick => {}
+            Message::Search(value) => self.search = value,
+            Message::SelectHost(id) => {
+                self.selected = Some(id);
+                self.menu = None;
+            }
+            Message::OpenHost(id) => {
+                self.selected = Some(id);
+                self.menu = None;
+                return self.connect(id);
+            }
+            Message::HostMenu(id) => {
+                self.selected = Some(id);
+                self.menu = Some(id);
+            }
+            Message::CloseMenu => self.menu = None,
+            Message::NewHost => {
+                if let Some(paths) = &self.paths {
+                    self.form = Some(HostForm::new(paths.home.clone(), &storage::default_user()));
+                }
+                self.menu = None;
+            }
+            Message::EditHost(id) => {
+                if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
+                    self.form = Some(HostForm::edit(host, paths.home.clone()));
+                }
+                self.menu = None;
+            }
+            Message::DuplicateHost(id) => {
+                self.menu = None;
+                let copy = self.store.as_mut().ok().and_then(|s| s.duplicate(id));
+                if let Some(copy) = copy {
+                    self.selected = Some(copy);
+                    match self.save_store() {
+                        Ok(()) => self.info("Hôte dupliqué."),
+                        Err(e) => self.error(e),
+                    }
+                }
+            }
+            Message::AskDelete(id) => {
+                self.menu = None;
+                self.modal = Some(Modal::ConfirmDelete(id));
+            }
+            Message::ConfirmDelete => {
+                if let Some(Modal::ConfirmDelete(id)) = self.modal.take() {
+                    let removed = self.store.as_mut().ok().and_then(|s| s.remove(id));
+                    if let Some(host) = removed {
+                        self.selected = None;
+                        self.remembered.remove(&id);
+                        match self.save_store() {
+                            Ok(()) => self.info(format!("« {} » supprimé.", host.name)),
+                            Err(e) => self.error(e),
+                        }
+                    }
+                }
+            }
+            Message::ImportSshConfig => self.import_ssh_config(),
+            Message::ToggleGroup(group) => {
+                if !self.collapsed.remove(&group) {
+                    self.collapsed.insert(group);
+                }
+            }
+            Message::DismissNotice => self.notice = None,
+            Message::Form(message) => return self.form_message(message),
+            Message::SecretInput(value) => {
+                if let Some(Modal::Secret(prompt)) = &mut self.modal {
+                    prompt.value = Zeroizing::new(value);
+                }
+            }
+            Message::SecretRemember(remember) => {
+                if let Some(Modal::Secret(prompt)) = &mut self.modal {
+                    prompt.remember = remember;
+                }
+            }
+            Message::SecretSubmit => {
+                if let Some(Modal::Secret(prompt)) = self.modal.take() {
+                    let SecretPrompt {
+                        host_id,
+                        value,
+                        remember,
+                        ..
+                    } = prompt;
+                    if remember {
+                        self.remembered.insert(host_id, value.clone());
+                    }
+                    if let Some(host) = self.host(host_id).cloned() {
+                        self.open_tab(&host, Some(value));
+                    }
+                }
+            }
+            Message::CancelModal => self.modal = None,
         }
         Task::none()
+    }
+
+    fn form_message(&mut self, message: FormMessage) -> Task<Message> {
+        let Some(form) = &mut self.form else {
+            return Task::none();
+        };
+        match form.update(message) {
+            FormAction::None => {}
+            FormAction::Run(task) => return task.map(Message::Form),
+            FormAction::Cancel => self.form = None,
+            FormAction::Save(host) => {
+                let Ok(store) = &mut self.store else {
+                    return Task::none();
+                };
+                let name = host.name.clone();
+                let id = store.upsert(host);
+                match self.save_store() {
+                    Ok(()) => {
+                        self.form = None;
+                        self.selected = Some(id);
+                        self.info(format!("« {name} » enregistré."));
+                    }
+                    Err(e) => {
+                        if let Some(form) = &mut self.form {
+                            form.save_error = Some(e);
+                        }
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn import_ssh_config(&mut self) {
+        let Some(paths) = self.paths.clone() else {
+            return;
+        };
+        let hosts = match sshrust_core::import_ssh_config(
+            &paths.ssh_config,
+            &paths.home,
+            &storage::default_user(),
+        ) {
+            Ok(hosts) => hosts,
+            Err(e) => return self.error(e.to_string()),
+        };
+        let Ok(store) = &mut self.store else {
+            return;
+        };
+        let found = hosts.len();
+        let added = store.import(hosts);
+        match self.save_store() {
+            Ok(()) => self.info(format!(
+                "{added} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
+                 Testez la connexion de chacun pour approuver son empreinte."
+            )),
+            Err(e) => self.error(e),
+        }
     }
 
     fn key(
@@ -159,9 +481,17 @@ impl App {
         let is = |c: &str| matches!(key, Key::Character(k) if k.eq_ignore_ascii_case(c));
         let ctrl_shift = modifiers.control() && modifiers.shift();
 
+        // Modale ouverte : seul Échap est traité (le champ capte le reste).
+        if self.modal.is_some() {
+            if *key == Key::Named(Named::Escape) {
+                self.modal = None;
+            }
+            return Task::none();
+        }
         // Raccourcis de la coque, choisis pour ne rien prendre au shell.
         if ctrl_shift && is("t") {
-            self.open_session();
+            // Nouvel onglet = choisir un hôte sur l'accueil.
+            self.active = None;
             return Task::none();
         }
         if ctrl_shift && is("w") {
@@ -176,7 +506,7 @@ impl App {
         }
 
         let Some(id) = self.active else {
-            return Task::none();
+            return self.home_key(key);
         };
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
@@ -188,12 +518,50 @@ impl App {
         }
     }
 
+    /// Navigation au clavier dans la liste d'hôtes.
+    fn home_key(&mut self, key: &Key) -> Task<Message> {
+        if self.form.is_some() {
+            return Task::none();
+        }
+        let visible: Vec<u64> = self.visible_hosts().iter().map(|h| h.id).collect();
+        let index = self
+            .selected
+            .and_then(|id| visible.iter().position(|&v| v == id));
+        match key {
+            Key::Named(Named::ArrowDown) => {
+                let next = index.map_or(0, |i| (i + 1).min(visible.len().saturating_sub(1)));
+                self.selected = visible.get(next).copied();
+            }
+            Key::Named(Named::ArrowUp) => {
+                let next = index.map_or(0, |i| i.saturating_sub(1));
+                self.selected = visible.get(next).copied();
+            }
+            Key::Named(Named::Enter) => {
+                if let Some(id) = self.selected {
+                    return self.connect(id);
+                }
+            }
+            Key::Named(Named::Delete) => {
+                if let Some(id) = self.selected {
+                    self.modal = Some(Modal::ConfirmDelete(id));
+                }
+            }
+            Key::Named(Named::Escape) => self.menu = None,
+            _ => {}
+        }
+        Task::none()
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
         let body = match self.active_tab() {
             Some(tab) => self.session_view(tab),
             None => self.home_view(),
         };
-        column![self.tab_bar(), body, self.status_bar()].into()
+        let base: Element<'_, Message> = column![self.tab_bar(), body, self.status_bar()].into();
+        match &self.modal {
+            Some(modal) => self.modal_view(base, modal),
+            None => base,
+        }
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
@@ -211,16 +579,15 @@ impl App {
         for tab in &self.tabs {
             tabs = tabs.push(ui::tab(
                 t,
-                tab.label(),
+                tab.title.clone(),
                 Some(tab.status()),
                 self.active == Some(tab.id),
                 Message::Select(tab.id),
                 Some(Message::Close(tab.id)),
             ));
         }
-        let new_tab = self.test_target.as_ref().map(|_| Message::NewSession);
         tabs = tabs.push(
-            container(ui::ghost_button(t, "+", new_tab))
+            container(ui::ghost_button(t, "+", Some(Message::ShowHome)))
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
         );
@@ -234,61 +601,6 @@ impl App {
             })
             .style(move |_| ui::surface(t.colors.sidebar, None))
             .into()
-    }
-
-    fn home_view(&self) -> Element<'_, Message> {
-        let t = &self.theme;
-        let c = t.colors;
-        let sidebar = container(
-            column![
-                ui::search_input(t, "Rechercher un hôte", &self.search, Message::Search),
-                text("GROUPES").size(t.text.xs).color(c.text_subtle),
-                ui::caption(t, "Aucun groupe pour l'instant"),
-                Space::new().height(Length::Fill),
-                // Formulaire d'hôte : étape 4.
-                ui::primary_button(t, "+ Nouvel hôte", None),
-            ]
-            .spacing(t.spacing.x(2.0)),
-        )
-        .width(t.layout.sidebar_width)
-        .height(Length::Fill)
-        .padding(t.spacing.x(2.0))
-        .style(move |_| ui::surface(c.sidebar, Some(c.border)));
-
-        let mut main = column![ui::empty_state(
-            t,
-            "Aucun hôte",
-            "Ajoutez un hôte pour retrouver et lancer vos connexions SSH en un clic.",
-            ui::primary_button(t, "Ajouter votre premier hôte", None),
-        )]
-        .height(Length::Fill);
-        if let Some(target) = &self.test_target {
-            main = main.push(
-                container(
-                    row![
-                        ui::caption(
-                            t,
-                            format!("Cible de test (temporaire) : {}", target.label())
-                        ),
-                        ui::ghost_button(t, "Ouvrir une session", Some(Message::NewSession)),
-                    ]
-                    .spacing(t.spacing.x(2.0))
-                    .align_y(Alignment::Center),
-                )
-                .center_x(Length::Fill)
-                .padding(t.spacing.x(3.0)),
-            );
-        }
-
-        row![
-            sidebar,
-            container(main)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .style(move |_| ui::surface(c.background, None)),
-        ]
-        .height(Length::Fill)
-        .into()
     }
 
     fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
@@ -315,9 +627,9 @@ impl App {
             Some(tab) => {
                 let detail = match (&tab.state, tab.uptime()) {
                     (_, Some(uptime)) => format_duration(uptime),
-                    (crate::tab::TabState::Connecting, _) => "connexion…".into(),
-                    (crate::tab::TabState::Closed(code), _) => format!("fermée ({code:?})"),
-                    (crate::tab::TabState::Failed(_), _) => "erreur".into(),
+                    (TabState::Connecting, _) => "connexion…".into(),
+                    (TabState::Closed(code), _) => format!("fermée ({code:?})"),
+                    (TabState::Failed(_), _) => "erreur".into(),
                     _ => String::new(),
                 };
                 row![
@@ -338,18 +650,22 @@ impl App {
                 },
             ),
         };
-        let right = ui::caption(
-            t,
-            "Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab onglet suivant",
-        );
-        ui::status_bar(t, left, right)
+        let shortcuts = if self.active.is_some() {
+            "Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab onglet suivant"
+        } else {
+            "↑↓ choisir · Entrée se connecter · Suppr supprimer · Ctrl+Tab onglet suivant"
+        };
+        ui::status_bar(t, left, ui::caption(t, shortcuts))
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions: Vec<_> = self
             .tabs
             .iter()
-            .map(|tab| session::subscription(tab.id, tab.connection.clone()).map(Message::Session))
+            .map(|tab| {
+                session::subscription(tab.id, tab.connection.clone(), tab.secret.clone())
+                    .map(Message::Session)
+            })
             .collect();
         subscriptions.push(keyboard::listen().map(Message::Key));
         subscriptions.push(window::resize_events().map(|(_, size)| Message::Resized(size)));
@@ -362,13 +678,19 @@ impl App {
 
     pub fn title(&self) -> String {
         match self.active_tab() {
-            Some(tab) => format!("SSHRUST · {}", tab.connection.label()),
+            Some(tab) => format!("SSHRUST · {}", tab.title),
             None => "SSHRUST".into(),
         }
     }
 
     pub fn iced_theme(&self) -> iced::Theme {
         self.theme.iced_theme()
+    }
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

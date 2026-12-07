@@ -14,6 +14,8 @@ iced.workspace = true
 sshrust-terminal.workspace = true
 sshrust-core.workspace = true
 tokio = { workspace = true, features = ["macros", "sync"] }
+directories.workspace = true
+rfd.workspace = true
 
 [dev-dependencies]
 ttf-parser.workspace = true

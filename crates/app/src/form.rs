@@ -1,0 +1,662 @@
+//! Formulaire d'ajout / d'édition d'hôte (écran 2 de `docs/ecrans.md`).
+
+use std::path::{Path, PathBuf};
+
+use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::{Alignment, Element, Length, Task};
+use sshrust_core::{Host, HostAuth};
+
+use crate::theme::Theme;
+use crate::{fonts, ui};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthChoice {
+    Password,
+    Key,
+    Agent,
+}
+
+/// Résultat du bouton « Tester la connexion ».
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probe {
+    Idle,
+    Running,
+    /// Serveur joignable, empreinte pas encore approuvée.
+    Unknown(String),
+    /// Empreinte reçue identique à l'empreinte approuvée.
+    Verified,
+    /// Empreinte reçue DIFFÉRENTE de l'empreinte approuvée : connexion bloquée.
+    Mismatch {
+        expected: String,
+        actual: String,
+    },
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub enum FormMessage {
+    Name(String),
+    Address(String),
+    Port(String),
+    User(String),
+    Auth(AuthChoice),
+    KeyPath(String),
+    Browse,
+    Browsed(Option<PathBuf>),
+    Group(String),
+    Tags(String),
+    Test,
+    Tested(Result<String, String>),
+    Trust,
+    Save,
+    Cancel,
+}
+
+/// Ce que l'application doit faire après un message du formulaire.
+pub enum FormAction {
+    None,
+    Run(Task<FormMessage>),
+    Save(Host),
+    Cancel,
+}
+
+/// Erreurs de validation, affichées sous chaque champ.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Errors {
+    pub name: Option<&'static str>,
+    pub address: Option<&'static str>,
+    pub port: Option<&'static str>,
+    pub user: Option<&'static str>,
+    pub key_path: Option<&'static str>,
+}
+
+impl Errors {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+pub struct HostForm {
+    editing: Option<u64>,
+    pub name: String,
+    pub address: String,
+    pub port: String,
+    pub user: String,
+    pub auth: AuthChoice,
+    pub key_path: String,
+    pub group: String,
+    pub tags: String,
+    /// Empreinte approuvée (perdue si l'adresse ou le port changent).
+    fingerprint: Option<String>,
+    /// Adresse, port et empreinte de départ (édition).
+    original: Option<(String, u16, Option<String>)>,
+    last_connected: Option<u64>,
+    pub probe: Probe,
+    pub save_error: Option<String>,
+    home: PathBuf,
+}
+
+impl HostForm {
+    pub fn new(home: PathBuf, default_user: &str) -> Self {
+        Self {
+            editing: None,
+            name: String::new(),
+            address: String::new(),
+            port: "22".into(),
+            user: default_user.into(),
+            auth: AuthChoice::Password,
+            key_path: "~/.ssh/id_ed25519".into(),
+            group: String::new(),
+            tags: String::new(),
+            fingerprint: None,
+            original: None,
+            last_connected: None,
+            probe: Probe::Idle,
+            save_error: None,
+            home,
+        }
+    }
+
+    pub fn edit(host: &Host, home: PathBuf) -> Self {
+        let (auth, key_path) = match &host.auth {
+            HostAuth::Password => (AuthChoice::Password, "~/.ssh/id_ed25519".to_owned()),
+            HostAuth::Key { path } => (AuthChoice::Key, path.display().to_string()),
+            HostAuth::Agent => (AuthChoice::Agent, String::new()),
+        };
+        Self {
+            editing: Some(host.id),
+            name: host.name.clone(),
+            address: host.address.clone(),
+            port: host.port.to_string(),
+            user: host.user.clone(),
+            auth,
+            key_path,
+            group: host.group.clone().unwrap_or_default(),
+            tags: host.tags.join(", "),
+            fingerprint: host.fingerprint.clone(),
+            original: Some((host.address.clone(), host.port, host.fingerprint.clone())),
+            last_connected: host.last_connected,
+            probe: Probe::Idle,
+            save_error: None,
+            home,
+        }
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    fn port_value(&self) -> Option<u16> {
+        self.port.trim().parse().ok().filter(|&p| p != 0)
+    }
+
+    /// Chemin de clé avec `~` développé.
+    fn key_path_expanded(&self) -> PathBuf {
+        expand_home(self.key_path.trim(), &self.home)
+    }
+
+    pub fn errors(&self) -> Errors {
+        let required = |v: &str, empty: &'static str, space: &'static str| {
+            let v = v.trim();
+            if v.is_empty() {
+                Some(empty)
+            } else if v.contains(char::is_whitespace) {
+                Some(space)
+            } else {
+                None
+            }
+        };
+        Errors {
+            name: self
+                .name
+                .trim()
+                .is_empty()
+                .then_some("Le nom est obligatoire."),
+            address: required(
+                &self.address,
+                "L'adresse est obligatoire.",
+                "L'adresse ne doit pas contenir d'espace.",
+            ),
+            port: self
+                .port_value()
+                .is_none()
+                .then_some("Port entre 1 et 65535."),
+            user: required(
+                &self.user,
+                "L'utilisateur est obligatoire.",
+                "L'utilisateur ne doit pas contenir d'espace.",
+            ),
+            key_path: match self.auth {
+                AuthChoice::Key if self.key_path.trim().is_empty() => {
+                    Some("Le chemin de la clé est obligatoire.")
+                }
+                AuthChoice::Key if !self.key_path_expanded().is_file() => {
+                    Some("Fichier de clé introuvable.")
+                }
+                AuthChoice::Agent => Some("L'agent SSH n'est pas encore disponible."),
+                _ => None,
+            },
+        }
+    }
+
+    /// Hôte prêt à enregistrer, ou `None` si le formulaire est invalide.
+    pub fn to_host(&self) -> Option<Host> {
+        if !self.errors().is_empty() {
+            return None;
+        }
+        let auth = match self.auth {
+            AuthChoice::Password => HostAuth::Password,
+            AuthChoice::Key => HostAuth::Key {
+                path: self.key_path_expanded(),
+            },
+            AuthChoice::Agent => return None,
+        };
+        let group = Some(self.group.trim().to_owned()).filter(|g| !g.is_empty());
+        let tags = self
+            .tags
+            .split(',')
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Some(Host {
+            id: self.editing.unwrap_or(0),
+            name: self.name.trim().to_owned(),
+            address: self.address.trim().to_owned(),
+            port: self.port_value()?,
+            user: self.user.trim().to_owned(),
+            auth,
+            group,
+            tags,
+            fingerprint: self.fingerprint.clone(),
+            last_connected: self.last_connected,
+        })
+    }
+
+    /// Adresse ou port modifiés : l'empreinte approuvée ne vaut plus, sauf retour aux valeurs
+    /// de départ.
+    fn endpoint_changed(&mut self) {
+        let same = self.original.as_ref().is_some_and(|(address, port, _)| {
+            self.address.trim() == address && self.port_value() == Some(*port)
+        });
+        self.fingerprint = if same {
+            self.original.as_ref().and_then(|(_, _, fp)| fp.clone())
+        } else {
+            None
+        };
+        self.probe = Probe::Idle;
+    }
+
+    pub fn update(&mut self, message: FormMessage) -> FormAction {
+        match message {
+            FormMessage::Name(v) => self.name = v,
+            FormMessage::Address(v) => {
+                self.address = v;
+                self.endpoint_changed();
+            }
+            FormMessage::Port(v) => {
+                self.port = v;
+                self.endpoint_changed();
+            }
+            FormMessage::User(v) => self.user = v,
+            FormMessage::Auth(choice) => self.auth = choice,
+            FormMessage::KeyPath(v) => self.key_path = v,
+            FormMessage::Browse => {
+                let start = self.home.join(".ssh");
+                return FormAction::Run(Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choisir une clé privée")
+                            .set_directory(start)
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    FormMessage::Browsed,
+                ));
+            }
+            FormMessage::Browsed(Some(path)) => self.key_path = path.display().to_string(),
+            FormMessage::Browsed(None) => {}
+            FormMessage::Group(v) => self.group = v,
+            FormMessage::Tags(v) => self.tags = v,
+            FormMessage::Test => {
+                let (Some(port), Some(address)) = (
+                    self.port_value(),
+                    Some(self.address.trim().to_owned()).filter(|a| !a.is_empty()),
+                ) else {
+                    return FormAction::None;
+                };
+                self.probe = Probe::Running;
+                return FormAction::Run(Task::perform(
+                    async move {
+                        sshrust_core::probe_fingerprint(&address, port)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    FormMessage::Tested,
+                ));
+            }
+            FormMessage::Tested(result) => {
+                self.probe = match (result, &self.fingerprint) {
+                    (Err(error), _) => Probe::Failed(error),
+                    (Ok(actual), Some(expected)) if *expected == actual => Probe::Verified,
+                    (Ok(actual), Some(expected)) => Probe::Mismatch {
+                        expected: expected.clone(),
+                        actual,
+                    },
+                    (Ok(actual), None) => Probe::Unknown(actual),
+                };
+            }
+            FormMessage::Trust => {
+                if let Probe::Unknown(fingerprint) = &self.probe {
+                    self.fingerprint = Some(fingerprint.clone());
+                    self.probe = Probe::Verified;
+                }
+            }
+            FormMessage::Save => {
+                if let Some(host) = self.to_host() {
+                    return FormAction::Save(host);
+                }
+            }
+            FormMessage::Cancel => return FormAction::Cancel,
+        }
+        FormAction::None
+    }
+
+    pub fn view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let errors = self.errors();
+        let field = |label: &'a str,
+                     placeholder: &'a str,
+                     value: &'a str,
+                     error: Option<&'static str>,
+                     on_input: fn(String) -> FormMessage| {
+            let mut col = column![
+                text(label).size(t.text.sm).color(c.text_muted),
+                ui::text_field(t, placeholder, value, error.is_some(), on_input),
+            ]
+            .spacing(t.spacing.x(0.75));
+            if let Some(error) = error {
+                col = col.push(text(error).size(t.text.sm).color(c.error));
+            }
+            col
+        };
+
+        let segment = |label: &'a str, choice: AuthChoice, enabled: bool| {
+            let message = enabled.then_some(FormMessage::Auth(choice));
+            if self.auth == choice {
+                ui::primary_button(t, label, message)
+            } else {
+                ui::ghost_button(t, label, message)
+            }
+        };
+        let mut auth = column![
+            text("Authentification").size(t.text.sm).color(c.text_muted),
+            row![
+                segment("Mot de passe", AuthChoice::Password, true),
+                segment("Clé privée", AuthChoice::Key, true),
+                segment("Agent SSH (bientôt)", AuthChoice::Agent, false),
+            ]
+            .spacing(t.spacing.x(1.0)),
+        ]
+        .spacing(t.spacing.x(0.75));
+        if self.auth == AuthChoice::Key {
+            auth = auth.push(
+                row![
+                    container(field(
+                        "Clé privée",
+                        "~/.ssh/id_ed25519",
+                        &self.key_path,
+                        errors.key_path,
+                        FormMessage::KeyPath,
+                    ))
+                    .width(Length::Fill),
+                    ui::ghost_button(t, "Parcourir…", Some(FormMessage::Browse)),
+                ]
+                .spacing(t.spacing.x(1.0))
+                .align_y(Alignment::Center),
+            );
+        } else if let Some(error) = errors.key_path {
+            auth = auth.push(text(error).size(t.text.sm).color(c.error));
+        }
+
+        let can_test = errors.address.is_none() && errors.port.is_none();
+        let test_button = if self.probe == Probe::Running {
+            ui::ghost_button(t, "Test en cours…", None)
+        } else {
+            ui::ghost_button(
+                t,
+                "Tester la connexion",
+                can_test.then_some(FormMessage::Test),
+            )
+        };
+
+        let mut footer = row![
+            test_button,
+            Space::new().width(Length::Fill),
+            ui::ghost_button(t, "Annuler", Some(FormMessage::Cancel)),
+            ui::primary_button(
+                t,
+                "Enregistrer",
+                errors.is_empty().then_some(FormMessage::Save)
+            ),
+        ]
+        .spacing(t.spacing.x(1.0))
+        .align_y(Alignment::Center);
+        if let Some(error) = &self.save_error {
+            footer = footer.push(text(error).size(t.text.sm).color(c.error));
+        }
+
+        let content = column![
+            text(if self.is_editing() {
+                "Modifier l'hôte"
+            } else {
+                "Nouvel hôte"
+            })
+            .size(t.text.h2)
+            .color(c.text),
+            field(
+                "Nom",
+                "Serveur web",
+                &self.name,
+                errors.name,
+                FormMessage::Name
+            ),
+            row![
+                container(field(
+                    "Adresse",
+                    "exemple.com ou 192.168.1.10",
+                    &self.address,
+                    errors.address,
+                    FormMessage::Address,
+                ))
+                .width(Length::Fill),
+                container(field(
+                    "Port",
+                    "22",
+                    &self.port,
+                    errors.port,
+                    FormMessage::Port
+                ))
+                .width(120),
+            ]
+            .spacing(t.spacing.x(2.0)),
+            field(
+                "Utilisateur",
+                "root",
+                &self.user,
+                errors.user,
+                FormMessage::User
+            ),
+            auth,
+            row![
+                container(field(
+                    "Groupe",
+                    "Production",
+                    &self.group,
+                    None,
+                    FormMessage::Group
+                ))
+                .width(Length::Fill),
+                container(field(
+                    "Tags",
+                    "web, debian (séparés par des virgules)",
+                    &self.tags,
+                    None,
+                    FormMessage::Tags,
+                ))
+                .width(Length::Fill),
+            ]
+            .spacing(t.spacing.x(2.0)),
+            self.fingerprint_view(t),
+            footer,
+        ]
+        .spacing(t.spacing.x(2.5))
+        .max_width(640);
+
+        scrollable(
+            container(content)
+                .center_x(Length::Fill)
+                .padding(t.spacing.x(4.0)),
+        )
+        .height(Length::Fill)
+        .into()
+    }
+
+    fn fingerprint_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let mono = |s: &'a str| text(s).font(fonts::MONO).size(t.text.sm).color(c.text);
+        let line = |s: &'a str, color| text(s).size(t.text.sm).color(color);
+        let content: Element<'a, FormMessage> = match &self.probe {
+            Probe::Idle => match &self.fingerprint {
+                Some(fp) => column![line("Empreinte approuvée :", c.text_muted), mono(fp)]
+                    .spacing(t.spacing.x(0.5))
+                    .into(),
+                None => line(
+                    "Empreinte non approuvée : testez la connexion pour pouvoir vous connecter.",
+                    c.warning,
+                )
+                .into(),
+            },
+            Probe::Running => line("Connexion au serveur…", c.text_muted).into(),
+            Probe::Unknown(fp) => column![
+                line(
+                    "Serveur joignable. Empreinte de sa clé d'hôte (vérifiez-la auprès de \
+                     l'administrateur avant de lui faire confiance) :",
+                    c.text_muted
+                ),
+                mono(fp),
+                ui::primary_button(
+                    t,
+                    "Faire confiance à cette empreinte",
+                    Some(FormMessage::Trust)
+                ),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .into(),
+            Probe::Verified => line("Serveur joignable, empreinte vérifiée.", c.success).into(),
+            Probe::Mismatch { expected, actual } => column![
+                line(
+                    "L'EMPREINTE DU SERVEUR A CHANGÉ. Connexion bloquée : il peut s'agir d'une \
+                     attaque (interception). Ne continuez pas sans vérifier.",
+                    c.error
+                ),
+                line("Approuvée :", c.text_muted),
+                mono(expected),
+                line("Reçue :", c.text_muted),
+                mono(actual),
+            ]
+            .spacing(t.spacing.x(0.5))
+            .into(),
+            Probe::Failed(error) => line(error, c.error).into(),
+        };
+        let border = match self.probe {
+            Probe::Mismatch { .. } => Some(c.error),
+            _ => Some(c.border),
+        };
+        container(content)
+            .width(Length::Fill)
+            .padding(t.spacing.x(1.5))
+            .style(move |_| ui::surface(c.surface, border))
+            .into()
+    }
+}
+
+/// Développe un `~` initial avec le dossier personnel.
+pub fn expand_home(path: &str, home: &Path) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if path == "~" => home.to_owned(),
+        None => PathBuf::from(path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn form() -> HostForm {
+        let mut f = HostForm::new("/home/u".into(), "u");
+        f.name = "Docker".into();
+        f.address = "127.0.0.1".into();
+        f.port = "2222".into();
+        f
+    }
+
+    #[test]
+    fn new_form_has_defaults_and_requires_fields() {
+        let f = HostForm::new("/home/u".into(), "alice");
+        assert_eq!((f.port.as_str(), f.user.as_str()), ("22", "alice"));
+        let e = f.errors();
+        assert!(e.name.is_some() && e.address.is_some());
+        assert!(e.port.is_none() && e.user.is_none());
+        assert!(f.to_host().is_none());
+    }
+
+    #[test]
+    fn field_validation() {
+        let mut f = form();
+        assert!(f.errors().is_empty());
+        for bad in ["0", "65536", "abc", ""] {
+            f.port = bad.into();
+            assert!(f.errors().port.is_some(), "port {bad}");
+        }
+        f.port = "22".into();
+        f.address = "a b".into();
+        assert!(f.errors().address.is_some());
+        f.address = "host".into();
+        f.user = " ".into();
+        assert!(f.errors().user.is_some());
+        f.user = "u".into();
+        f.auth = AuthChoice::Key;
+        f.key_path = "/chemin/absent".into();
+        assert_eq!(f.errors().key_path, Some("Fichier de clé introuvable."));
+        f.auth = AuthChoice::Agent;
+        assert!(f.errors().key_path.is_some(), "agent pas encore disponible");
+    }
+
+    #[test]
+    fn builds_host_with_trimmed_values_group_and_tags() {
+        let mut f = form();
+        f.name = "  Docker  ".into();
+        f.group = " Tests ".into();
+        f.tags = "a, ,b ,".into();
+        let host = f.to_host().unwrap();
+        assert_eq!(host.name, "Docker");
+        assert_eq!((host.port, host.group.as_deref()), (2222, Some("Tests")));
+        assert_eq!(host.tags, ["a", "b"]);
+        assert_eq!(host.fingerprint, None);
+    }
+
+    #[test]
+    fn probe_flow_requires_explicit_trust() {
+        let mut f = form();
+        f.update(FormMessage::Tested(Ok("SHA256:abc".into())));
+        assert_eq!(f.probe, Probe::Unknown("SHA256:abc".into()));
+        assert_eq!(
+            f.to_host().unwrap().fingerprint,
+            None,
+            "pas d'approbation implicite"
+        );
+        f.update(FormMessage::Trust);
+        assert_eq!(f.probe, Probe::Verified);
+        assert_eq!(
+            f.to_host().unwrap().fingerprint.as_deref(),
+            Some("SHA256:abc")
+        );
+
+        f.update(FormMessage::Tested(Ok("SHA256:other".into())));
+        assert!(matches!(f.probe, Probe::Mismatch { .. }));
+        // Pas d'acceptation possible d'une empreinte modifiée.
+        f.update(FormMessage::Trust);
+        assert_eq!(
+            f.to_host().unwrap().fingerprint.as_deref(),
+            Some("SHA256:abc")
+        );
+    }
+
+    #[test]
+    fn changing_endpoint_drops_approved_fingerprint() {
+        let mut host = form().to_host().unwrap();
+        host.id = 7;
+        host.fingerprint = Some("SHA256:abc".into());
+        let mut f = HostForm::edit(&host, "/home/u".into());
+        f.update(FormMessage::Address("10.0.0.1".into()));
+        assert_eq!(f.to_host().unwrap().fingerprint, None);
+        f.update(FormMessage::Address("127.0.0.1".into()));
+        assert_eq!(
+            f.to_host().unwrap().fingerprint.as_deref(),
+            Some("SHA256:abc")
+        );
+        f.update(FormMessage::Port("22".into()));
+        assert_eq!(f.to_host().unwrap().fingerprint, None);
+        assert_eq!(f.to_host().unwrap().id, 7);
+    }
+
+    #[test]
+    fn home_expansion() {
+        let home = Path::new("/home/u");
+        assert_eq!(expand_home("~/.ssh/k", home), Path::new("/home/u/.ssh/k"));
+        assert_eq!(expand_home("/abs/k", home), Path::new("/abs/k"));
+    }
+}

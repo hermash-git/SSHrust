@@ -3,7 +3,10 @@
 //! La tâche envoie d'abord `Ready(sender)` pour que l'interface puisse lui donner des ordres,
 //! puis alterne entre ces ordres et les événements du shell.
 
+use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
@@ -17,8 +20,49 @@ pub type TabId = u64;
 /// Ce qui identifie une session (doit être `Hash`, sans aucun secret).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Connection {
+    /// Hôte enregistré d'origine.
+    pub host_id: u64,
     pub target: Target,
+    /// Clé privée ; `None` = mot de passe.
     pub key: Option<PathBuf>,
+}
+
+/// Emplacement à usage unique pour le secret d'une session (mot de passe ou passphrase).
+///
+/// La tâche de session le VIDE en le lisant : le secret n'existe ensuite plus que le temps
+/// de l'authentification. L'identité de l'emplacement (pointeur) sert de clé d'abonnement :
+/// aucun secret n'entre jamais dans le hachage.
+#[derive(Clone, Default)]
+pub struct SecretSlot(Arc<Mutex<Option<Zeroizing<String>>>>);
+
+impl SecretSlot {
+    pub fn new(secret: Option<Zeroizing<String>>) -> Self {
+        Self(Arc::new(Mutex::new(secret)))
+    }
+
+    fn take(&self) -> Option<Zeroizing<String>> {
+        self.0.lock().ok().and_then(|mut slot| slot.take())
+    }
+}
+
+impl Hash for SecretSlot {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).hash(state);
+    }
+}
+
+impl PartialEq for SecretSlot {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SecretSlot {}
+
+impl fmt::Debug for SecretSlot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SecretSlot(***)")
+    }
 }
 
 impl Connection {
@@ -49,14 +93,20 @@ pub enum SessionEvent {
 
 /// Abonnement de la session de l'onglet `id`. Il vit tant que l'onglet existe : fermer
 /// l'onglet retire l'abonnement, ce qui abandonne la tâche et la connexion.
-pub fn subscription(id: TabId, connection: Connection) -> Subscription<(TabId, SessionEvent)> {
-    Subscription::run_with((id, connection), stream)
+pub fn subscription(
+    id: TabId,
+    connection: Connection,
+    secret: SecretSlot,
+) -> Subscription<(TabId, SessionEvent)> {
+    Subscription::run_with((id, connection, secret), stream)
 }
 
-fn stream(data: &(TabId, Connection)) -> impl Stream<Item = (TabId, SessionEvent)> + use<> {
-    let (id, connection) = data.clone();
+fn stream(
+    data: &(TabId, Connection, SecretSlot),
+) -> impl Stream<Item = (TabId, SessionEvent)> + use<> {
+    let (id, connection, secret) = data.clone();
     iced::stream::channel(64, async move |mut output| {
-        if let Err(error) = run(id, &connection, &mut output).await {
+        if let Err(error) = run(id, &connection, &secret, &mut output).await {
             let _ = output
                 .send((id, SessionEvent::Failed(error.to_string())))
                 .await;
@@ -66,17 +116,14 @@ fn stream(data: &(TabId, Connection)) -> impl Stream<Item = (TabId, SessionEvent
     })
 }
 
-/// Secrets TEMPORAIRES (jusqu'aux étapes 4 et 5) : variables d'environnement, sinon les
-/// valeurs jetables du conteneur de test.
-fn auth(connection: &Connection) -> Auth {
-    let secret = |var: &str, default: &str| {
-        Zeroizing::new(std::env::var(var).unwrap_or_else(|_| default.into()))
-    };
+/// Authentification à partir du secret saisi (pris dans l'emplacement, qui se vide).
+fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
+    let secret = secret.take();
     match &connection.key {
-        None => Auth::Password(secret("SSHRUST_PASSWORD", "sshrust-test")),
+        None => Auth::Password(secret.unwrap_or_default()),
         Some(path) => Auth::Key {
             path: path.clone(),
-            passphrase: Some(secret("SSHRUST_PASSPHRASE", "sshrust-key-pass")),
+            passphrase: secret,
         },
     }
 }
@@ -84,10 +131,11 @@ fn auth(connection: &Connection) -> Auth {
 async fn run(
     id: TabId,
     connection: &Connection,
+    secret: &SecretSlot,
     output: &mut Sender<(TabId, SessionEvent)>,
 ) -> sshrust_core::Result<()> {
     let session = {
-        let auth = auth(connection);
+        let auth = auth(connection, secret);
         Session::connect(&connection.target, &auth).await?
     };
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
@@ -117,4 +165,29 @@ async fn run(
     }
     let _ = session.disconnect().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_slot_is_emptied_when_read() {
+        let slot = SecretSlot::new(Some(Zeroizing::new("hunter2".into())));
+        let clone = slot.clone();
+        assert_eq!(slot.take().as_deref().map(String::as_str), Some("hunter2"));
+        assert!(
+            clone.take().is_none(),
+            "les clones partagent le même emplacement"
+        );
+    }
+
+    #[test]
+    fn secret_slot_identity_and_debug() {
+        let a = SecretSlot::new(Some(Zeroizing::new("hunter2".into())));
+        let b = SecretSlot::new(Some(Zeroizing::new("hunter2".into())));
+        assert_eq!(a, a.clone());
+        assert_ne!(a, b, "deux sessions = deux emplacements distincts");
+        assert!(!format!("{a:?}").contains("hunter2"));
+    }
 }
