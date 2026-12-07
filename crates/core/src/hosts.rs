@@ -221,6 +221,79 @@ impl HostStore {
     }
 }
 
+/// Erreur de lecture de `~/.ssh/config`.
+#[derive(Debug, thiserror::Error)]
+#[error("lecture de {} impossible : {source}", path.display())]
+pub struct ImportError {
+    pub path: PathBuf,
+    #[source]
+    pub source: ssh2_config::SshParserError,
+}
+
+/// Lit un fichier au format `~/.ssh/config` (sans jamais le modifier) et en tire des hôtes.
+///
+/// Seuls les blocs `Host` nommés sans joker (`*`, `?`) ni négation deviennent des hôtes ;
+/// leurs paramètres sont résolus comme le ferait `ssh` (première valeur trouvée).
+/// `home` sert à développer `~`, `default_user` remplace un `User` absent.
+pub fn import_ssh_config(
+    path: &Path,
+    home: &Path,
+    default_user: &str,
+) -> Result<Vec<Host>, ImportError> {
+    use ssh2_config::{ParseRule, SshConfig};
+
+    let error = |source| ImportError {
+        path: path.to_owned(),
+        source,
+    };
+    let file = std::fs::File::open(path).map_err(|e| error(ssh2_config::SshParserError::Io(e)))?;
+    let config = SshConfig::default()
+        .home_dir(home)
+        .parse(
+            &mut std::io::BufReader::new(file),
+            ParseRule::ALLOW_UNKNOWN_FIELDS | ParseRule::ALLOW_UNSUPPORTED_FIELDS,
+        )
+        .map_err(error)?;
+
+    let mut hosts: Vec<Host> = Vec::new();
+    let aliases = config
+        .get_hosts()
+        .iter()
+        .flat_map(|h| h.pattern.iter())
+        .filter(|clause| !clause.negated && !clause.pattern.contains(['*', '?']))
+        .map(|clause| clause.pattern.clone());
+    for alias in aliases {
+        if hosts.iter().any(|h| h.name == alias) {
+            continue;
+        }
+        let params = config.query(&alias);
+        let auth = match params
+            .identity_file
+            .as_ref()
+            .and_then(|files| files.first())
+        {
+            Some(path) => HostAuth::Key { path: path.clone() },
+            None => HostAuth::Password,
+        };
+        hosts.push(Host {
+            id: 0,
+            address: params.host_name.clone().unwrap_or_else(|| alias.clone()),
+            port: params.port.unwrap_or(22),
+            user: params
+                .user
+                .clone()
+                .unwrap_or_else(|| default_user.to_owned()),
+            auth,
+            group: Some("~/.ssh/config".into()),
+            tags: Vec::new(),
+            fingerprint: None,
+            last_connected: None,
+            name: alias,
+        });
+    }
+    Ok(hosts)
+}
+
 /// Fichier lisible par son seul propriétaire sous Unix (il ne contient pas de secret, mais
 /// la liste des serveurs n'a pas à être publique).
 fn open_private(path: &Path) -> std::io::Result<std::fs::File> {
@@ -351,6 +424,49 @@ pub(crate) mod tests {
         store.upsert(host("a"));
         assert_eq!(store.import(vec![host("a"), host("b")]), 1);
         assert_eq!(store.hosts().len(), 2);
+    }
+
+    #[test]
+    fn imports_named_hosts_from_ssh_config() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        std::fs::write(
+            &path,
+            "# commentaire\n\
+             Host web prod-*\n    HostName web.example.com\n    Port 2200\n    IdentityFile ~/.ssh/id_web\n\
+             Host db\n    HostName 10.0.0.5\n    User admin\n    ForwardAgent yes\n\
+             Host !bad *.internal\n    Port 1\n\
+             Host *\n    User defaultuser\n    ServerAliveInterval 30\n",
+        )
+        .unwrap();
+        let hosts = import_ssh_config(&path, Path::new("/home/u"), "fallback").unwrap();
+        let names: Vec<_> = hosts.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["web", "db"]);
+
+        let web = &hosts[0];
+        assert_eq!((web.address.as_str(), web.port), ("web.example.com", 2200));
+        assert_eq!(web.user, "defaultuser");
+        assert_eq!(
+            web.auth,
+            HostAuth::Key {
+                path: "/home/u/.ssh/id_web".into()
+            }
+        );
+        assert_eq!(web.fingerprint, None, "l'empreinte reste à approuver");
+
+        let db = &hosts[1];
+        assert_eq!(
+            (db.address.as_str(), db.port, db.user.as_str()),
+            ("10.0.0.5", 22, "admin")
+        );
+        assert_eq!(db.auth, HostAuth::Password);
+    }
+
+    #[test]
+    fn missing_ssh_config_is_an_error() {
+        let err = import_ssh_config(&temp_dir().join("absent"), Path::new("/home/u"), "u");
+        assert!(err.is_err());
     }
 
     #[test]

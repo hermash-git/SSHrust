@@ -6,7 +6,7 @@ mod session;
 mod shell;
 
 pub use error::{Error, Result};
-pub use hosts::{Host, HostAuth, HostStore, StoreError};
+pub use hosts::{Host, HostAuth, HostStore, ImportError, StoreError, import_ssh_config};
 pub use session::{Auth, KEEPALIVE_INTERVAL, KEEPALIVE_MAX, Session, Target};
 pub use shell::{Shell, ShellEvent};
 pub use zeroize::Zeroizing;
