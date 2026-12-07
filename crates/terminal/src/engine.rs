@@ -1,0 +1,405 @@
+//! Moteur de terminal headless : alacritty_terminal analyse les octets, on expose des
+//! instantanés d'écran aux couleurs résolues. Aucune dépendance à l'interface ici.
+
+use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{self, Term, color::Colors};
+use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
+
+/// Couleur RVB 8 bits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+impl Rgb {
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    /// Assombrit la couleur (attribut « dim »).
+    fn dim(self) -> Self {
+        let f = |c: u8| (u16::from(c) * 2 / 3) as u8;
+        Self::new(f(self.r), f(self.g), f(self.b))
+    }
+}
+
+/// Palette fournie par l'application (jamais de couleur en dur dans le moteur).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub foreground: Rgb,
+    pub background: Rgb,
+    pub cursor: Rgb,
+    /// 16 couleurs ANSI : 8 normales puis 8 vives.
+    pub ansi: [Rgb; 16],
+}
+
+/// Forme du curseur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    HollowBlock,
+    Underline,
+    Beam,
+}
+
+/// Curseur visible à l'écran (coordonnées dans la zone affichée).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    pub row: usize,
+    pub col: usize,
+    pub shape: CursorShape,
+}
+
+/// Une cellule prête à dessiner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenCell {
+    pub c: char,
+    pub fg: Rgb,
+    pub bg: Rgb,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    /// Caractère double largeur : occupe aussi la cellule suivante.
+    pub wide: bool,
+    /// Seconde moitié d'un caractère double largeur : rien à dessiner.
+    pub spacer: bool,
+}
+
+/// Instantané de la zone visible.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screen {
+    pub cols: usize,
+    pub rows: usize,
+    /// Cellules ligne par ligne (`rows × cols`).
+    pub cells: Vec<ScreenCell>,
+    pub cursor: Option<Cursor>,
+    /// Nombre de lignes d'historique au-dessus de la vue (0 = en bas).
+    pub display_offset: usize,
+    pub history_size: usize,
+    /// Fond par défaut (utile pour ne dessiner que les fonds différents).
+    pub background: Rgb,
+}
+
+impl Screen {
+    pub fn row(&self, row: usize) -> &[ScreenCell] {
+        &self.cells[row * self.cols..(row + 1) * self.cols]
+    }
+
+    /// Texte de la ligne, sans les espaces de fin (pratique pour les tests).
+    pub fn row_text(&self, row: usize) -> String {
+        let text: String = self
+            .row(row)
+            .iter()
+            .filter(|c| !c.spacer)
+            .map(|c| c.c)
+            .collect();
+        text.trim_end().to_owned()
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Size {
+    cols: usize,
+    rows: usize,
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+/// Moteur de terminal.
+pub struct Engine {
+    term: Term<VoidListener>,
+    parser: ansi::Processor,
+    palette: Palette,
+}
+
+impl Engine {
+    /// Crée un terminal de `cols` × `rows` (minimum 1 × 1).
+    pub fn new(cols: usize, rows: usize, palette: Palette) -> Self {
+        let size = Size {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        };
+        Self {
+            term: Term::new(term::Config::default(), &size, VoidListener),
+            parser: ansi::Processor::new(),
+            palette,
+        }
+    }
+
+    /// Analyse des octets reçus du shell.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.parser.advance(&mut self.term, bytes);
+    }
+
+    pub fn resize(&mut self, cols: usize, rows: usize) {
+        self.term.resize(Size {
+            cols: cols.max(1),
+            rows: rows.max(1),
+        });
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        (self.term.columns(), self.term.screen_lines())
+    }
+
+    /// Fait défiler la vue : positif = vers l'historique.
+    pub fn scroll(&mut self, lines: i32) {
+        self.term.scroll_display(Scroll::Delta(lines));
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.term.scroll_display(Scroll::Bottom);
+    }
+
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+    }
+
+    /// Copie la zone visible avec les couleurs résolues.
+    pub fn snapshot(&self) -> Screen {
+        let content = self.term.renderable_content();
+        let (cols, rows) = self.size();
+        let offset = content.display_offset;
+        let colors = content.colors;
+        let blank = ScreenCell {
+            c: ' ',
+            fg: self.palette.foreground,
+            bg: self.palette.background,
+            bold: false,
+            italic: false,
+            underline: false,
+            wide: false,
+            spacer: false,
+        };
+        let mut cells = vec![blank; cols * rows];
+
+        for indexed in content.display_iter {
+            let row = indexed.point.line.0 + offset as i32;
+            let col = indexed.point.column.0;
+            if row < 0 || row as usize >= rows || col >= cols {
+                continue;
+            }
+            let cell = indexed.cell;
+            let flags = cell.flags;
+            let mut fg = self.resolve(cell.fg, colors);
+            let mut bg = self.resolve(cell.bg, colors);
+            if flags.contains(Flags::DIM) {
+                fg = fg.dim();
+            }
+            if flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if flags.contains(Flags::HIDDEN) {
+                fg = bg;
+            }
+            cells[row as usize * cols + col] = ScreenCell {
+                c: cell.c,
+                fg,
+                bg,
+                bold: flags.contains(Flags::BOLD),
+                italic: flags.contains(Flags::ITALIC),
+                underline: flags.intersects(Flags::ALL_UNDERLINES),
+                wide: flags.contains(Flags::WIDE_CHAR),
+                spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
+            };
+        }
+
+        // La ligne du curseur à l'écran vaut `line + display_offset` ; masqué hors de la vue.
+        let cursor_row = content.cursor.point.line.0 + offset as i32;
+        let shape = match content.cursor.shape {
+            AnsiCursorShape::Hidden => None,
+            AnsiCursorShape::Block => Some(CursorShape::Block),
+            AnsiCursorShape::HollowBlock => Some(CursorShape::HollowBlock),
+            AnsiCursorShape::Underline => Some(CursorShape::Underline),
+            AnsiCursorShape::Beam => Some(CursorShape::Beam),
+        };
+        let cursor = shape
+            .filter(|_| (0..rows as i32).contains(&cursor_row))
+            .map(|shape| Cursor {
+                row: cursor_row as usize,
+                col: content.cursor.point.column.0.min(cols - 1),
+                shape,
+            });
+
+        Screen {
+            cols,
+            rows,
+            cells,
+            cursor,
+            display_offset: offset,
+            history_size: self.term.history_size(),
+            background: self.palette.background,
+        }
+    }
+
+    /// Résout une couleur de cellule. Les couleurs redéfinies par le programme distant
+    /// (OSC 4/10/11) sont prioritaires sur la palette.
+    fn resolve(&self, color: Color, colors: &Colors) -> Rgb {
+        let p = &self.palette;
+        let from = |rgb: ansi::Rgb| Rgb::new(rgb.r, rgb.g, rgb.b);
+        match color {
+            Color::Spec(rgb) => from(rgb),
+            Color::Indexed(i) => colors[i as usize]
+                .map(from)
+                .unwrap_or_else(|| indexed_color(i, p)),
+            Color::Named(name) => {
+                if let Some(rgb) = colors[name] {
+                    return from(rgb);
+                }
+                let n = name as usize;
+                match name {
+                    NamedColor::Foreground | NamedColor::BrightForeground => p.foreground,
+                    NamedColor::Background => p.background,
+                    NamedColor::Cursor => p.cursor,
+                    NamedColor::DimForeground => p.foreground.dim(),
+                    _ if n < 16 => p.ansi[n],
+                    // DimBlack..DimWhite suivent DimForeground dans l'ordre ANSI.
+                    _ => p.ansi[(n - NamedColor::DimBlack as usize) % 8].dim(),
+                }
+            }
+        }
+    }
+}
+
+/// Palette xterm 256 couleurs : 16 de la palette, cube 6×6×6, puis 24 gris.
+fn indexed_color(i: u8, palette: &Palette) -> Rgb {
+    match i {
+        0..16 => palette.ansi[i as usize],
+        16..232 => {
+            let i = i - 16;
+            let level = |v: u8| if v == 0 { 0 } else { v * 40 + 55 };
+            Rgb::new(level(i / 36), level((i / 6) % 6), level(i % 6))
+        }
+        232.. => {
+            let v = 8 + (i - 232) * 10;
+            Rgb::new(v, v, v)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn palette() -> Palette {
+        let mut ansi = [Rgb::default(); 16];
+        for (i, c) in ansi.iter_mut().enumerate() {
+            *c = Rgb::new(i as u8, 0, 0);
+        }
+        Palette {
+            foreground: Rgb::new(200, 200, 200),
+            background: Rgb::new(1, 2, 3),
+            cursor: Rgb::new(9, 9, 9),
+            ansi,
+        }
+    }
+
+    fn engine(bytes: &[u8]) -> Engine {
+        let mut e = Engine::new(20, 5, palette());
+        e.feed(bytes);
+        e
+    }
+
+    #[test]
+    fn plain_text_and_cursor() {
+        let s = engine(b"hello").snapshot();
+        assert_eq!(s.row_text(0), "hello");
+        assert_eq!(
+            s.cursor,
+            Some(Cursor {
+                row: 0,
+                col: 5,
+                shape: CursorShape::Block
+            })
+        );
+        assert_eq!(s.row(0)[0].fg, palette().foreground);
+        assert_eq!(s.row(0)[0].bg, palette().background);
+    }
+
+    #[test]
+    fn sgr_colors_are_resolved_from_palette() {
+        let s = engine(b"\x1b[31mR\x1b[1;94mB\x1b[0m").snapshot();
+        assert_eq!(s.row(0)[0].fg, palette().ansi[1]);
+        assert_eq!(s.row(0)[1].fg, palette().ansi[12]);
+        assert!(s.row(0)[1].bold);
+    }
+
+    #[test]
+    fn indexed_and_truecolor() {
+        let s = engine(b"\x1b[38;5;196mA\x1b[48;2;10;20;30mB").snapshot();
+        assert_eq!(s.row(0)[0].fg, Rgb::new(255, 0, 0));
+        assert_eq!(s.row(0)[1].bg, Rgb::new(10, 20, 30));
+        assert_eq!(indexed_color(232, &palette()), Rgb::new(8, 8, 8));
+        assert_eq!(indexed_color(255, &palette()), Rgb::new(238, 238, 238));
+    }
+
+    #[test]
+    fn inverse_swaps_colors() {
+        let c = engine(b"\x1b[7mX").snapshot().row(0)[0];
+        assert_eq!((c.fg, c.bg), (palette().background, palette().foreground));
+    }
+
+    #[test]
+    fn wide_char_takes_two_cells() {
+        let s = engine("日x".as_bytes()).snapshot();
+        assert!(s.row(0)[0].wide);
+        assert!(s.row(0)[1].spacer);
+        assert_eq!(s.row(0)[2].c, 'x');
+        assert_eq!(s.row_text(0), "日x");
+    }
+
+    #[test]
+    fn hidden_cursor_mode() {
+        assert_eq!(engine(b"\x1b[?25l").snapshot().cursor, None);
+    }
+
+    #[test]
+    fn scrollback_moves_view_and_hides_cursor() {
+        let mut e = engine(b"");
+        for i in 0..10 {
+            e.feed(format!("line{i}\r\n").as_bytes());
+        }
+        let s = e.snapshot();
+        assert_eq!(s.history_size, 6);
+        assert_eq!(s.row_text(0), "line6");
+        e.scroll(3);
+        let s = e.snapshot();
+        assert_eq!(s.display_offset, 3);
+        assert_eq!(s.row_text(0), "line3");
+        assert_eq!(s.cursor, None, "le curseur est sous la vue");
+        e.scroll_to_bottom();
+        assert_eq!(e.snapshot().display_offset, 0);
+    }
+
+    #[test]
+    fn resize_changes_snapshot_size() {
+        let mut e = engine(b"abc");
+        e.resize(40, 10);
+        let s = e.snapshot();
+        assert_eq!((s.cols, s.rows, s.cells.len()), (40, 10, 400));
+        assert_eq!(s.row_text(0), "abc");
+    }
+
+    #[test]
+    fn alternate_screen_is_separate() {
+        let mut e = engine(b"main");
+        e.feed(b"\x1b[?1049h\x1b[Halt");
+        assert_eq!(e.snapshot().row_text(0), "alt");
+        e.feed(b"\x1b[?1049l");
+        assert_eq!(e.snapshot().row_text(0), "main");
+    }
+}
