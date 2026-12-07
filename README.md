@@ -3,7 +3,7 @@
 Client SSH desktop 100 % Rust, inspiré de Termius : simple, moderne, thème sombre (puis clair).
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : étapes 0 à 4 terminées (préparation, cœur SSH, terminal, coque, hôtes et stockage) ; étape 5 (sécurité : known_hosts, coffre chiffré) à venir.
+> Statut : étapes 0 à 5 terminées (préparation, cœur SSH, terminal, coque, hôtes et stockage, sécurité) ; étape 6 (fiabilité) à venir. Sécurité : voir [docs/securite.md](docs/securite.md).
 
 ## Lancer l'application
 
@@ -15,7 +15,9 @@ Ajoutez un hôte (« + Nouvel hôte », ou « Importer ~/.ssh/config »), clique
 
 Pour le conteneur de test : adresse `127.0.0.1`, port `2222`, utilisateur `test`, mot de passe `sshrust-test` (ou clé `docker/test_key`, passphrase `sshrust-key-pass`).
 
-Raccourcis : Ctrl+Maj+T nouvel onglet (accueil), Ctrl+Maj+W fermer l'onglet, Ctrl+Tab onglet suivant ; sur l'accueil, ↑↓ pour choisir, Entrée pour se connecter, Suppr pour supprimer, clic droit pour le menu.
+Sécurité : la clé du serveur est vérifiée à chaque connexion (confirmation la première fois, blocage si elle change) ; un coffre chiffré facultatif (bouton en bas à droite) garde mots de passe et passphrases derrière un mot de passe maître, avec verrouillage automatique après 15 minutes ; l'authentification par agent SSH (`SSH_AUTH_SOCK`) est disponible.
+
+Raccourcis : Ctrl+Maj+T nouvel onglet (accueil), Ctrl+Maj+W fermer l'onglet, Ctrl+Tab onglet suivant, Ctrl+Maj+L verrouiller ; sur l'accueil, ↑↓ pour choisir, Entrée pour se connecter, Suppr pour supprimer, clic droit pour le menu.
 
 Molette ou Maj+PageHaut/Bas pour l'historique, glisser pour sélectionner (double clic : mot, triple : ligne), Ctrl+Maj+C pour copier, Ctrl+Maj+V ou Maj+Inser pour coller. Mesure de fluidité : `cargo run --release -p sshrust-app --example flood`.
 
