@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
-use sshrust_core::{Host, HostAuth};
+use sshrust_core::known_hosts::{self, HostKeyStatus};
+use sshrust_core::{Host, HostAuth, KnownHosts, PublicKey};
 
 use crate::theme::Theme;
 use crate::{fonts, ui};
@@ -16,19 +17,26 @@ pub enum AuthChoice {
     Agent,
 }
 
-/// Résultat du bouton « Tester la connexion ».
+/// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
     Idle,
     Running,
-    /// Serveur joignable, empreinte pas encore approuvée.
-    Unknown(String),
-    /// Empreinte reçue identique à l'empreinte approuvée.
+    /// Serveur joignable, clé jamais approuvée.
+    Unknown {
+        address: String,
+        port: u16,
+        key: PublicKey,
+        fingerprint: String,
+        key_type: String,
+        other_types: bool,
+    },
+    /// Clé déjà connue (`known_hosts`).
     Verified,
-    /// Empreinte reçue DIFFÉRENTE de l'empreinte approuvée : connexion bloquée.
+    /// Clé DIFFÉRENTE de celle enregistrée : connexion bloquée, pas d'acceptation possible.
     Mismatch {
-        expected: String,
-        actual: String,
+        fingerprint: String,
+        removal: String,
     },
     Failed(String),
 }
@@ -46,7 +54,8 @@ pub enum FormMessage {
     Group(String),
     Tags(String),
     Test,
-    Tested(Result<String, String>),
+    /// Adresse, port testés et clé lue.
+    Tested(Result<(String, u16, PublicKey), String>),
     Trust,
     Save,
     Cancel,
@@ -86,7 +95,8 @@ pub struct HostForm {
     pub key_path: String,
     pub group: String,
     pub tags: String,
-    /// Empreinte approuvée (perdue si l'adresse ou le port changent).
+    /// ANCIENNE empreinte de l'étape 4 (`Host::fingerprint`), conservée pour la migration
+    /// vers `known_hosts` ; perdue si l'adresse ou le port changent.
     fingerprint: Option<String>,
     /// Adresse, port et empreinte de départ (édition).
     original: Option<(String, u16, Option<String>)>,
@@ -94,10 +104,11 @@ pub struct HostForm {
     pub probe: Probe,
     pub save_error: Option<String>,
     home: PathBuf,
+    known_hosts: KnownHosts,
 }
 
 impl HostForm {
-    pub fn new(home: PathBuf, default_user: &str) -> Self {
+    pub fn new(home: PathBuf, default_user: &str, known_hosts: KnownHosts) -> Self {
         Self {
             editing: None,
             name: String::new(),
@@ -114,10 +125,11 @@ impl HostForm {
             probe: Probe::Idle,
             save_error: None,
             home,
+            known_hosts,
         }
     }
 
-    pub fn edit(host: &Host, home: PathBuf) -> Self {
+    pub fn edit(host: &Host, home: PathBuf, known_hosts: KnownHosts) -> Self {
         let (auth, key_path) = match &host.auth {
             HostAuth::Password => (AuthChoice::Password, "~/.ssh/id_ed25519".to_owned()),
             HostAuth::Key { path } => (AuthChoice::Key, path.display().to_string()),
@@ -139,6 +151,7 @@ impl HostForm {
             probe: Probe::Idle,
             save_error: None,
             home,
+            known_hosts,
         }
     }
 
@@ -247,6 +260,46 @@ impl HostForm {
         self.probe = Probe::Idle;
     }
 
+    /// Compare la clé lue aux fichiers `known_hosts` (et à l'ancienne empreinte éventuelle).
+    fn judge(&mut self, address: String, port: u16, key: PublicKey) -> Probe {
+        let fingerprint = known_hosts::fingerprint(&key);
+        match self.known_hosts.check(&address, port, &key) {
+            Err(e) => Probe::Failed(e.to_string()),
+            Ok(HostKeyStatus::Known) => Probe::Verified,
+            Ok(HostKeyStatus::Changed { file }) => Probe::Mismatch {
+                fingerprint,
+                removal: format!(
+                    "Ancienne clé dans {}. Si le changement est légitime :\n{}",
+                    file.display(),
+                    known_hosts::removal_command(&address, port, &file)
+                ),
+            },
+            // Migration : empreinte déjà approuvée à l'étape 4.
+            Ok(HostKeyStatus::Unknown { .. })
+                if self.fingerprint.as_deref() == Some(&fingerprint) =>
+            {
+                match self.known_hosts.learn(&address, port, &key) {
+                    Ok(()) => Probe::Verified,
+                    Err(e) => Probe::Failed(e.to_string()),
+                }
+            }
+            Ok(HostKeyStatus::Unknown { .. }) if self.fingerprint.is_some() => Probe::Mismatch {
+                fingerprint,
+                removal: "L'empreinte approuvée avant la mise à jour de SSHRUST est différente. \
+                          Si le changement est légitime, supprimez l'hôte puis recréez-le."
+                    .into(),
+            },
+            Ok(HostKeyStatus::Unknown { other_types }) => Probe::Unknown {
+                key_type: known_hosts::key_type(&key),
+                address,
+                port,
+                key,
+                fingerprint,
+                other_types,
+            },
+        }
+    }
+
     pub fn update(&mut self, message: FormMessage) -> FormAction {
         match message {
             FormMessage::Name(v) => self.name = v,
@@ -289,28 +342,27 @@ impl HostForm {
                 self.probe = Probe::Running;
                 return FormAction::Run(Task::perform(
                     async move {
-                        sshrust_core::probe_fingerprint(&address, port)
+                        sshrust_core::probe_host_key(&address, port)
                             .await
+                            .map(|key| (address, port, key))
                             .map_err(|e| e.to_string())
                     },
                     FormMessage::Tested,
                 ));
             }
-            FormMessage::Tested(result) => {
-                self.probe = match (result, &self.fingerprint) {
-                    (Err(error), _) => Probe::Failed(error),
-                    (Ok(actual), Some(expected)) if *expected == actual => Probe::Verified,
-                    (Ok(actual), Some(expected)) => Probe::Mismatch {
-                        expected: expected.clone(),
-                        actual,
-                    },
-                    (Ok(actual), None) => Probe::Unknown(actual),
-                };
+            FormMessage::Tested(Err(error)) => self.probe = Probe::Failed(error),
+            FormMessage::Tested(Ok((address, port, key))) => {
+                self.probe = self.judge(address, port, key);
             }
             FormMessage::Trust => {
-                if let Probe::Unknown(fingerprint) = &self.probe {
-                    self.fingerprint = Some(fingerprint.clone());
-                    self.probe = Probe::Verified;
+                if let Probe::Unknown {
+                    address, port, key, ..
+                } = &self.probe
+                {
+                    self.probe = match self.known_hosts.learn(address, *port, key) {
+                        Ok(()) => Probe::Verified,
+                        Err(e) => Probe::Failed(e.to_string()),
+                    };
                 }
             }
             FormMessage::Save => {
@@ -488,43 +540,55 @@ impl HostForm {
         let mono = |s: &'a str| text(s).font(fonts::MONO).size(t.text.sm).color(c.text);
         let line = |s: &'a str, color| text(s).size(t.text.sm).color(color);
         let content: Element<'a, FormMessage> = match &self.probe {
-            Probe::Idle => match &self.fingerprint {
-                Some(fp) => column![line("Empreinte approuvée :", c.text_muted), mono(fp)]
-                    .spacing(t.spacing.x(0.5))
-                    .into(),
-                None => line(
-                    "Empreinte non approuvée : testez la connexion pour pouvoir vous connecter.",
-                    c.warning,
-                )
-                .into(),
-            },
-            Probe::Running => line("Connexion au serveur…", c.text_muted).into(),
-            Probe::Unknown(fp) => column![
-                line(
-                    "Serveur joignable. Empreinte de sa clé d'hôte (vérifiez-la auprès de \
-                     l'administrateur avant de lui faire confiance) :",
-                    c.text_muted
-                ),
-                mono(fp),
-                ui::primary_button(
-                    t,
-                    "Faire confiance à cette empreinte",
-                    Some(FormMessage::Trust)
-                ),
-            ]
-            .spacing(t.spacing.x(1.0))
+            Probe::Idle => line(
+                "La clé du serveur est vérifiée à chaque connexion (known_hosts) ; une première \
+                 connexion demande confirmation. « Tester » permet de la voir dès maintenant.",
+                c.text_muted,
+            )
             .into(),
-            Probe::Verified => line("Serveur joignable, empreinte vérifiée.", c.success).into(),
-            Probe::Mismatch { expected, actual } => column![
+            Probe::Running => line("Connexion au serveur…", c.text_muted).into(),
+            Probe::Unknown {
+                fingerprint,
+                key_type,
+                other_types,
+                ..
+            } => {
+                let mut col = column![
+                    line(
+                        "Serveur joignable, clé jamais approuvée. Vérifiez l'empreinte auprès de \
+                         l'administrateur avant de lui faire confiance :",
+                        c.text_muted
+                    ),
+                    line(key_type, c.text_muted),
+                    mono(fingerprint),
+                ]
+                .spacing(t.spacing.x(1.0));
+                if *other_types {
+                    col = col.push(line(
+                        "Attention : cet hôte est déjà connu avec un AUTRE type de clé.",
+                        c.warning,
+                    ));
+                }
+                col.push(ui::primary_button(
+                    t,
+                    "Faire confiance à cette clé",
+                    Some(FormMessage::Trust),
+                ))
+                .into()
+            }
+            Probe::Verified => line("Serveur joignable, clé connue et vérifiée.", c.success).into(),
+            Probe::Mismatch {
+                fingerprint,
+                removal,
+            } => column![
                 line(
-                    "L'EMPREINTE DU SERVEUR A CHANGÉ. Connexion bloquée : il peut s'agir d'une \
-                     attaque (interception). Ne continuez pas sans vérifier.",
+                    "LA CLÉ DU SERVEUR A CHANGÉ. Connexion bloquée : il peut s'agir d'une attaque \
+                     (interception). Ne continuez pas sans vérifier auprès de l'administrateur.",
                     c.error
                 ),
-                line("Approuvée :", c.text_muted),
-                mono(expected),
-                line("Reçue :", c.text_muted),
-                mono(actual),
+                line("Clé reçue :", c.text_muted),
+                mono(fingerprint),
+                mono(removal),
             ]
             .spacing(t.spacing.x(0.5))
             .into(),
@@ -555,8 +619,31 @@ pub fn expand_home(path: &str, home: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    const ED: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPkAnffpA+KhYd6Qd0ONW1c6iXpSnnjRK+KzSXf6szJW";
+    const ED_OTHER: &str =
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+
+    fn key(openssh: &str) -> PublicKey {
+        PublicKey::from_openssh(openssh).unwrap()
+    }
+
+    /// Fichiers known_hosts propres à chaque test (dossier temporaire unique).
+    fn known_hosts() -> KnownHosts {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sshrust-form-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_file(dir.join("known_hosts"));
+        KnownHosts::new(dir.join("known_hosts"), vec![dir.join("openssh")])
+    }
+
     fn form() -> HostForm {
-        let mut f = HostForm::new("/home/u".into(), "u");
+        let mut f = HostForm::new("/home/u".into(), "u", known_hosts());
         f.name = "Docker".into();
         f.address = "127.0.0.1".into();
         f.port = "2222".into();
@@ -565,7 +652,7 @@ mod tests {
 
     #[test]
     fn new_form_has_defaults_and_requires_fields() {
-        let f = HostForm::new("/home/u".into(), "alice");
+        let f = HostForm::new("/home/u".into(), "alice", known_hosts());
         assert_eq!((f.port.as_str(), f.user.as_str()), ("22", "alice"));
         let e = f.errors();
         assert!(e.name.is_some() && e.address.is_some());
@@ -608,31 +695,56 @@ mod tests {
         assert_eq!(host.fingerprint, None);
     }
 
+    fn tested(openssh: &str) -> FormMessage {
+        FormMessage::Tested(Ok(("127.0.0.1".into(), 2222, key(openssh))))
+    }
+
     #[test]
     fn probe_flow_requires_explicit_trust() {
         let mut f = form();
-        f.update(FormMessage::Tested(Ok("SHA256:abc".into())));
-        assert_eq!(f.probe, Probe::Unknown("SHA256:abc".into()));
-        assert_eq!(
-            f.to_host().unwrap().fingerprint,
-            None,
+        f.update(tested(ED));
+        assert!(matches!(f.probe, Probe::Unknown { .. }));
+        let status = f.known_hosts.check("127.0.0.1", 2222, &key(ED)).unwrap();
+        assert!(
+            matches!(status, HostKeyStatus::Unknown { .. }),
             "pas d'approbation implicite"
         );
+
         f.update(FormMessage::Trust);
         assert_eq!(f.probe, Probe::Verified);
-        assert_eq!(
-            f.to_host().unwrap().fingerprint.as_deref(),
-            Some("SHA256:abc")
-        );
+        let status = f.known_hosts.check("127.0.0.1", 2222, &key(ED)).unwrap();
+        assert_eq!(status, HostKeyStatus::Known, "clé écrite dans known_hosts");
+        f.update(tested(ED));
+        assert_eq!(f.probe, Probe::Verified);
 
-        f.update(FormMessage::Tested(Ok("SHA256:other".into())));
+        // Clé modifiée : rouge, et « Faire confiance » n'a aucun effet.
+        f.update(tested(ED_OTHER));
         assert!(matches!(f.probe, Probe::Mismatch { .. }));
-        // Pas d'acceptation possible d'une empreinte modifiée.
         f.update(FormMessage::Trust);
+        assert!(matches!(f.probe, Probe::Mismatch { .. }));
+        let status = f
+            .known_hosts
+            .check("127.0.0.1", 2222, &key(ED_OTHER))
+            .unwrap();
+        assert!(matches!(status, HostKeyStatus::Changed { .. }));
+    }
+
+    #[test]
+    fn legacy_fingerprint_migrates_or_blocks() {
+        let mut host = form().to_host().unwrap();
+        host.fingerprint = Some(known_hosts::fingerprint(&key(ED)));
+        let mut f = HostForm::edit(&host, "/home/u".into(), known_hosts());
+        // Même empreinte que celle approuvée à l'étape 4 : apprise sans redemander.
+        f.update(tested(ED));
+        assert_eq!(f.probe, Probe::Verified);
         assert_eq!(
-            f.to_host().unwrap().fingerprint.as_deref(),
-            Some("SHA256:abc")
+            f.known_hosts.check("127.0.0.1", 2222, &key(ED)).unwrap(),
+            HostKeyStatus::Known
         );
+        // Autre clé alors qu'une ancienne empreinte existe : bloqué.
+        let mut f = HostForm::edit(&host, "/home/u".into(), known_hosts());
+        f.update(tested(ED_OTHER));
+        assert!(matches!(f.probe, Probe::Mismatch { .. }));
     }
 
     #[test]
@@ -640,7 +752,7 @@ mod tests {
         let mut host = form().to_host().unwrap();
         host.id = 7;
         host.fingerprint = Some("SHA256:abc".into());
-        let mut f = HostForm::edit(&host, "/home/u".into());
+        let mut f = HostForm::edit(&host, "/home/u".into(), known_hosts());
         f.update(FormMessage::Address("10.0.0.1".into()));
         assert_eq!(f.to_host().unwrap().fingerprint, None);
         f.update(FormMessage::Address("127.0.0.1".into()));

@@ -7,8 +7,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 use sshrust_core::Host;
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
-use crate::storage;
 use crate::ui::{self, Status};
+use crate::{fonts, storage};
 
 /// Nom affiché pour les hôtes sans groupe.
 const NO_GROUP: &str = "Sans groupe";
@@ -235,16 +235,9 @@ impl App {
             Some(then) => storage::relative_time(storage::now_secs(), then),
             None => "jamais connecté".into(),
         };
-        let mut right = row![ui::caption(t, last)]
+        let right = row![ui::caption(t, last)]
             .spacing(t.spacing.x(1.5))
             .align_y(Alignment::Center);
-        if host.fingerprint.is_none() {
-            right = right.push(
-                text("empreinte à approuver")
-                    .size(t.text.sm)
-                    .color(c.warning),
-            );
-        }
         let radius = t.radius.md;
         mouse_area(
             container(
@@ -397,16 +390,109 @@ impl App {
                 .spacing(t.spacing.x(2.0))
                 .into()
             }
+            Modal::HostKeyUnknown {
+                host_id,
+                fingerprint,
+                key_type,
+                other_types,
+                ..
+            } => {
+                let label = self.host(*host_id).map(Host::label).unwrap_or_default();
+                let mut content = column![
+                    text("Clé d'hôte inconnue").size(t.text.h4).color(c.text),
+                    text(format!(
+                        "Première connexion à {label}. Vérifiez cette empreinte auprès de \
+                         l'administrateur du serveur avant de continuer."
+                    ))
+                    .size(t.text.md)
+                    .color(c.text_muted),
+                    ui::caption(t, key_type.as_str()),
+                    text(fingerprint.as_str())
+                        .font(fonts::MONO)
+                        .size(t.text.md)
+                        .color(c.text),
+                ]
+                .spacing(t.spacing.x(1.5));
+                if *other_types {
+                    content = content.push(
+                        text(
+                            "Attention : cet hôte est déjà connu avec un AUTRE type de clé. \
+                             Vérifiez d'autant plus l'empreinte.",
+                        )
+                        .size(t.text.md)
+                        .color(c.warning),
+                    );
+                }
+                content
+                    .push(
+                        row![
+                            Space::new().width(Length::Fill),
+                            ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
+                            ui::primary_button(
+                                t,
+                                "Accepter et continuer",
+                                Some(Message::AcceptHostKey)
+                            ),
+                        ]
+                        .spacing(t.spacing.x(1.0)),
+                    )
+                    .into()
+            }
+            Modal::HostKeyChanged {
+                host_id,
+                fingerprint,
+                removal,
+            } => {
+                let label = self.host(*host_id).map(Host::label).unwrap_or_default();
+                column![
+                    text("Connexion bloquée : la clé de l'hôte a changé")
+                        .size(t.text.h4)
+                        .color(c.error),
+                    text(format!(
+                        "La clé présentée par {label} ne correspond pas à celle enregistrée. \
+                         Quelqu'un intercepte peut-être la connexion (attaque de l'homme du \
+                         milieu). Il se peut aussi que le serveur ait été réinstallé : \
+                         vérifiez auprès de son administrateur."
+                    ))
+                    .size(t.text.md)
+                    .color(c.text),
+                    ui::caption(t, "Clé reçue :"),
+                    text(fingerprint.as_str())
+                        .font(fonts::MONO)
+                        .size(t.text.md)
+                        .color(c.text),
+                    text(removal.as_str())
+                        .font(fonts::MONO)
+                        .size(t.text.sm)
+                        .color(c.text_muted),
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, "Fermer", Some(Message::CancelModal)),
+                    ],
+                ]
+                .spacing(t.spacing.x(1.5))
+                .into()
+            }
+        };
+        let blocking = matches!(modal, Modal::HostKeyChanged { .. });
+        let (width, border_color) = if blocking {
+            (560, c.error)
+        } else {
+            (420, c.border_strong)
         };
         let radius = t.radius.lg;
         let card = container(card)
-            .width(420)
+            .width(width)
             .padding(t.spacing.x(3.0))
             .style(move |_| container::Style {
-                background: Some(Background::Color(c.modal_nav)),
+                background: Some(Background::Color(if blocking {
+                    c.error_tint
+                } else {
+                    c.modal_nav
+                })),
                 border: Border {
-                    color: c.border_strong,
-                    width: 1.0,
+                    color: border_color,
+                    width: if blocking { 2.0 } else { 1.0 },
                     radius: radius.into(),
                 },
                 ..container::Style::default()

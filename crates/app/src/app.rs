@@ -7,7 +7,8 @@ use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
-use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, Zeroizing};
+use sshrust_core::known_hosts::{self, HostKeyStatus};
+use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, PublicKey, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::form::{FormAction, FormMessage, HostForm};
@@ -40,6 +41,21 @@ pub struct SecretPrompt {
 pub enum Modal {
     Secret(SecretPrompt),
     ConfirmDelete(u64),
+    /// Première connexion : confirmer la clé d'hôte (écran 4 de la spécification).
+    HostKeyUnknown {
+        host_id: u64,
+        key: PublicKey,
+        fingerprint: String,
+        key_type: String,
+        other_types: bool,
+    },
+    /// Clé modifiée : écran BLOQUANT, sans acceptation possible (écran 13).
+    HostKeyChanged {
+        host_id: u64,
+        fingerprint: String,
+        /// Comment retirer l'ancienne clé si le changement est légitime.
+        removal: String,
+    },
 }
 
 pub struct App {
@@ -65,6 +81,8 @@ pub struct App {
     pub(crate) notice: Option<(String, bool)>,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     remembered: HashMap<u64, Zeroizing<String>>,
+    /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
+    probing: HashSet<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -98,6 +116,9 @@ pub enum Message {
     SecretRemember(bool),
     SecretSubmit,
     CancelModal,
+    // Clé d'hôte
+    HostKeyProbed(u64, Result<PublicKey, String>),
+    AcceptHostKey,
 }
 
 impl App {
@@ -128,6 +149,7 @@ impl App {
             modal: None,
             notice: None,
             remembered: HashMap::new(),
+            probing: HashSet::new(),
         }
     }
 
@@ -181,6 +203,118 @@ impl App {
         let Some(host) = self.host(host_id).cloned() else {
             return Task::none();
         };
+        // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
+        // sans que le secret soit demandé ni envoyé. La session revérifie ensuite la clé.
+        if !self.probing.insert(host_id) {
+            return Task::none();
+        }
+        self.info(format!(
+            "Vérification de la clé d'hôte de « {} »…",
+            host.name
+        ));
+        let (address, port) = (host.address.clone(), host.port);
+        Task::perform(
+            async move {
+                sshrust_core::probe_host_key(&address, port)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::HostKeyProbed(host_id, result),
+        )
+    }
+
+    /// Décide quoi faire de la clé lue : continuer, demander confirmation ou bloquer.
+    fn on_host_key(&mut self, host_id: u64, result: Result<PublicKey, String>) -> Task<Message> {
+        self.probing.remove(&host_id);
+        let (Some(host), Some(paths)) = (self.host(host_id).cloned(), self.paths.clone()) else {
+            return Task::none();
+        };
+        let key = match result {
+            Ok(key) => key,
+            Err(e) => {
+                self.error(format!("« {} » : {e}", host.name));
+                return Task::none();
+            }
+        };
+        let known = paths.known_hosts();
+        let fingerprint = known_hosts::fingerprint(&key);
+        let status = match known.check(&host.address, host.port, &key) {
+            Ok(status) => status,
+            Err(e) => {
+                self.error(e.to_string());
+                return Task::none();
+            }
+        };
+        match status {
+            HostKeyStatus::Known => self.continue_connect(host_id),
+            HostKeyStatus::Changed { file } => {
+                self.notice = None;
+                self.modal = Some(Modal::HostKeyChanged {
+                    host_id,
+                    fingerprint,
+                    removal: format!(
+                        "Ancienne clé enregistrée dans {}. Pour la retirer :\n{}",
+                        file.display(),
+                        known_hosts::removal_command(&host.address, host.port, &file)
+                    ),
+                });
+                Task::none()
+            }
+            // Migration de l'étape 4 : l'empreinte avait été approuvée dans `hosts.toml`.
+            HostKeyStatus::Unknown { .. } if host.fingerprint.as_deref() == Some(&fingerprint) => {
+                if let Err(e) = known.learn(&host.address, host.port, &key) {
+                    self.error(e.to_string());
+                    return Task::none();
+                }
+                self.clear_legacy_fingerprint(host_id);
+                self.continue_connect(host_id)
+            }
+            HostKeyStatus::Unknown { .. } if host.fingerprint.is_some() => {
+                self.notice = None;
+                self.modal = Some(Modal::HostKeyChanged {
+                    host_id,
+                    fingerprint,
+                    removal: "L'empreinte approuvée avant la mise à jour de SSHRUST est \
+                              différente. Si le changement est légitime, supprimez l'hôte \
+                              puis recréez-le."
+                        .into(),
+                });
+                Task::none()
+            }
+            HostKeyStatus::Unknown { other_types } => {
+                self.notice = None;
+                self.modal = Some(Modal::HostKeyUnknown {
+                    host_id,
+                    key_type: known_hosts::key_type(&key),
+                    key,
+                    fingerprint,
+                    other_types,
+                });
+                Task::none()
+            }
+        }
+    }
+
+    /// L'ancienne empreinte (`hosts.toml`) est désormais dans `known_hosts` : on l'efface.
+    fn clear_legacy_fingerprint(&mut self, host_id: u64) {
+        let updated = self.host(host_id).cloned().map(|mut host| {
+            host.fingerprint = None;
+            host
+        });
+        if let (Some(host), Ok(store)) = (updated, &mut self.store) {
+            store.upsert(host);
+            if let Err(e) = self.save_store() {
+                self.error(e);
+            }
+        }
+    }
+
+    /// Suite de la connexion une fois la clé d'hôte reconnue : secret éventuel, puis onglet.
+    fn continue_connect(&mut self, host_id: u64) -> Task<Message> {
+        let Some(host) = self.host(host_id).cloned() else {
+            return Task::none();
+        };
+        self.notice = None;
         let kind = match &host.auth {
             HostAuth::Password => Some(SecretKind::Password),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
@@ -329,13 +463,21 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::NewHost => {
                 if let Some(paths) = &self.paths {
-                    self.form = Some(HostForm::new(paths.home.clone(), &storage::default_user()));
+                    self.form = Some(HostForm::new(
+                        paths.home.clone(),
+                        &storage::default_user(),
+                        paths.known_hosts(),
+                    ));
                 }
                 self.menu = None;
             }
             Message::EditHost(id) => {
                 if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
-                    self.form = Some(HostForm::edit(host, paths.home.clone()));
+                    self.form = Some(HostForm::edit(
+                        host,
+                        paths.home.clone(),
+                        paths.known_hosts(),
+                    ));
                 }
                 self.menu = None;
             }
@@ -402,6 +544,22 @@ impl App {
                 }
             }
             Message::CancelModal => self.modal = None,
+            Message::HostKeyProbed(host_id, result) => return self.on_host_key(host_id, result),
+            Message::AcceptHostKey => {
+                if let Some(Modal::HostKeyUnknown { host_id, key, .. }) = self.modal.take() {
+                    let (Some(host), Some(paths)) = (self.host(host_id), &self.paths) else {
+                        return Task::none();
+                    };
+                    let learned = paths.known_hosts().learn(&host.address, host.port, &key);
+                    return match learned {
+                        Ok(()) => self.continue_connect(host_id),
+                        Err(e) => {
+                            self.error(e.to_string());
+                            Task::none()
+                        }
+                    };
+                }
+            }
         }
         Task::none()
     }
