@@ -4420,6 +4420,7 @@ name = "sshrust-app"
 version = "0.1.0"
 dependencies = [
  "iced",
+ "sshrust-terminal",
 ]
 
 [[package]]
@@ -4438,6 +4439,7 @@ name = "sshrust-terminal"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "iced",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 iced.workspace = true
+sshrust-terminal.workspace = true
 
 [lints]
 workspace = true

@@ -5,6 +5,7 @@
 //! échanger la palette entière au passage au thème clair. Aucune couleur en dur ailleurs.
 
 use iced::Color;
+use sshrust_terminal::{Palette, Rgb};
 
 /// Couleur depuis une valeur hexadécimale `0xRRGGBB`.
 const fn hex(rgb: u32) -> Color {
@@ -176,6 +177,26 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// Palette transmise au moteur de terminal (qui n'a aucune couleur en dur).
+    pub fn terminal_palette(&self) -> Palette {
+        let rgb = |c: Color| {
+            let [r, g, b, _] = c.into_rgba8();
+            Rgb::new(r, g, b)
+        };
+        let mut ansi = [Rgb::default(); 16];
+        for (i, c) in self.ansi.normal.iter().chain(&self.ansi.bright).enumerate() {
+            ansi[i] = rgb(*c);
+        }
+        Palette {
+            foreground: rgb(self.ansi.foreground),
+            background: rgb(self.ansi.background),
+            cursor: rgb(self.colors.primary),
+            ansi,
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self::dark()
@@ -200,6 +221,15 @@ mod tests {
         assert_eq!(t.ansi.bright[0], hex(0x5D6B85));
         assert_eq!(t.ansi.bright[7], hex(0xE8ECF4));
         assert_eq!(t.ansi.bright[1..7], t.ansi.normal[1..7]);
+    }
+
+    #[test]
+    fn terminal_palette_matches_tokens() {
+        let p = Theme::dark().terminal_palette();
+        assert_eq!(p.background, Rgb::new(0x07, 0x0A, 0x10));
+        assert_eq!(p.foreground, Rgb::new(0xE8, 0xEC, 0xF4));
+        assert_eq!(p.ansi[1], Rgb::new(0xF8, 0x71, 0x71));
+        assert_eq!(p.ansi[8], Rgb::new(0x5D, 0x6B, 0x85));
     }
 
     #[test]

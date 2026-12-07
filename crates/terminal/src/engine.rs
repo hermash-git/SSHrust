@@ -82,6 +82,7 @@ pub struct Screen {
     pub history_size: usize,
     /// Fond par défaut (utile pour ne dessiner que les fonds différents).
     pub background: Rgb,
+    pub cursor_color: Rgb,
 }
 
 impl Screen {
@@ -243,6 +244,7 @@ impl Engine {
             display_offset: offset,
             history_size: self.term.history_size(),
             background: self.palette.background,
+            cursor_color: self.palette.cursor,
         }
     }
 

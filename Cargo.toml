@@ -9,6 +9,7 @@ rust-version = "1.88"
 publish = false
 
 [workspace.dependencies]
+sshrust-terminal = { path = "crates/terminal" }
 iced = { version = "=0.14.0", features = ["canvas", "tokio"] }
 russh = "0.60"
 alacritty_terminal = { version = "0.26", default-features = false }
