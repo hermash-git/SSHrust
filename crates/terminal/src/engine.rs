@@ -1,11 +1,15 @@
 //! Moteur de terminal headless : alacritty_terminal analyse les octets, on expose des
 //! instantanés d'écran aux couleurs résolues. Aucune dépendance à l'interface ici.
 
-use alacritty_terminal::event::VoidListener;
+use std::sync::{Arc, Mutex};
+
+use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::{self, Term, color::Colors};
+use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
+
+use crate::input::InputMode;
 
 /// Couleur RVB 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -120,11 +124,29 @@ impl Dimensions for Size {
     }
 }
 
+/// Récupère les événements émis par alacritty_terminal pendant l'analyse.
+///
+/// `send_event` ne reçoit que `&self` : la file est derrière un `Mutex` partagé avec le moteur.
+#[derive(Clone, Default)]
+struct Listener(Arc<Mutex<Vec<Event>>>);
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        if let Ok(mut queue) = self.0.lock() {
+            queue.push(event);
+        }
+    }
+}
+
 /// Moteur de terminal.
 pub struct Engine {
-    term: Term<VoidListener>,
+    term: Term<Listener>,
     parser: ansi::Processor,
     palette: Palette,
+    events: Listener,
+    /// Réponses à renvoyer au shell (position du curseur, attributs, couleurs…).
+    replies: Vec<u8>,
+    title: Option<String>,
 }
 
 impl Engine {
@@ -134,16 +156,74 @@ impl Engine {
             cols: cols.max(1),
             rows: rows.max(1),
         };
+        let events = Listener::default();
         Self {
-            term: Term::new(term::Config::default(), &size, VoidListener),
+            term: Term::new(term::Config::default(), &size, events.clone()),
             parser: ansi::Processor::new(),
             palette,
+            events,
+            replies: Vec::new(),
+            title: None,
         }
     }
 
     /// Analyse des octets reçus du shell.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.parser.advance(&mut self.term, bytes);
+        self.process_events();
+    }
+
+    /// Octets que le terminal doit renvoyer au shell (à écrire sur le canal SSH).
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.replies)
+    }
+
+    /// Titre demandé par le programme distant (OSC 0/2), s'il y en a un.
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// Modes qui changent l'encodage du clavier et du collage.
+    pub fn input_mode(&self) -> InputMode {
+        let mode = self.term.mode();
+        InputMode {
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+        }
+    }
+
+    fn process_events(&mut self) {
+        let events = match self.events.0.lock() {
+            Ok(mut queue) => std::mem::take(&mut *queue),
+            Err(_) => return,
+        };
+        for event in events {
+            match event {
+                Event::PtyWrite(text) => self.replies.extend_from_slice(text.as_bytes()),
+                Event::ColorRequest(index, format) => {
+                    let color = match index {
+                        0..256 => Some(Color::Indexed(index as u8)),
+                        256 => Some(Color::Named(NamedColor::Foreground)),
+                        257 => Some(Color::Named(NamedColor::Background)),
+                        258 => Some(Color::Named(NamedColor::Cursor)),
+                        _ => None,
+                    };
+                    if let Some(color) = color {
+                        let rgb = self.resolve(color, self.term.colors());
+                        let reply = format(ansi::Rgb {
+                            r: rgb.r,
+                            g: rgb.g,
+                            b: rgb.b,
+                        });
+                        self.replies.extend_from_slice(reply.as_bytes());
+                    }
+                }
+                Event::Title(title) => self.title = Some(title),
+                Event::ResetTitle => self.title = None,
+                // Presse-papiers (OSC 52), cloche, taille en pixels : plus tard.
+                _ => {}
+            }
+        }
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) {
@@ -394,6 +474,31 @@ mod tests {
         let s = e.snapshot();
         assert_eq!((s.cols, s.rows, s.cells.len()), (40, 10, 400));
         assert_eq!(s.row_text(0), "abc");
+    }
+
+    #[test]
+    fn device_queries_produce_replies() {
+        let mut e = engine(b"ab\x1b[6n");
+        assert_eq!(e.take_replies(), b"\x1b[1;3R");
+        assert!(e.take_replies().is_empty());
+        e.feed(b"\x1b]11;?\x07");
+        let reply = String::from_utf8(e.take_replies()).unwrap();
+        assert!(reply.starts_with("\x1b]11;rgb:0101/0202/0303"), "{reply:?}");
+    }
+
+    #[test]
+    fn input_mode_and_title_follow_remote() {
+        let mut e = engine(b"\x1b[?1h\x1b[?2004h\x1b]2;vim\x07");
+        assert_eq!(
+            e.input_mode(),
+            InputMode {
+                app_cursor: true,
+                bracketed_paste: true
+            }
+        );
+        assert_eq!(e.title(), Some("vim"));
+        e.feed(b"\x1b[?1l");
+        assert!(!e.input_mode().app_cursor);
     }
 
     #[test]
