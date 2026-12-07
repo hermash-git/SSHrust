@@ -20,6 +20,7 @@ pub struct Theme {
     pub text: TextSizes,
     pub radius: Radii,
     pub spacing: Spacing,
+    pub layout: Layout,
 }
 
 /// Couleurs de l'interface.
@@ -91,6 +92,16 @@ pub struct Radii {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spacing {
     pub unit: f32,
+}
+
+/// Dimensions fixes de la coque (multiples de la grille de 8).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    pub sidebar_width: f32,
+    pub tab_bar_height: f32,
+    pub status_bar_height: f32,
+    /// Marge intérieure autour de la grille du terminal.
+    pub terminal_padding: f32,
 }
 
 impl Spacing {
@@ -173,11 +184,34 @@ impl Theme {
                 xl: 18.0,
             },
             spacing: Spacing { unit: 8.0 },
+            layout: Layout {
+                sidebar_width: 248.0,
+                tab_bar_height: 40.0,
+                status_bar_height: 32.0,
+                terminal_padding: 8.0,
+            },
         }
     }
 }
 
 impl Theme {
+    /// Thème iced équivalent, pour les widgets dont on ne fixe pas le style
+    /// (barres de défilement, sélection de texte…).
+    pub fn iced_theme(&self) -> iced::Theme {
+        let c = &self.colors;
+        iced::Theme::custom(
+            "SSHRUST",
+            iced::theme::Palette {
+                background: c.background,
+                text: c.text,
+                primary: c.primary,
+                success: c.success,
+                warning: c.warning,
+                danger: c.error,
+            },
+        )
+    }
+
     /// Palette transmise au moteur de terminal (qui n'a aucune couleur en dur).
     pub fn terminal_palette(&self) -> Palette {
         let rgb = |c: Color| {
