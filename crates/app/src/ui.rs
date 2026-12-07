@@ -89,6 +89,36 @@ pub fn primary_button<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Bouton d'action destructrice (suppression).
+pub fn danger_button<'a, M: Clone + 'a>(
+    t: &Theme,
+    label: &'a str,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.sm;
+    button(text(label).size(t.text.md))
+        .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+        .on_press_maybe(on_press)
+        .style(move |_, status| {
+            let (background, text_color) = match status {
+                button::Status::Active => (c.error_tint, c.error),
+                button::Status::Hovered | button::Status::Pressed => (c.error, c.background),
+                button::Status::Disabled => (c.surface_2, c.text_subtle),
+            };
+            button::Style {
+                background: Some(Background::Color(background)),
+                text_color,
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
 /// Bouton discret (texte seul, fond au survol).
 pub fn ghost_button<'a, M: Clone + 'a>(
     t: &Theme,
@@ -184,14 +214,55 @@ pub fn search_input<'a, M: Clone + 'a>(
     value: &str,
     on_input: impl Fn(String) -> M + 'a,
 ) -> Element<'a, M> {
+    styled_input(t, text_input(placeholder, value).on_input(on_input), false).into()
+}
+
+/// Champ de formulaire ; `invalid` colore la bordure en rouge.
+pub fn text_field<'a, M: Clone + 'a>(
+    t: &Theme,
+    placeholder: &str,
+    value: &str,
+    invalid: bool,
+    on_input: impl Fn(String) -> M + 'a,
+) -> Element<'a, M> {
+    styled_input(
+        t,
+        text_input(placeholder, value).on_input(on_input),
+        invalid,
+    )
+    .into()
+}
+
+/// Champ masqué (mot de passe, passphrase) ; Entrée déclenche `on_submit`.
+pub fn secret_field<'a, M: Clone + 'a>(
+    t: &Theme,
+    placeholder: &str,
+    value: &str,
+    id: &'static str,
+    on_input: impl Fn(String) -> M + 'a,
+    on_submit: M,
+) -> Element<'a, M> {
+    let input = text_input(placeholder, value)
+        .id(id)
+        .secure(true)
+        .on_input(on_input)
+        .on_submit(on_submit);
+    styled_input(t, input, false).into()
+}
+
+fn styled_input<'a, M: Clone + 'a>(
+    t: &Theme,
+    input: text_input::TextInput<'a, M>,
+    invalid: bool,
+) -> text_input::TextInput<'a, M> {
     let c = t.colors;
     let radius = t.radius.sm;
-    text_input(placeholder, value)
-        .on_input(on_input)
+    input
         .size(t.text.md)
         .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
         .style(move |_, status| {
             let border_color = match status {
+                _ if invalid => c.error,
                 text_input::Status::Focused { .. } => c.primary,
                 text_input::Status::Hovered => c.border_strong,
                 _ => c.border,
@@ -209,7 +280,6 @@ pub fn search_input<'a, M: Clone + 'a>(
                 selection: c.primary_tint,
             }
         })
-        .into()
 }
 
 /// État vide : titre, explication courte et action.
