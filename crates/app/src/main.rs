@@ -1,47 +1,60 @@
-//! Point d'entrée : fenêtre vide sur le fond du thème (étape 0).
+//! Point d'entrée de SSHRUST.
+//!
+//! TEMPORAIRE (jusqu'à la liste d'hôtes de l'étape 4) : une cible de test peut être passée
+//! en argument, `sshrust <SHA256:…> [--key CHEMIN] [--user U] [--host H] [--port P]`.
+//! Secrets : `SSHRUST_PASSWORD` / `SSHRUST_PASSPHRASE`, sinon ceux du conteneur de test.
 
-use iced::widget::{container, text};
-use iced::{Element, Length, Task};
-use sshrust_app::theme::Theme;
+use sshrust_app::app::{App, WINDOW};
+use sshrust_app::fonts;
+use sshrust_app::session::Connection;
+use sshrust_core::Target;
 
-struct App {
-    theme: Theme,
-}
+const USAGE: &str = "usage : sshrust [<SHA256:…> [--key CHEMIN] [--user U] [--host H] [--port P]]";
 
-#[derive(Debug, Clone)]
-enum Message {}
-
-fn boot() -> (App, Task<Message>) {
-    (
-        App {
-            theme: Theme::dark(),
+fn parse_args() -> Result<Option<Connection>, String> {
+    let mut args = std::env::args().skip(1);
+    let Some(fingerprint) = args.next() else {
+        return Ok(None);
+    };
+    let mut connection = Connection {
+        target: Target {
+            host: "127.0.0.1".into(),
+            port: 2222,
+            user: "test".into(),
+            host_fingerprint: fingerprint,
         },
-        Task::none(),
-    )
-}
-
-fn update(_app: &mut App, message: Message) -> Task<Message> {
-    match message {}
-}
-
-fn view(app: &App) -> Element<'_, Message> {
-    let colors = app.theme.colors;
-    container(
-        text("SSHRUST")
-            .size(app.theme.text.h2)
-            .color(colors.text_muted),
-    )
-    .center(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(colors.background.into()),
-        ..container::Style::default()
-    })
-    .into()
+        key: None,
+    };
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(USAGE)?;
+        let target = &mut connection.target;
+        match flag.as_str() {
+            "--key" => connection.key = Some(value.into()),
+            "--user" => target.user = value,
+            "--host" => target.host = value,
+            "--port" => target.port = value.parse().map_err(|_| "port invalide")?,
+            _ => return Err(USAGE.into()),
+        }
+    }
+    Ok(Some(connection))
 }
 
 fn main() -> iced::Result {
-    iced::application(boot, update, view)
-        .title("SSHRUST")
-        .window_size((1100.0, 720.0))
+    let test_target = parse_args().unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
+    let boot = move || App::new(test_target.clone());
+    fonts::ALL
+        .into_iter()
+        .fold(
+            iced::application(boot, App::update, App::view),
+            |app, font| app.font(font),
+        )
+        .default_font(fonts::UI)
+        .subscription(App::subscription)
+        .title(App::title)
+        .theme(App::iced_theme)
+        .window_size(WINDOW)
         .run()
 }
