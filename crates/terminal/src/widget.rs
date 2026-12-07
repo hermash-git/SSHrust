@@ -2,13 +2,19 @@
 //!
 //! Performance : les fonds sont dessinés par séries de cellules contiguës de même couleur,
 //! le texte par séries de même couleur et même style, jamais une cellule à la fois.
+//!
+//! Le widget ne modifie rien lui-même : la souris produit des [`TerminalEvent`] que
+//! l'application transforme en messages (sélection, défilement).
 
 use iced::font::{Style, Weight};
-use iced::widget::canvas::{self, Frame, Geometry, Text};
+use std::time::{Duration, Instant};
+
+use iced::mouse::ScrollDelta;
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
 use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
 
-use crate::engine::{CursorShape, Rgb, Screen, ScreenCell};
+use crate::engine::{CursorShape, Rgb, Screen, ScreenCell, SelectionKind};
 
 /// Dimensions d'une cellule, en pixels logiques.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,20 +45,91 @@ impl CellMetrics {
     }
 }
 
+/// Interaction souris, en coordonnées de cellules de la vue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalEvent {
+    /// Bouton gauche enfoncé (simple, double ou triple clic).
+    SelectionStart {
+        row: usize,
+        col: usize,
+        right_half: bool,
+        kind: SelectionKind,
+    },
+    /// Glisser avec le bouton gauche enfoncé (émis seulement quand la cellule change).
+    SelectionUpdate {
+        row: usize,
+        col: usize,
+        right_half: bool,
+    },
+    /// Bouton gauche relâché.
+    SelectionEnd,
+    /// Molette : nombre de lignes, positif = vers le haut (l'historique).
+    Scroll(i32),
+}
+
+/// État interne du widget (géré par iced entre deux images).
+#[derive(Debug, Default)]
+pub struct ViewState {
+    dragging: bool,
+    last_cell: Option<(usize, usize, bool)>,
+    /// Dernier clic : instant, cellule et nombre de clics successifs (1 à 3).
+    last_click: Option<(Instant, (usize, usize), u8)>,
+    /// Défilement en pixels (pavé tactile) pas encore converti en lignes.
+    scroll_pixels: f32,
+}
+
 /// Programme canvas qui dessine un instantané d'écran.
-pub struct TerminalView<'a> {
+pub struct TerminalView<'a, Message> {
     pub screen: &'a Screen,
     pub metrics: CellMetrics,
     pub font: Font,
+    on_event: Option<Box<dyn Fn(TerminalEvent) -> Message + 'a>>,
 }
 
-impl<'a> TerminalView<'a> {
+impl<'a, Message> TerminalView<'a, Message> {
     pub fn new(screen: &'a Screen, metrics: CellMetrics) -> Self {
         Self {
             screen,
             metrics,
             font: Font::MONOSPACE,
+            on_event: None,
         }
+    }
+
+    /// Active la souris : chaque interaction est transformée en message par `f`.
+    pub fn on_event(mut self, f: impl Fn(TerminalEvent) -> Message + 'a) -> Self {
+        self.on_event = Some(Box::new(f));
+        self
+    }
+
+    /// Cellule sous le point `p` (relatif au widget), bornée à la grille.
+    fn cell_at(&self, p: Point) -> (usize, usize, bool) {
+        let m = self.metrics;
+        let x = (p.x / m.width).max(0.0);
+        let col = (x as usize).min(self.screen.cols - 1);
+        let row = ((p.y / m.height).max(0.0) as usize).min(self.screen.rows - 1);
+        (row, col, x.fract() >= 0.5)
+    }
+
+    /// Barre de défilement fine à droite, visible seulement quand on remonte l'historique.
+    fn draw_scroll_indicator(&self, frame: &mut Frame, size: Size) {
+        let s = self.screen;
+        if s.display_offset == 0 || s.history_size == 0 {
+            return;
+        }
+        let total = (s.history_size + s.rows) as f32;
+        let height = (size.height * s.rows as f32 / total).max(24.0);
+        let top = (size.height - height) * (s.history_size - s.display_offset) as f32
+            / s.history_size as f32;
+        let color = Color {
+            a: 0.35,
+            ..Self::color(s.cursor_color)
+        };
+        frame.fill_rectangle(
+            Point::new(size.width - 5.0, top),
+            Size::new(3.0, height),
+            color,
+        );
     }
 
     fn color(rgb: Rgb) -> Color {
@@ -189,12 +266,106 @@ impl<'a> TerminalView<'a> {
     }
 }
 
-impl<Message> canvas::Program<Message> for TerminalView<'_> {
-    type State = ();
+impl<Message> canvas::Program<Message> for TerminalView<'_, Message> {
+    type State = ViewState;
+
+    fn update(
+        &self,
+        state: &mut ViewState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<Action<Message>> {
+        let on_event = self.on_event.as_ref()?;
+        let Event::Mouse(event) = event else {
+            return None;
+        };
+        let publish = |e: TerminalEvent| Some(Action::publish(on_event(e)).and_capture());
+        match event {
+            mouse::Event::ButtonPressed(mouse::Button::Left) => {
+                let position = cursor.position_in(bounds)?;
+                let (row, col, right_half) = self.cell_at(position);
+                let now = Instant::now();
+                // Double/triple clic : même cellule, moins de 400 ms après le précédent.
+                let count = match state.last_click {
+                    Some((at, cell, n))
+                        if cell == (row, col) && now - at < Duration::from_millis(400) =>
+                    {
+                        n % 3 + 1
+                    }
+                    _ => 1,
+                };
+                state.last_click = Some((now, (row, col), count));
+                state.dragging = true;
+                state.last_cell = Some((row, col, right_half));
+                let kind = match count {
+                    1 => SelectionKind::Simple,
+                    2 => SelectionKind::Word,
+                    _ => SelectionKind::Line,
+                };
+                publish(TerminalEvent::SelectionStart {
+                    row,
+                    col,
+                    right_half,
+                    kind,
+                })
+            }
+            mouse::Event::CursorMoved { .. } if state.dragging => {
+                // Hors du widget aussi : la position est bornée à la grille.
+                let position = cursor.position_from(bounds.position())?;
+                let cell = self.cell_at(position);
+                if state.last_cell == Some(cell) {
+                    return None;
+                }
+                state.last_cell = Some(cell);
+                let (row, col, right_half) = cell;
+                publish(TerminalEvent::SelectionUpdate {
+                    row,
+                    col,
+                    right_half,
+                })
+            }
+            mouse::Event::ButtonReleased(mouse::Button::Left) if state.dragging => {
+                state.dragging = false;
+                publish(TerminalEvent::SelectionEnd)
+            }
+            mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
+                let lines = match *delta {
+                    // Un cran de molette = 3 lignes.
+                    ScrollDelta::Lines { y, .. } => (y * 3.0).round() as i32,
+                    ScrollDelta::Pixels { y, .. } => {
+                        state.scroll_pixels += y;
+                        let lines = (state.scroll_pixels / self.metrics.height).trunc();
+                        state.scroll_pixels -= lines * self.metrics.height;
+                        lines as i32
+                    }
+                };
+                if lines == 0 {
+                    None
+                } else {
+                    publish(TerminalEvent::Scroll(lines))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &ViewState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if self.on_event.is_some() && cursor.is_over(bounds) {
+            mouse::Interaction::Text
+        } else {
+            mouse::Interaction::default()
+        }
+    }
 
     fn draw(
         &self,
-        _state: &(),
+        _state: &ViewState,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -212,6 +383,7 @@ impl<Message> canvas::Program<Message> for TerminalView<'_> {
             self.draw_text(&mut frame, row, cells);
         }
         self.draw_cursor(&mut frame);
+        self.draw_scroll_indicator(&mut frame, bounds.size());
         vec![frame.into_geometry()]
     }
 }

@@ -161,16 +161,16 @@ fn title(app: &Flood) -> String {
 
 /// Enveloppe de mesure : chronomètre `draw` sans toucher au widget.
 struct Timed<'a> {
-    view: TerminalView<'a>,
+    view: TerminalView<'a, Message>,
     times: &'a RefCell<Vec<Duration>>,
 }
 
 impl canvas::Program<Message> for Timed<'_> {
-    type State = ();
+    type State = <TerminalView<'static, Message> as canvas::Program<Message>>::State;
 
     fn draw(
         &self,
-        state: &(),
+        state: &Self::State,
         renderer: &Renderer,
         theme: &iced::Theme,
         bounds: Rectangle,
