@@ -9,7 +9,7 @@
 - Étape 2 validée : `sshrust-terminal` = `engine.rs` (alacritty_terminal headless, sans iced : `Engine { feed, resize, scroll, snapshot, take_replies, input_mode, title, start/update/clear_selection, selection_text }`, palette externe avec couleur de sélection), `input.rs` (pur : `encode_key`, `key_for_terminal`, `encode_paste`), `widget.rs` (`TerminalView` canvas + `TerminalEvent` souris/molette, indicateur de défilement). `Theme::terminal_palette()` dans l'app. Démos : `cargo run --release -p sshrust-app --example flood` (l'exemple `terminal` a été remplacé par l'application elle-même à l'étape 3). Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-terminal --test vim_docker -- --ignored`. Mesures : 71 Mo/s headless, images ~11 ms (p95 12,7 ms) en 130×40.
 - Étape 1 validée : `sshrust-core` expose `Session::connect(&Target, &Auth)` (mot de passe ou clé + passphrase, empreinte SHA256 vérifiée, keepalive 30 s × 3), `Session::open_shell` → `Shell { write, resize, next_event }` (`ShellEvent::Output` / `Closed { exit_status }`), erreurs `Error` en français. CLI : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]`. Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-core -- --include-ignored`.
 - Étape 0 validée : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (structure `Theme`, `Theme::dark()`, exposée par `crates/app/src/lib.rs`), fenêtre iced vide, serveur SSH de test Docker (clé de test générée, voir `docker/README.md`).
-- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest` ; le commit `22d0d08` ne compile pas seul (dépend du suivant) ; fermeture d'onglet : la déconnexion SSH propre n'est pas garantie (étape 6).
+- À rediscuter : image Docker en `:latest` ; le commit `22d0d08` ne compile pas seul (dépend du suivant) ; fermeture d'onglet : la déconnexion SSH propre n'est pas garantie (étape 6).
 
 # Mission
 
@@ -33,7 +33,7 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 
 - Interface : **iced =0.14.0** avec les features `canvas` et `tokio` (version fixée, ne pas la changer sans demander).
 - Terminal : **alacritty_terminal 0.26** (Apache-2.0), `default-features = false`, en mode headless, avec un widget de dessin maison en iced (canvas). Ne pas dépendre de `iced_term`.
-- SSH : **russh 0.60** + **tokio** (+ `russh-sftp` plus tard). Erreurs : **thiserror 2** ; **zeroize** pour tous les secrets.
+- SSH : **russh 0.66** (relevé de 0.60 à l'étape 5 : RUSTSEC-2026-0492/0493/0494) + **tokio** (+ `russh-sftp` plus tard). Erreurs : **thiserror 2** ; **zeroize** pour tous les secrets.
 - Plus tard : `ssh2-config` (lecture de `~/.ssh/config`), `serde` + `toml`, `directories`, `tracing`, `anyhow` (application uniquement), `cargo-packager`. Presse-papiers : à trancher à l'étape 2c entre `iced::clipboard` (intégré) et `arboard`. Coffre : `age` ou `argon2` + `chacha20poly1305` à trancher à l'étape 5, avec justification, avant d'écrire du code.
 - Dev-dependency seulement : `crossterm 0.29` (mode raw pour le petit CLI de test).
 
@@ -71,7 +71,8 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 
 # Enseignements déjà vérifiés (ne pas les redécouvrir, mais revérifier la version installée)
 
-## russh 0.60 (crate résolue : 0.60.3)
+## russh 0.66 (crate résolue : 0.66.1 ; notes écrites en 0.60.3, revérifiées)
+- 0.66 : `check_server_key(&mut self, &PublicKeyOrCertificate)` ; `.public_key()` donne la clé (celle d'un certificat d'hôte le cas échéant). `russh::keys::{check_known_hosts_path, known_host_keys_path, learn_known_hosts_path}` existent.
 - `client::connect(Arc<client::Config>, (host, port), handler)`. Le trait `client::Handler` a `type Error = russh::Error` et `async fn check_server_key(&mut self, &PublicKey) -> Result<bool, Error>`. L'empreinte s'obtient avec `key.fingerprint(HashAlg::Sha256).to_string()` (format `SHA256:…`, celui de `ssh-keygen -lf`). Ne renvoyer `Ok(true)` que si elle correspond à l'empreinte attendue ; sinon mémoriser l'empreinte reçue pour construire une erreur claire. Jamais d'acceptation silencieuse.
 - Mot de passe : `handle.authenticate_password(user, &str)` renvoie un `Result<AuthResult>` ; tester `.success()`. Russh copie le mot de passe dans un `String` interne non effacé : `Zeroizing` ne protège que notre copie, le noter.
 - Clé : `russh::keys::load_secret_key(path, Option<&str>)` (charger la clé AVANT de se connecter, une mauvaise passphrase échoue tout de suite), puis `authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), None))`, qui renvoie `Result<AuthResult>` (vérifié en 0.60.3). `load_secret_key` lit le fichier dans un `String` interne non effacé. Mauvaise passphrase = `keys::Error::SshKey(ssh_key::Error::Crypto)` (échec du `checkint` OpenSSH) ; passphrase absente = `KeyIsEncrypted`.
