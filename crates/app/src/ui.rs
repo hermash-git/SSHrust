@@ -122,7 +122,7 @@ pub fn danger_button<'a, M: Clone + 'a>(
 /// Bouton discret (texte seul, fond au survol).
 pub fn ghost_button<'a, M: Clone + 'a>(
     t: &Theme,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;

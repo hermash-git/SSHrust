@@ -17,6 +17,8 @@ pub struct Paths {
     pub known_hosts: PathBuf,
     /// `~/.ssh/known_hosts` d'OpenSSH (ou `SSHRUST_SSH_KNOWN_HOSTS`), LECTURE SEULE.
     pub ssh_known_hosts: PathBuf,
+    /// Coffre chiffré `vault.age` (ou `SSHRUST_VAULT_FILE`).
+    pub vault_file: PathBuf,
 }
 
 impl Paths {
@@ -40,6 +42,7 @@ impl Paths {
         Some(Self {
             hosts_file: var("SSHRUST_HOSTS_FILE", config_dir.join("hosts.toml")),
             known_hosts: var("SSHRUST_KNOWN_HOSTS", config_dir.join("known_hosts")),
+            vault_file: var("SSHRUST_VAULT_FILE", config_dir.join("vault.age")),
             ssh_known_hosts: var(
                 "SSHRUST_SSH_KNOWN_HOSTS",
                 home.join(".ssh").join("known_hosts"),

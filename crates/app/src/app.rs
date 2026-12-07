@@ -12,6 +12,7 @@ use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, PublicKey, Zeroizin
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::form::{FormAction, FormMessage, HostForm};
+use crate::locking::{CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState};
 use crate::session::{self, Connection, SecretSlot, SessionEvent, TabId};
 use crate::storage::{self, Paths};
 use crate::tab::{KeyOutcome, Tab, TabState};
@@ -36,6 +37,8 @@ pub struct SecretPrompt {
     pub kind: SecretKind,
     pub value: Zeroizing<String>,
     pub remember: bool,
+    /// Enregistrer aussi dans le coffre (s'il est ouvert).
+    pub save_to_vault: bool,
 }
 
 pub enum Modal {
@@ -85,9 +88,13 @@ pub struct App {
     /// Message affiché en haut de l'accueil (texte, erreur ?).
     pub(crate) notice: Option<(String, bool)>,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
-    remembered: HashMap<u64, Zeroizing<String>>,
+    pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
     probing: HashSet<u64>,
+    pub(crate) vault: VaultState,
+    pub(crate) lock_screen: Option<LockScreen>,
+    pub(crate) create_vault: Option<CreateVault>,
+    pub(crate) save_queue: SaveQueue,
 }
 
 #[derive(Debug, Clone)]
@@ -126,6 +133,9 @@ pub enum Message {
     AcceptHostKey,
     ReplaceConfirm(String),
     ReplaceHostKey,
+    // Coffre
+    Vault(VaultMessage),
+    SecretSaveToVault(bool),
 }
 
 impl App {
@@ -138,6 +148,13 @@ impl App {
             None => {
                 Err("dossier personnel introuvable : impossible d'enregistrer les hôtes".into())
             }
+        };
+        // Coffre existant : écran de verrouillage dès le démarrage (contournable à ce stade).
+        let (vault, lock_screen) = match &paths {
+            Some(p) if sshrust_vault::Vault::exists(&p.vault_file) => {
+                (VaultState::Locked, Some(LockScreen::new(true)))
+            }
+            _ => (VaultState::Absent, None),
         };
         Self {
             theme,
@@ -157,6 +174,10 @@ impl App {
             notice: None,
             remembered: HashMap::new(),
             probing: HashSet::new(),
+            vault,
+            lock_screen,
+            create_vault: None,
+            save_queue: SaveQueue::default(),
         }
     }
 
@@ -386,6 +407,10 @@ impl App {
         };
         match kind {
             None => self.open_tab(&host, None),
+            Some(_) if self.vault_contains(host_id) => {
+                let secret = self.vault_secret(host_id);
+                self.open_tab(&host, secret);
+            }
             Some(_) if self.remembered.contains_key(&host_id) => {
                 let secret = self.remembered.get(&host_id).cloned();
                 self.open_tab(&host, secret);
@@ -396,6 +421,7 @@ impl App {
                     kind,
                     value: Zeroizing::new(String::new()),
                     remember: false,
+                    save_to_vault: false,
                 }));
                 return iced::widget::operation::focus(SECRET_INPUT);
             }
@@ -555,11 +581,11 @@ impl App {
                     let removed = self.store.as_mut().ok().and_then(|s| s.remove(id));
                     if let Some(host) = removed {
                         self.selected = None;
-                        self.remembered.remove(&id);
                         match self.save_store() {
                             Ok(()) => self.info(format!("« {} » supprimé.", host.name)),
                             Err(e) => self.error(e),
                         }
+                        return self.forget_secret(id);
                     }
                 }
             }
@@ -587,14 +613,21 @@ impl App {
                         host_id,
                         value,
                         remember,
+                        save_to_vault,
                         ..
                     } = prompt;
                     if remember {
                         self.remembered.insert(host_id, value.clone());
                     }
+                    let saved = if save_to_vault {
+                        self.store_secret(host_id, value.clone())
+                    } else {
+                        Task::none()
+                    };
                     if let Some(host) = self.host(host_id).cloned() {
                         self.open_tab(&host, Some(value));
                     }
+                    return saved;
                 }
             }
             Message::CancelModal => self.modal = None,
@@ -605,6 +638,12 @@ impl App {
                 }
             }
             Message::ReplaceHostKey => return self.replace_host_key(),
+            Message::Vault(message) => return self.vault_update(message),
+            Message::SecretSaveToVault(save) => {
+                if let Some(Modal::Secret(prompt)) = &mut self.modal {
+                    prompt.save_to_vault = save;
+                }
+            }
             Message::AcceptHostKey => {
                 if let Some(Modal::HostKeyUnknown { host_id, key, .. }) = self.modal.take() {
                     let (Some(host), Some(paths)) = (self.host(host_id), &self.paths) else {
@@ -699,6 +738,16 @@ impl App {
         let is = |c: &str| matches!(key, Key::Character(k) if k.eq_ignore_ascii_case(c));
         let ctrl_shift = modifiers.control() && modifiers.shift();
 
+        // Verrouillé : AUCUNE touche n'atteint les sessions ni les raccourcis.
+        if self.lock_screen.is_some() {
+            return Task::none();
+        }
+        if self.create_vault.is_some() {
+            if *key == Key::Named(Named::Escape) {
+                return self.vault_update(VaultMessage::CancelCreate);
+            }
+            return Task::none();
+        }
         // Modale ouverte : seul Échap est traité (le champ capte le reste).
         if self.modal.is_some() {
             if *key == Key::Named(Named::Escape) {
@@ -776,10 +825,22 @@ impl App {
             None => self.home_view(),
         };
         let base: Element<'_, Message> = column![self.tab_bar(), body, self.status_bar()].into();
-        match &self.modal {
+        let base = match &self.modal {
             Some(modal) => self.modal_view(base, modal),
             None => base,
-        }
+        };
+        self.vault_overlays(base)
+    }
+
+    /// Démarrage : focus sur le mot de passe maître si l'écran de verrouillage est affiché.
+    pub fn boot() -> (Self, Task<Message>) {
+        let app = Self::new();
+        let task = if app.lock_screen.is_some() {
+            iced::widget::operation::focus(UNLOCK_INPUT)
+        } else {
+            Task::none()
+        };
+        (app, task)
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
@@ -873,7 +934,10 @@ impl App {
         } else {
             "↑↓ choisir · Entrée se connecter · Suppr supprimer · Ctrl+Tab onglet suivant"
         };
-        ui::status_bar(t, left, ui::caption(t, shortcuts))
+        let right = row![self.vault_status(), ui::caption(t, shortcuts)]
+            .spacing(t.spacing.x(2.0))
+            .align_y(Alignment::Center);
+        ui::status_bar(t, left, right.into())
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

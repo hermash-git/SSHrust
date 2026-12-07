@@ -10,7 +10,7 @@ fn main() -> iced::Result {
     fonts::ALL
         .into_iter()
         .fold(
-            iced::application(App::new, App::update, App::view),
+            iced::application(App::boot, App::update, App::view),
             |app, font| app.font(font),
         )
         .default_font(fonts::UI)

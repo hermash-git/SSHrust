@@ -7,6 +7,7 @@ use iced::{Alignment, Background, Border, Color, Element, Length};
 use sshrust_core::Host;
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
+use crate::locking::VaultMessage;
 use crate::ui::{self, Status};
 use crate::{fonts, storage};
 
@@ -286,6 +287,12 @@ impl App {
                 ui::ghost_button(t, "Modifier", Some(Message::EditHost(host.id))),
                 ui::ghost_button(t, "Dupliquer", Some(Message::DuplicateHost(host.id))),
                 ui::danger_button(t, "Supprimer", Some(Message::AskDelete(host.id))),
+                ui::ghost_button(
+                    t,
+                    "Oublier le secret enregistré",
+                    self.vault_contains(host.id)
+                        .then_some(Message::Vault(VaultMessage::Forget(host.id)))
+                ),
                 Space::new().width(Length::Fill),
                 ui::ghost_button(t, "×", Some(Message::CloseMenu)),
             ]
@@ -361,6 +368,21 @@ impl App {
                         .on_toggle(Message::SecretRemember)
                         .size(t.text.base)
                         .text_size(t.text.md),
+                    if self.vault.vault().is_some() {
+                        Element::from(
+                            checkbox(prompt.save_to_vault)
+                                .label("Enregistrer dans le coffre")
+                                .on_toggle(Message::SecretSaveToVault)
+                                .size(t.text.base)
+                                .text_size(t.text.md),
+                        )
+                    } else {
+                        ui::caption(
+                            t,
+                            "Créez ou déverrouillez le coffre (barre du bas) pour enregistrer \
+                             ce secret.",
+                        )
+                    },
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),

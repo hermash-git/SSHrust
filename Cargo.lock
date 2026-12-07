@@ -4605,6 +4605,7 @@ dependencies = [
  "rfd",
  "sshrust-core",
  "sshrust-terminal",
+ "sshrust-vault",
  "tokio",
  "ttf-parser",
 ]
