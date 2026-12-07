@@ -137,7 +137,9 @@ Jetons centralisés dans `crates/app/src/theme.rs`, sous forme d'une structure (
 - Primaire `#2DD4BF`, teinte primaire `#12332F`, sur primaire `#06201D`, accent `#38BDF8`, succès `#34D399`, alerte `#FBBF24`, erreur `#F87171`, violet `#A78BFA`, teintes : accent `#12333F`, erreur `#3A1A20`, violet `#271F45`, alerte `#3A2F12`.
 - Palette ANSI provisoire (à valider visuellement) : noir `#1A2336`, rouge erreur, vert succès, jaune alerte, bleu accent, magenta violet, cyan primaire, blanc `#8F9BB3` ; vives : noir `#5D6B85`, blanc `#E8ECF4`, les autres identiques aux normales.
 - Tailles de texte 11, 12, 13, 14, 15, 16, 18, 20, 24, 28 ; rayons 8 / 10 / 14 / 18 ; grille d'espacement de 8. Polices : Inter (interface) + une police mono embarquée (terminal).
-- Écrans : 01 espace de travail, 02 palette de commandes, 03 hôtes, 04 nouvel hôte, 05 SFTP, 06 tunnels, 07 snippets, 08 trousseau, 09 sécurité et journal, 10 équipe et synchro, 11 réglages, 12 verrouillage, 13 alerte d'empreinte (bloquante).
+- **Spécification des écrans : `docs/ecrans.md`** (fait foi pour le contenu des écrans ; [v1] d'abord, [final] ensuite). Correspondance : écran 3 (session) et squelette de l'écran 1 → étape 3 ; écrans 1-2 → étape 4 ; écran 4 (invites) → étape 5 ; bandeau de reconnexion → étape 6 ; écran 5 v1 → étape 8.
+- Points ouverts : la spécification ne mentionne ni coffre ni verrouillage (l'étape 5 est conservée) ; agent SSH demandé dans le formulaire v1 (hors pile actuelle) ; « police du terminal » réglable → mesure de police au lancement à l'étape 8.
+- Ancienne liste d'écrans (FigCraft) : 01 espace de travail, 02 palette de commandes, 03 hôtes, 04 nouvel hôte, 05 SFTP, 06 tunnels, 07 snippets, 08 trousseau, 09 sécurité et journal, 10 équipe et synchro, 11 réglages, 12 verrouillage, 13 alerte d'empreinte (bloquante).
 
 # Format des réponses
 

@@ -1,0 +1,77 @@
+# SSHRUST : spécification des écrans
+
+Stack : Rust + iced, 100 % Rust, sans web ni Tauri.
+Thème : sombre par défaut, palette sarcelle en accent, couleurs de statut (vert, orange, rouge) réservées aux états.
+Inspiration de design : Termius (simple, moderne, épuré).
+Périmètre : tout ce qui est marqué **[v1]** est à faire en premier. Le reste est **[final]**.
+
+---
+
+## 1. Accueil : liste des hôtes [v1]
+
+Objectif : voir et lancer ses connexions.
+
+- Barre latérale gauche : groupes d'hôtes repliables, champ de recherche en haut, bouton « + Nouvel hôte » en bas.
+- Zone principale : liste d'hôtes avec nom, `utilisateur@adresse:port`, pastille de statut (vert / gris) et dernière connexion.
+- Clic simple : sélectionne l'hôte.
+- Double-clic ou Entrée : ouvre une session.
+- Clic droit : menu contextuel (Modifier, Dupliquer, Supprimer).
+- État vide : message court et bouton « Ajouter votre premier hôte ».
+- La recherche filtre en temps réel sur le nom et l'adresse.
+
+## 2. Formulaire d'hôte (ajout / édition) [v1]
+
+- Champs : nom, adresse, port (défaut 22), utilisateur.
+- Authentification : choix entre mot de passe, clé privée (sélecteur de fichier) ou agent SSH.
+- Groupe et tags : champs simples.
+- Boutons : « Tester la connexion », « Enregistrer », « Annuler ».
+- Validation : erreurs affichées sous le champ concerné, bouton « Enregistrer » désactivé tant que le formulaire est invalide.
+- Le test de connexion affiche un état en cours, puis un succès ou un échec lisible.
+
+## 3. Session terminal [v1]
+
+Objectif : écran principal, utilisé le plus souvent.
+
+- Barre d'onglets en haut : un onglet par session, avec pastille de statut et bouton de fermeture.
+- Zone terminal : fond sombre, police monospace, curseur visible, défilement fluide.
+- Barre de statut en bas : hôte connecté, durée de session, raccourcis utiles.
+- Raccourcis : nouvel onglet, fermer l'onglet, passer d'un onglet à l'autre.
+- Si la connexion est perdue : bandeau en haut de la zone avec « Reconnecter » et « Fermer ».
+
+## 4. Invites modales [v1]
+
+- Mot de passe ou passphrase : champ masqué, case « Mémoriser pour cette session », boutons Valider / Annuler.
+- Empreinte d'hôte inconnue : affiche l'empreinte complète, propose « Accepter et continuer » ou « Annuler ».
+- Empreinte modifiée : avertissement rouge explicite, sans bouton « Accepter » par défaut.
+
+## 5. Paramètres
+
+- [v1] : thème sombre / clair, taille et police du terminal.
+- [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
+- Présentation : page avec sections à gauche.
+
+## 6. Gestionnaire de clés SSH [final]
+
+- Liste : nom, type (Ed25519, RSA), empreinte, date.
+- Actions : générer, importer, supprimer, copier la clé publique.
+
+## 7. Explorateur SFTP [final]
+
+- Deux volets : local à gauche, distant à droite, chacun avec une barre de chemin.
+- Glisser-déposer pour transférer.
+- Barre de progression en bas, annulable.
+
+## 8. Tunnels et redirections de ports [final]
+
+- Liste des tunnels (local, distant, dynamique), bouton on/off par tunnel.
+- Création : port source, hôte cible, port cible.
+
+## 9. Snippets de commandes [final]
+
+- Liste : nom, commande, bouton « Exécuter dans la session active ».
+
+## Transverse
+
+- Notifications : messages en bas à droite, disparition automatique ; les erreurs de connexion restent jusqu'à fermeture.
+- Accessibilité clavier : tous les écrans sont utilisables sans souris.
+- États à prévoir pour chaque écran : vide, chargement, erreur, nominal.
