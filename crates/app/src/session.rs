@@ -5,13 +5,12 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{Auth, Session, ShellEvent, Target, Zeroizing};
+use sshrust_core::{Auth, HostAuth, Session, ShellEvent, Target, Zeroizing};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// Identifiant d'un onglet de session.
@@ -23,8 +22,8 @@ pub struct Connection {
     /// Hôte enregistré d'origine.
     pub host_id: u64,
     pub target: Target,
-    /// Clé privée ; `None` = mot de passe.
-    pub key: Option<PathBuf>,
+    /// Méthode d'authentification (sans secret).
+    pub auth: HostAuth,
 }
 
 /// Emplacement à usage unique pour le secret d'une session (mot de passe ou passphrase).
@@ -119,12 +118,14 @@ fn stream(
 /// Authentification à partir du secret saisi (pris dans l'emplacement, qui se vide).
 fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
     let secret = secret.take();
-    match &connection.key {
-        None => Auth::Password(secret.unwrap_or_default()),
-        Some(path) => Auth::Key {
+    match &connection.auth {
+        HostAuth::Password => Auth::Password(secret.unwrap_or_default()),
+        HostAuth::Key { path } => Auth::Key {
             path: path.clone(),
             passphrase: secret,
         },
+        // Aucun secret : l'agent (variable SSH_AUTH_SOCK) signe à notre place.
+        HostAuth::Agent => Auth::Agent { socket: None },
     }
 }
 

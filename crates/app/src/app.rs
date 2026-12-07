@@ -410,10 +410,8 @@ impl App {
                     return Task::none();
                 }
             },
-            HostAuth::Agent => {
-                self.error("L'authentification par agent SSH n'est pas encore disponible.");
-                return Task::none();
-            }
+            // L'agent signe à notre place : aucun secret à demander.
+            HostAuth::Agent => None,
         };
         match kind {
             None => self.open_tab(&host, None),
@@ -444,14 +442,10 @@ impl App {
             return;
         };
         let target = host.target(HostKeyPolicy::KnownHosts(paths.known_hosts()));
-        let key = match &host.auth {
-            HostAuth::Key { path } => Some(path.clone()),
-            _ => None,
-        };
         let connection = Connection {
             host_id: host.id,
             target,
-            key,
+            auth: host.auth.clone(),
         };
         let id = self.next_id;
         self.next_id += 1;

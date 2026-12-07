@@ -206,7 +206,6 @@ impl HostForm {
                 AuthChoice::Key if !self.key_path_expanded().is_file() => {
                     Some("Fichier de clé introuvable.")
                 }
-                AuthChoice::Agent => Some("L'agent SSH n'est pas encore disponible."),
                 _ => None,
             },
         }
@@ -222,7 +221,7 @@ impl HostForm {
             AuthChoice::Key => HostAuth::Key {
                 path: self.key_path_expanded(),
             },
-            AuthChoice::Agent => return None,
+            AuthChoice::Agent => HostAuth::Agent,
         };
         let group = Some(self.group.trim().to_owned()).filter(|g| !g.is_empty());
         let tags = self
@@ -407,7 +406,7 @@ impl HostForm {
             row![
                 segment("Mot de passe", AuthChoice::Password, true),
                 segment("Clé privée", AuthChoice::Key, true),
-                segment("Agent SSH (bientôt)", AuthChoice::Agent, false),
+                segment("Agent SSH", AuthChoice::Agent, true),
             ]
             .spacing(t.spacing.x(1.0)),
         ]
@@ -679,7 +678,8 @@ mod tests {
         f.key_path = "/chemin/absent".into();
         assert_eq!(f.errors().key_path, Some("Fichier de clé introuvable."));
         f.auth = AuthChoice::Agent;
-        assert!(f.errors().key_path.is_some(), "agent pas encore disponible");
+        assert!(f.errors().is_empty(), "agent : aucun chemin de clé requis");
+        assert_eq!(f.to_host().unwrap().auth, HostAuth::Agent);
     }
 
     #[test]
