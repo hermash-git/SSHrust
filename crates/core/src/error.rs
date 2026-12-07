@@ -76,6 +76,10 @@ pub enum Error {
         source: russh::keys::Error,
     },
 
+    /// Agent SSH absent, vide ou en erreur.
+    #[error("agent SSH : {0}")]
+    Agent(String),
+
     /// Le serveur n'a pas répondu à temps.
     #[error("délai dépassé en se connectant à {addr}")]
     Timeout { addr: String },

@@ -45,6 +45,11 @@ pub enum Auth {
         path: PathBuf,
         passphrase: Option<Zeroizing<String>>,
     },
+    /// Agent SSH : les clés privées restent dans l'agent, qui signe à notre place.
+    /// `socket` : chemin de l'agent ; `None` = variable `SSH_AUTH_SOCK` (Unix uniquement).
+    Agent {
+        socket: Option<PathBuf>,
+    },
 }
 
 // Debug écrit à la main : ne jamais afficher un secret, même en débogage.
@@ -57,6 +62,7 @@ impl fmt::Debug for Auth {
                 .field("path", path)
                 .field("passphrase", &passphrase.as_ref().map(|_| "***"))
                 .finish(),
+            Self::Agent { socket } => f.debug_struct("Agent").field("socket", socket).finish(),
         }
     }
 }
@@ -93,6 +99,7 @@ impl Session {
                 ensure_success(result.success(), target, "clé publique")?;
                 Ok(Self { handle })
             }
+            Auth::Agent { socket } => authenticate_with_agent(target, socket.as_deref()).await,
         }
     }
 
@@ -113,6 +120,63 @@ impl Session {
             .await?;
         Ok(())
     }
+}
+
+/// Authentification par agent : chaque clé de l'agent est proposée jusqu'à acceptation.
+#[cfg(unix)]
+async fn authenticate_with_agent(target: &Target, socket: Option<&Path>) -> Result<Session> {
+    use russh::keys::agent::client::AgentClient;
+
+    let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
+    let mut agent = match socket {
+        Some(path) => AgentClient::connect_uds(path).await,
+        None => AgentClient::connect_env().await,
+    }
+    .map_err(|e| match e {
+        russh::keys::Error::EnvVar(_) => {
+            Error::Agent("aucun agent SSH (variable SSH_AUTH_SOCK absente)".into())
+        }
+        russh::keys::Error::BadAuthSock => Error::Agent("socket de l'agent SSH introuvable".into()),
+        other => agent_error(other),
+    })?;
+    let identities = agent.request_identities().await.map_err(agent_error)?;
+    if identities.is_empty() {
+        return Err(Error::Agent("l'agent SSH ne contient aucune clé".into()));
+    }
+
+    // L'agent est joint AVANT le serveur : un agent absent échoue sans trafic réseau.
+    let mut handle = open_transport(target).await?;
+    for identity in identities {
+        let key = identity.public_key().into_owned();
+        let hash_alg = if key.algorithm().is_rsa() {
+            handle
+                .best_supported_rsa_hash()
+                .await
+                .ok()
+                .flatten()
+                .flatten()
+        } else {
+            None
+        };
+        let result = handle
+            .authenticate_publickey_with(target.user.as_str(), key, hash_alg, &mut agent)
+            .await
+            .map_err(|e| Error::Agent(e.to_string()))?;
+        if result.success() {
+            return Ok(Session { handle });
+        }
+    }
+    Err(Error::AuthRejected {
+        user: target.user.clone(),
+        method: "agent SSH",
+    })
+}
+
+#[cfg(not(unix))]
+async fn authenticate_with_agent(_target: &Target, _socket: Option<&Path>) -> Result<Session> {
+    Err(Error::Agent(
+        "l'agent SSH n'est pas encore pris en charge sur ce système".into(),
+    ))
 }
 
 fn config() -> Arc<client::Config> {
@@ -303,7 +367,9 @@ mod tests {
             path: "/tmp/k".into(),
             passphrase: Some(Zeroizing::new("hunter2".into())),
         };
-        for auth in [password, key] {
+        let agent = Auth::Agent { socket: None };
+        assert_eq!(format!("{agent:?}"), "Agent { socket: None }");
+        for auth in [password, key, agent] {
             assert!(!format!("{auth:?}").contains("hunter2"));
         }
     }

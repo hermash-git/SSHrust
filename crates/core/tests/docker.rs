@@ -270,3 +270,93 @@ async fn known_hosts_changed_key_blocks() {
         other => panic!("erreur inattendue : {other}"),
     }
 }
+
+/// Agent SSH réel (`ssh-agent -D`) sur une socket temporaire, arrêté à la fin du test.
+#[cfg(unix)]
+struct TestAgent {
+    child: std::process::Child,
+    socket: PathBuf,
+}
+
+#[cfg(unix)]
+impl TestAgent {
+    fn start(dir: &std::path::Path) -> Self {
+        let socket = dir.join("agent.sock");
+        let _ = std::fs::remove_file(&socket);
+        let child = std::process::Command::new("ssh-agent")
+            .arg("-D")
+            .arg("-a")
+            .arg(&socket)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("ssh-agent doit être installé");
+        for _ in 0..100 {
+            if socket.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(socket.exists(), "la socket de l'agent n'est pas apparue");
+        Self { child, socket }
+    }
+
+    /// `ssh-add` de la clé de test ; la passphrase passe par un script d'askpass jetable.
+    fn add_test_key(&self, dir: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let askpass = dir.join("askpass.sh");
+        std::fs::write(&askpass, format!("#!/bin/sh\necho '{KEY_PASSPHRASE}'\n")).unwrap();
+        std::fs::set_permissions(&askpass, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let key = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docker/test_key");
+        let status = std::process::Command::new("ssh-add")
+            .arg(&key)
+            .env("SSH_AUTH_SOCK", &self.socket)
+            .env("SSH_ASKPASS", &askpass)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "ssh-add a échoué");
+    }
+}
+
+#[cfg(unix)]
+impl Drop for TestAgent {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker et ssh-agent"]
+async fn agent_authentication_with_real_ssh_agent() {
+    let dir = temp_dir("agent");
+    let agent = TestAgent::start(&dir);
+    let auth = Auth::Agent {
+        socket: Some(agent.socket.clone()),
+    };
+
+    // Agent vide : erreur claire, sans connexion au serveur.
+    let err = Session::connect(&target(), &auth).await.err().unwrap();
+    assert!(
+        matches!(&err, Error::Agent(m) if m.contains("aucune clé")),
+        "{err}"
+    );
+
+    // Clé chargée dans l'agent : la session s'ouvre sans passphrase côté SSHRUST.
+    agent.add_test_key(&dir);
+    let (out, exit) = run_shell(&auth, (80, 24), None, "whoami; exit 4\n").await;
+    assert!(out.contains("test"), "sortie : {out}");
+    assert_eq!(exit, Some(4));
+
+    // Socket inexistante : erreur claire.
+    let missing = Auth::Agent {
+        socket: Some(dir.join("absent.sock")),
+    };
+    let err = Session::connect(&target(), &missing).await.err().unwrap();
+    assert!(matches!(err, Error::Agent(_)), "{err}");
+}
