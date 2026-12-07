@@ -192,6 +192,7 @@ impl Theme {
             foreground: rgb(self.ansi.foreground),
             background: rgb(self.ansi.background),
             cursor: rgb(self.colors.primary),
+            selection: rgb(self.colors.primary_tint),
             ansi,
         }
     }

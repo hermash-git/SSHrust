@@ -11,6 +11,8 @@ use iced::keyboard::{Key, Modifiers};
 pub struct InputMode {
     /// DECCKM (mode curseur applicatif), activé par vim, tmux, less…
     pub app_cursor: bool,
+    /// Écran alternatif (vim, less, htop…) : la molette y envoie des flèches.
+    pub alt_screen: bool,
     /// Collage encadré par `ESC [ 200 ~` … `ESC [ 201 ~`.
     pub bracketed_paste: bool,
 }
@@ -168,10 +170,12 @@ mod tests {
     const NONE: Modifiers = Modifiers::empty();
     const NORMAL: InputMode = InputMode {
         app_cursor: false,
+        alt_screen: false,
         bracketed_paste: false,
     };
     const APP: InputMode = InputMode {
         app_cursor: true,
+        alt_screen: false,
         bracketed_paste: false,
     };
 

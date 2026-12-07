@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
@@ -37,8 +39,21 @@ pub struct Palette {
     pub foreground: Rgb,
     pub background: Rgb,
     pub cursor: Rgb,
+    /// Fond des cellules sélectionnées.
+    pub selection: Rgb,
     /// 16 couleurs ANSI : 8 normales puis 8 vives.
     pub ansi: [Rgb; 16],
+}
+
+/// Granularité d'une sélection à la souris.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionKind {
+    /// Caractère par caractère (clic simple puis glisser).
+    Simple,
+    /// Mot par mot (double clic).
+    Word,
+    /// Ligne par ligne (triple clic).
+    Line,
 }
 
 /// Forme du curseur.
@@ -71,6 +86,8 @@ pub struct ScreenCell {
     pub wide: bool,
     /// Seconde moitié d'un caractère double largeur : rien à dessiner.
     pub spacer: bool,
+    /// Cellule dans la sélection (son fond vaut déjà `Palette::selection`).
+    pub selected: bool,
 }
 
 /// Instantané de la zone visible.
@@ -188,6 +205,7 @@ impl Engine {
         let mode = self.term.mode();
         InputMode {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
+            alt_screen: mode.contains(TermMode::ALT_SCREEN),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
         }
     }
@@ -246,6 +264,51 @@ impl Engine {
         self.term.scroll_display(Scroll::Bottom);
     }
 
+    /// Démarre une sélection à la cellule `row`, `col` de la vue. `right_half` : le clic est
+    /// sur la moitié droite de la cellule (la cellule n'est alors pas incluse au départ).
+    pub fn start_selection(
+        &mut self,
+        row: usize,
+        col: usize,
+        right_half: bool,
+        kind: SelectionKind,
+    ) {
+        let ty = match kind {
+            SelectionKind::Simple => SelectionType::Simple,
+            SelectionKind::Word => SelectionType::Semantic,
+            SelectionKind::Line => SelectionType::Lines,
+        };
+        let (point, side) = self.grid_point(row, col, right_half);
+        self.term.selection = Some(Selection::new(ty, point, side));
+    }
+
+    /// Étend la sélection en cours jusqu'à la cellule `row`, `col` de la vue.
+    pub fn update_selection(&mut self, row: usize, col: usize, right_half: bool) {
+        let (point, side) = self.grid_point(row, col, right_half);
+        if let Some(selection) = self.term.selection.as_mut() {
+            selection.update(point, side);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// Texte sélectionné (historique compris), `None` si rien n'est sélectionné.
+    pub fn selection_text(&self) -> Option<String> {
+        self.term
+            .selection_to_string()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Convertit une cellule de la vue en point de la grille (qui tient compte du défilement).
+    fn grid_point(&self, row: usize, col: usize, right_half: bool) -> (Point, Side) {
+        let (cols, rows) = self.size();
+        let line = row.min(rows - 1) as i32 - self.term.grid().display_offset() as i32;
+        let side = if right_half { Side::Right } else { Side::Left };
+        (Point::new(Line(line), Column(col.min(cols - 1))), side)
+    }
+
     pub fn set_palette(&mut self, palette: Palette) {
         self.palette = palette;
     }
@@ -265,7 +328,9 @@ impl Engine {
             underline: false,
             wide: false,
             spacer: false,
+            selected: false,
         };
+        let selection = content.selection;
         let mut cells = vec![blank; cols * rows];
 
         for indexed in content.display_iter {
@@ -287,6 +352,10 @@ impl Engine {
             if flags.contains(Flags::HIDDEN) {
                 fg = bg;
             }
+            let selected = selection.is_some_and(|range| range.contains(indexed.point));
+            if selected {
+                bg = self.palette.selection;
+            }
             cells[row as usize * cols + col] = ScreenCell {
                 c: cell.c,
                 fg,
@@ -296,6 +365,7 @@ impl Engine {
                 underline: flags.intersects(Flags::ALL_UNDERLINES),
                 wide: flags.contains(Flags::WIDE_CHAR),
                 spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
+                selected,
             };
         }
 
@@ -386,6 +456,7 @@ mod tests {
             foreground: Rgb::new(200, 200, 200),
             background: Rgb::new(1, 2, 3),
             cursor: Rgb::new(9, 9, 9),
+            selection: Rgb::new(50, 60, 70),
             ansi,
         }
     }
@@ -493,12 +564,53 @@ mod tests {
             e.input_mode(),
             InputMode {
                 app_cursor: true,
+                alt_screen: false,
                 bracketed_paste: true
             }
         );
         assert_eq!(e.title(), Some("vim"));
         e.feed(b"\x1b[?1l");
         assert!(!e.input_mode().app_cursor);
+    }
+
+    #[test]
+    fn simple_selection_highlights_and_copies() {
+        let mut e = engine(b"hello world\r\nsecond");
+        e.start_selection(0, 6, false, SelectionKind::Simple);
+        e.update_selection(1, 2, true);
+        let s = e.snapshot();
+        assert!(!s.row(0)[5].selected);
+        assert!(s.row(0)[6].selected && s.row(1)[2].selected);
+        assert!(!s.row(1)[3].selected);
+        assert_eq!(s.row(0)[6].bg, palette().selection);
+        assert_eq!(e.selection_text().as_deref(), Some("world\nsec"));
+        e.clear_selection();
+        assert_eq!(e.selection_text(), None);
+        assert!(!e.snapshot().row(0)[6].selected);
+    }
+
+    #[test]
+    fn word_and_line_selection() {
+        let mut e = engine(b"ls -la /tmp\r\nnext");
+        e.start_selection(0, 8, false, SelectionKind::Word);
+        // Le « / » ne coupe pas un mot : un chemin se sélectionne en entier.
+        assert_eq!(e.selection_text().as_deref(), Some("/tmp"));
+        e.start_selection(0, 0, false, SelectionKind::Line);
+        assert_eq!(e.selection_text().as_deref(), Some("ls -la /tmp\n"));
+    }
+
+    #[test]
+    fn selection_follows_scrollback() {
+        let mut e = engine(b"");
+        for i in 0..10 {
+            e.feed(format!("line{i}\r\n").as_bytes());
+        }
+        e.scroll(4);
+        // Ligne 0 de la vue = « line2 » une fois remonté de 4 lignes.
+        e.start_selection(0, 0, false, SelectionKind::Line);
+        assert_eq!(e.selection_text().as_deref(), Some("line2\n"));
+        e.scroll_to_bottom();
+        assert_eq!(e.selection_text().as_deref(), Some("line2\n"));
     }
 
     #[test]

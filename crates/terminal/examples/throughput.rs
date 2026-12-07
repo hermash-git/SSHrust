@@ -12,6 +12,7 @@ fn main() {
         foreground: Rgb::new(232, 236, 244),
         background: Rgb::new(7, 10, 16),
         cursor: Rgb::new(45, 212, 191),
+        selection: Rgb::new(18, 51, 47),
         ansi: [Rgb::new(128, 128, 128); 16],
     };
     let data = testdata::flood(64 * 1024 * 1024);
