@@ -11,7 +11,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 cargo run -p sshrust-app
 ```
 
-Ajoutez un hôte (« + Nouvel hôte », ou « Importer ~/.ssh/config »), cliquez sur « Tester la connexion » et approuvez l'empreinte du serveur, enregistrez, puis double-cliquez (ou Entrée) pour ouvrir une session : le mot de passe ou la passphrase est demandé à la connexion et n'est jamais écrit sur disque. Les hôtes sont enregistrés dans `~/.config/sshrust/hosts.toml` (Linux) ; `SSHRUST_HOSTS_FILE=/autre/fichier.toml` permet d'en utiliser un autre.
+Ajoutez un hôte (« + Nouvel hôte », ou « Importer ~/.ssh/config »), cliquez sur « Tester la connexion » et approuvez l'empreinte du serveur, enregistrez, puis double-cliquez (ou Entrée) pour ouvrir une session : le mot de passe ou la passphrase est demandé à la connexion et n'est jamais écrit sur disque. Les hôtes sont enregistrés dans `~/.config/sshrust/hosts.toml` (Linux) ; `SSHRUST_HOSTS_FILE=/autre/fichier.toml` permet d'en utiliser un autre, et `SSHRUST_SSH_CONFIG=/autre/config` d'importer un autre fichier que `~/.ssh/config`.
 
 Pour le conteneur de test : adresse `127.0.0.1`, port `2222`, utilisateur `test`, mot de passe `sshrust-test` (ou clé `docker/test_key`, passphrase `sshrust-key-pass`).
 

@@ -9,13 +9,14 @@ pub struct Paths {
     /// `hosts.toml` (dossier de configuration de l'OS, ou `SSHRUST_HOSTS_FILE`).
     pub hosts_file: PathBuf,
     pub home: PathBuf,
-    /// `~/.ssh/config`, lu seulement à l'import.
+    /// `~/.ssh/config` (ou `SSHRUST_SSH_CONFIG`), lu seulement à l'import.
     pub ssh_config: PathBuf,
 }
 
 impl Paths {
     /// `~/.config/sshrust/hosts.toml` sous Linux, équivalents macOS/Windows via `directories`.
-    /// `SSHRUST_HOSTS_FILE` permet d'utiliser un autre fichier (essais, tests manuels).
+    /// `SSHRUST_HOSTS_FILE` et `SSHRUST_SSH_CONFIG` permettent d'utiliser d'autres fichiers
+    /// (essais, tests manuels) sans toucher à la vraie configuration.
     pub fn detect() -> Option<Self> {
         let base = directories::BaseDirs::new()?;
         let home = base.home_dir().to_owned();
@@ -27,7 +28,8 @@ impl Paths {
         };
         Some(Self {
             hosts_file,
-            ssh_config: home.join(".ssh").join("config"),
+            ssh_config: std::env::var_os("SSHRUST_SSH_CONFIG")
+                .map_or_else(|| home.join(".ssh").join("config"), PathBuf::from),
             home,
         })
     }

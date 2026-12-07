@@ -464,6 +464,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn example_ssh_config_imports_two_hosts() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docker/ssh_config.example");
+        let hosts = import_ssh_config(&path, Path::new("/home/u"), "u").unwrap();
+        let names: Vec<_> = hosts.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["sshrust-docker", "sshrust-docker-key"]);
+        assert_eq!(hosts[0].label(), "test@127.0.0.1:2222");
+        assert_eq!(
+            hosts[1].auth,
+            HostAuth::Key {
+                path: "docker/test_key".into()
+            }
+        );
+    }
+
+    #[test]
     fn missing_ssh_config_is_an_error() {
         let err = import_ssh_config(&temp_dir().join("absent"), Path::new("/home/u"), "u");
         assert!(err.is_err());

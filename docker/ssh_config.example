@@ -1,0 +1,17 @@
+# Exemple pour tester l'import (SSHRUST_SSH_CONFIG=docker/ssh_config.example).
+# N'est PAS lu par votre client ssh.
+
+Host sshrust-docker
+    HostName 127.0.0.1
+    Port 2222
+    User test
+
+Host sshrust-docker-key
+    HostName 127.0.0.1
+    Port 2222
+    User test
+    IdentityFile docker/test_key
+
+# Ignorés à l'import : joker et négation.
+Host *.internal !bastion
+    User admin

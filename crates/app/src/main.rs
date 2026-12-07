@@ -1,6 +1,7 @@
 //! Point d'entrée de SSHRUST.
 //!
-//! `SSHRUST_HOSTS_FILE` permet d'utiliser un autre fichier d'hôtes (essais).
+//! `SSHRUST_HOSTS_FILE` (fichier d'hôtes) et `SSHRUST_SSH_CONFIG` (fichier importé à la place
+//! de `~/.ssh/config`) permettent de faire des essais sans toucher à la vraie configuration.
 
 use sshrust_app::app::{App, WINDOW};
 use sshrust_app::fonts;
