@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use iced::widget::{Space, column, container, opaque, row, stack, text};
 use iced::{Alignment, Background, Border, Element, Length, Task};
@@ -15,6 +16,45 @@ use sshrust_vault::{MIN_MASTER_LEN, SaveJob, Vault, check_master};
 
 use crate::app::{App, Message};
 use crate::ui;
+
+/// Verrouillage automatique après cette durée sans clavier, clic ni molette (réglable à
+/// l'étape 8 ; `SSHRUST_AUTO_LOCK_SECS` pour les essais).
+pub const AUTO_LOCK_AFTER: Duration = Duration::from_secs(15 * 60);
+
+/// Délai d'inactivité effectif (surcharge par `SSHRUST_AUTO_LOCK_SECS`, minimum 5 s).
+pub fn auto_lock_after() -> Duration {
+    std::env::var("SSHRUST_AUTO_LOCK_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(AUTO_LOCK_AFTER, |secs| Duration::from_secs(secs.max(5)))
+}
+
+/// Faut-il verrouiller ? (`now` peut précéder `last` si l'horloge recule : pas de verrou.)
+pub fn should_lock(last_activity: Instant, now: Instant, after: Duration) -> bool {
+    now.saturating_duration_since(last_activity) >= after
+}
+
+/// Intervalle de vérification : assez fin pour le délai choisi, sans réveils inutiles.
+pub fn check_interval(after: Duration) -> Duration {
+    (after / 4).clamp(Duration::from_secs(1), Duration::from_secs(30))
+}
+
+/// Activité de l'utilisateur : touches, clics, molette (pas les mouvements de souris, trop
+/// fréquents ; ni la sortie des sessions, qui n'est pas une présence humaine). Inclut les
+/// événements captés par un widget (saisie dans un champ).
+pub fn activity(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: iced::window::Id,
+) -> Option<Message> {
+    use iced::{keyboard, mouse};
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed { .. })
+        | iced::Event::Mouse(mouse::Event::ButtonPressed(_))
+        | iced::Event::Mouse(mouse::Event::WheelScrolled { .. }) => Some(Message::Activity),
+        _ => None,
+    }
+}
 
 /// Identifiants des champs (pour leur donner le focus).
 pub(crate) const UNLOCK_INPUT: &str = "unlock-input";
@@ -215,6 +255,12 @@ impl App {
         }
     }
 
+    /// Le verrouillage (manuel ou automatique) n'a de sens que si un coffre existe : c'est
+    /// son mot de passe maître qui déverrouille.
+    pub(crate) fn can_lock(&self) -> bool {
+        !matches!(self.vault, VaultState::Absent) && self.lock_screen.is_none()
+    }
+
     /// Verrouille : les secrets déchiffrés et ceux « mémorisés pour la session » sont
     /// détruits (effacés), l'écran de verrouillage recouvre tout.
     pub(crate) fn lock(&mut self) -> Task<Message> {
@@ -267,6 +313,9 @@ impl App {
                 if let Some(vault) = handoff.take() {
                     self.vault = VaultState::Unlocked(vault);
                     self.lock_screen = None;
+                    // L'activité n'est pas suivie sous l'écran de verrouillage : on repart de
+                    // maintenant, sinon le coffre se reverrouillerait aussitôt.
+                    self.last_activity = Instant::now();
                 }
             }
             VaultMessage::Unlocked(Err(error)) => {
@@ -280,6 +329,7 @@ impl App {
             VaultMessage::Skip => {
                 if self.lock_screen.as_ref().is_some_and(|s| s.can_skip) {
                     self.lock_screen = None;
+                    self.last_activity = Instant::now();
                 }
             }
             VaultMessage::CreatePassword(value) => {
@@ -526,6 +576,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locks_only_after_the_full_idle_delay() {
+        let t0 = Instant::now();
+        let after = Duration::from_secs(15 * 60);
+        assert!(!should_lock(t0, t0, after));
+        assert!(!should_lock(t0, t0 + Duration::from_secs(899), after));
+        assert!(should_lock(t0, t0 + Duration::from_secs(900), after));
+        assert!(should_lock(t0, t0 + Duration::from_secs(5000), after));
+        // Horloge qui « recule » (activité plus récente que `now`) : pas de verrouillage.
+        assert!(!should_lock(t0 + Duration::from_secs(10), t0, after));
+    }
+
+    #[test]
+    fn check_interval_is_bounded() {
+        assert_eq!(check_interval(AUTO_LOCK_AFTER), Duration::from_secs(30));
+        assert_eq!(
+            check_interval(Duration::from_secs(20)),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            check_interval(Duration::from_secs(2)),
+            Duration::from_secs(1)
+        );
+    }
 
     #[test]
     fn save_queue_never_runs_two_writes_and_replays_the_latest() {

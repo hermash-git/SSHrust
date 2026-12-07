@@ -1,7 +1,7 @@
 //! Coque de l'application : onglet d'accueil (hôtes), onglets de session, barre de statut.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::canvas::Canvas;
@@ -12,7 +12,9 @@ use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, PublicKey, Zeroizin
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::form::{FormAction, FormMessage, HostForm};
-use crate::locking::{CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState};
+use crate::locking::{
+    self, CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState,
+};
 use crate::session::{self, Connection, SecretSlot, SessionEvent, TabId};
 use crate::storage::{self, Paths};
 use crate::tab::{KeyOutcome, Tab, TabState};
@@ -95,6 +97,9 @@ pub struct App {
     pub(crate) lock_screen: Option<LockScreen>,
     pub(crate) create_vault: Option<CreateVault>,
     pub(crate) save_queue: SaveQueue,
+    /// Dernière activité (touche, clic, molette) et délai de verrouillage automatique.
+    pub(crate) last_activity: Instant,
+    auto_lock_after: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -136,6 +141,9 @@ pub enum Message {
     // Coffre
     Vault(VaultMessage),
     SecretSaveToVault(bool),
+    // Verrouillage automatique
+    Activity,
+    LockTick(Instant),
 }
 
 impl App {
@@ -178,6 +186,8 @@ impl App {
             lock_screen,
             create_vault: None,
             save_queue: SaveQueue::default(),
+            last_activity: Instant::now(),
+            auto_lock_after: locking::auto_lock_after(),
         }
     }
 
@@ -639,6 +649,14 @@ impl App {
             }
             Message::ReplaceHostKey => return self.replace_host_key(),
             Message::Vault(message) => return self.vault_update(message),
+            Message::Activity => self.last_activity = Instant::now(),
+            Message::LockTick(now) => {
+                if self.can_lock()
+                    && locking::should_lock(self.last_activity, now, self.auto_lock_after)
+                {
+                    return self.lock();
+                }
+            }
             Message::SecretSaveToVault(save) => {
                 if let Some(Modal::Secret(prompt)) = &mut self.modal {
                     prompt.save_to_vault = save;
@@ -756,6 +774,13 @@ impl App {
             return Task::none();
         }
         // Raccourcis de la coque, choisis pour ne rien prendre au shell.
+        if ctrl_shift && is("l") {
+            if self.can_lock() {
+                return self.lock();
+            }
+            self.error("Créez d'abord un coffre (barre du bas) pour pouvoir verrouiller.");
+            return Task::none();
+        }
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
             self.active = None;
@@ -930,7 +955,7 @@ impl App {
             ),
         };
         let shortcuts = if self.active.is_some() {
-            "Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab onglet suivant"
+            "Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab onglet suivant · Ctrl+Maj+L verrouiller"
         } else {
             "↑↓ choisir · Entrée se connecter · Suppr supprimer · Ctrl+Tab onglet suivant"
         };
@@ -951,6 +976,14 @@ impl App {
             .collect();
         subscriptions.push(keyboard::listen().map(Message::Key));
         subscriptions.push(window::resize_events().map(|(_, size)| Message::Resized(size)));
+        // Verrouillage automatique : seulement si un coffre existe et que l'écran n'est pas
+        // déjà verrouillé.
+        if self.can_lock() {
+            subscriptions.push(iced::event::listen_with(locking::activity));
+            subscriptions.push(
+                time::every(locking::check_interval(self.auto_lock_after)).map(Message::LockTick),
+            );
+        }
         // Horloge seulement quand une durée de session est affichée.
         if self.active_tab().is_some_and(|tab| tab.uptime().is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(|_| Message::Tick));
