@@ -147,6 +147,31 @@ fn encode_character(key: &str, m: Modifiers, text: Option<&str>) -> Option<Vec<u
     Some(with_alt(m, t.as_bytes()))
 }
 
+/// Prépare un texte collé pour le shell.
+///
+/// - les fins de ligne deviennent `\r` (ce qu'envoie la touche Entrée) ;
+/// - tous les caractères de contrôle sont retirés, sauf tabulation et retour chariot :
+///   `ESC` disparaît, donc une séquence `ESC [ 201 ~` injectée ne peut plus clore le collage
+///   encadré, et les contrôles C1 (dont `0x9B`, un CSI sur 8 bits) sont retirés aussi ;
+/// - en mode « bracketed paste », le texte est encadré par `ESC [ 200 ~` … `ESC [ 201 ~`
+///   pour que le shell ne l'exécute pas ligne par ligne.
+pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
+    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+    let clean: String = normalized
+        .chars()
+        .filter(|&c| c == '\t' || c == '\r' || !c.is_control())
+        .collect();
+    let mut out = Vec::with_capacity(clean.len() + 12);
+    if bracketed {
+        out.extend_from_slice(b"\x1b[200~");
+    }
+    out.extend_from_slice(clean.as_bytes());
+    if bracketed {
+        out.extend_from_slice(b"\x1b[201~");
+    }
+    out
+}
+
 /// Caractère de contrôle produit par Ctrl+touche (convention xterm).
 fn control_byte(c: char) -> Option<u8> {
     let c = c.to_ascii_lowercase();
@@ -300,5 +325,34 @@ mod tests {
         for key in [Named::Shift, Named::Control, Named::Alt, Named::Super] {
             assert_eq!(encode_key(&Key::Named(key), NONE, None, NORMAL), None);
         }
+    }
+
+    #[test]
+    fn paste_normalizes_newlines() {
+        assert_eq!(encode_paste("a\nb\r\nc\rd", false), b"a\rb\rc\rd");
+    }
+
+    #[test]
+    fn paste_is_bracketed_when_requested() {
+        assert_eq!(encode_paste("ls\n", true), b"\x1b[200~ls\r\x1b[201~");
+        assert_eq!(encode_paste("ls", false), b"ls");
+    }
+
+    #[test]
+    fn paste_strips_injected_end_marker_and_controls() {
+        let evil = "echo ok\x1b[201~\nrm -rf ~\x03\x07\u{9b}2J\ttab\x7f";
+        let out = encode_paste(evil, true);
+        assert_eq!(out, b"\x1b[200~echo ok[201~\rrm -rf ~2J\ttab\x1b[201~");
+        // Un seul marqueur de fin : celui que nous ajoutons.
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("\x1b").count(), 2);
+    }
+
+    #[test]
+    fn paste_keeps_unicode() {
+        assert_eq!(
+            encode_paste("héllo 日本", true),
+            "\x1b[200~héllo 日本\x1b[201~".as_bytes()
+        );
     }
 }

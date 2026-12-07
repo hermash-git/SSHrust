@@ -5,6 +5,6 @@ pub mod input;
 pub mod widget;
 
 pub use engine::{Cursor, CursorShape, Engine, Palette, Rgb, Screen, ScreenCell, SelectionKind};
-pub use input::{InputMode, encode_key};
+pub use input::{InputMode, encode_key, encode_paste};
 pub use widget::{CellMetrics, TerminalView};
 pub mod testdata;
