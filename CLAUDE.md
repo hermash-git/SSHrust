@@ -2,11 +2,12 @@
 
 ## État actuel
 
-- **Étape en cours : 3 · Coque** (barre latérale, onglets, composants, polices embarquées).
+- **Étape en cours : 4 · Hôtes et stockage** (plan à valider).
+- Étape 3 validée : `sshrust-app` = `app.rs` (coque : onglet fixe « Hôtes » + un onglet par session, accueil squelette, barre de statut, raccourcis Ctrl+Maj+T / Ctrl+Maj+W / Ctrl+Tab), `tab.rs` (moteur + état d'une session), `session.rs` (abonnement `run_with((TabId, Connection))`, ordres `Write/Resize/Close`), `ui.rs` (composants : pastille, boutons, onglet, recherche, état vide, barre de statut), `fonts.rs` (JetBrains Mono + Inter embarquées, OFL ; `CellMetrics::from_font` via `ttf-parser` = 8,4 × 18 px à 14 px), `theme.rs` (+ `Layout`, `iced_theme()`). Lancement : `cargo run -p sshrust-app [-- <SHA256:…>]` (cible de test TEMPORAIRE en argument, secrets de test par défaut). Ctrl+PageHaut/Bas volontairement non utilisés (vim). `Subscription::map` exige une fonction sans capture : les événements de session portent le `TabId`.
 - Étape 2 validée : `sshrust-terminal` = `engine.rs` (alacritty_terminal headless, sans iced : `Engine { feed, resize, scroll, snapshot, take_replies, input_mode, title, start/update/clear_selection, selection_text }`, palette externe avec couleur de sélection), `input.rs` (pur : `encode_key`, `key_for_terminal`, `encode_paste`), `widget.rs` (`TerminalView` canvas + `TerminalEvent` souris/molette, indicateur de défilement). `Theme::terminal_palette()` dans l'app. Démos : `cargo run --release -p sshrust-app --example flood` (l'exemple `terminal` a été remplacé par l'application elle-même à l'étape 3). Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-terminal --test vim_docker -- --ignored`. Mesures : 71 Mo/s headless, images ~11 ms (p95 12,7 ms) en 130×40.
 - Étape 1 validée : `sshrust-core` expose `Session::connect(&Target, &Auth)` (mot de passe ou clé + passphrase, empreinte SHA256 vérifiée, keepalive 30 s × 3), `Session::open_shell` → `Shell { write, resize, next_event }` (`ShellEvent::Output` / `Closed { exit_status }`), erreurs `Error` en français. CLI : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]`. Tests Docker : `SSHRUST_TEST_FP=… cargo test -p sshrust-core -- --include-ignored`.
 - Étape 0 validée : dépôt git, workspace Cargo (`core`, `vault`, `terminal`, `app`), `theme.rs` (structure `Theme`, `Theme::dark()`, exposée par `crates/app/src/lib.rs`), fenêtre iced vide, serveur SSH de test Docker (clé de test générée, voir `docker/README.md`).
-- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest` ; le commit `22d0d08` ne compile pas seul (dépend du suivant).
+- À rediscuter : russh 0.60.3 alors que 0.66 existe (avant l'étape 5) ; image Docker en `:latest` ; le commit `22d0d08` ne compile pas seul (dépend du suivant) ; fermeture d'onglet : la déconnexion SSH propre n'est pas garantie (étape 6).
 
 # Mission
 
