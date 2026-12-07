@@ -55,6 +55,11 @@ pub enum Modal {
         fingerprint: String,
         /// Comment retirer l'ancienne clé si le changement est légitime.
         removal: String,
+        /// Nouvelle clé, si l'ancienne est dans un fichier de SSHRUST (remplacement possible
+        /// après confirmation) ; `None` si elle est dans un fichier en lecture seule.
+        replacement: Option<PublicKey>,
+        /// Nom de l'hôte retapé par l'utilisateur pour confirmer le remplacement.
+        confirm: String,
     },
 }
 
@@ -119,6 +124,8 @@ pub enum Message {
     // Clé d'hôte
     HostKeyProbed(u64, Result<PublicKey, String>),
     AcceptHostKey,
+    ReplaceConfirm(String),
+    ReplaceHostKey,
 }
 
 impl App {
@@ -249,6 +256,7 @@ impl App {
             HostKeyStatus::Known => self.continue_connect(host_id),
             HostKeyStatus::Changed { file } => {
                 self.notice = None;
+                let replaceable = file.as_path() == known.own_file();
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
                     fingerprint,
@@ -257,6 +265,8 @@ impl App {
                         file.display(),
                         known_hosts::removal_command(&host.address, host.port, &file)
                     ),
+                    replacement: replaceable.then_some(key),
+                    confirm: String::new(),
                 });
                 Task::none()
             }
@@ -274,10 +284,11 @@ impl App {
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
                     fingerprint,
-                    removal: "L'empreinte approuvée avant la mise à jour de SSHRUST est \
-                              différente. Si le changement est légitime, supprimez l'hôte \
-                              puis recréez-le."
+                    removal: "L'empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) \
+                              est différente."
                         .into(),
+                    replacement: Some(key),
+                    confirm: String::new(),
                 });
                 Task::none()
             }
@@ -290,6 +301,49 @@ impl App {
                     fingerprint,
                     other_types,
                 });
+                Task::none()
+            }
+        }
+    }
+
+    /// Remplacement VOLONTAIRE d'une clé modifiée : seulement si l'ancienne clé est dans un
+    /// fichier de SSHRUST et si le nom de l'hôte a été retapé exactement.
+    fn replace_host_key(&mut self) -> Task<Message> {
+        let Some(Modal::HostKeyChanged {
+            host_id,
+            replacement: Some(key),
+            confirm,
+            ..
+        }) = &self.modal
+        else {
+            return Task::none();
+        };
+        let (host_id, key) = (*host_id, key.clone());
+        let (Some(host), Some(paths)) = (self.host(host_id).cloned(), self.paths.clone()) else {
+            return Task::none();
+        };
+        if !replace_confirmed(confirm, &host.name) {
+            return Task::none();
+        }
+        self.modal = None;
+        let known = paths.known_hosts();
+        if let Err(e) = known.replace(&host.address, host.port, &key) {
+            self.error(e.to_string());
+            return Task::none();
+        }
+        self.clear_legacy_fingerprint(host_id);
+        match known.check(&host.address, host.port, &key) {
+            Ok(HostKeyStatus::Known) => self.continue_connect(host_id),
+            Ok(_) => {
+                self.error(format!(
+                    "« {} » : une autre clé reste enregistrée (fichier en lecture seule) ; \
+                     connexion toujours bloquée.",
+                    host.name
+                ));
+                Task::none()
+            }
+            Err(e) => {
+                self.error(e.to_string());
                 Task::none()
             }
         }
@@ -545,6 +599,12 @@ impl App {
             }
             Message::CancelModal => self.modal = None,
             Message::HostKeyProbed(host_id, result) => return self.on_host_key(host_id, result),
+            Message::ReplaceConfirm(value) => {
+                if let Some(Modal::HostKeyChanged { confirm, .. }) = &mut self.modal {
+                    *confirm = value;
+                }
+            }
+            Message::ReplaceHostKey => return self.replace_host_key(),
             Message::AcceptHostKey => {
                 if let Some(Modal::HostKeyUnknown { host_id, key, .. }) = self.modal.take() {
                     let (Some(host), Some(paths)) = (self.host(host_id), &self.paths) else {
@@ -886,6 +946,13 @@ fn neighbour_after_close(ids: &[TabId], closed: TabId) -> Option<TabId> {
         .copied()
 }
 
+/// Confirmation du remplacement d'une clé modifiée : nom de l'hôte retapé exactement
+/// (espaces de bord ignorés), jamais un nom vide.
+pub(crate) fn replace_confirmed(typed: &str, host_name: &str) -> bool {
+    let name = host_name.trim();
+    !name.is_empty() && typed.trim() == name
+}
+
 /// `mm:ss`, ou `h:mm:ss` au-delà d'une heure.
 fn format_duration(d: Duration) -> String {
     let s = d.as_secs();
@@ -929,6 +996,15 @@ mod tests {
         assert_eq!(neighbour_after_close(&[1, 2, 3], 2), Some(3));
         assert_eq!(neighbour_after_close(&[1, 2, 3], 3), Some(2));
         assert_eq!(neighbour_after_close(&[1], 1), None);
+    }
+
+    #[test]
+    fn replacing_a_changed_key_needs_the_exact_host_name() {
+        assert!(replace_confirmed("Docker", "Docker"));
+        assert!(replace_confirmed(" Docker ", "Docker"));
+        assert!(!replace_confirmed("docker", "Docker"), "casse comprise");
+        assert!(!replace_confirmed("Dock", "Docker"));
+        assert!(!replace_confirmed("", ""), "jamais de nom vide");
     }
 
     #[test]

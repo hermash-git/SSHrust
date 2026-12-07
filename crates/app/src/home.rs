@@ -442,8 +442,52 @@ impl App {
                 host_id,
                 fingerprint,
                 removal,
+                replacement,
+                confirm,
             } => {
-                let label = self.host(*host_id).map(Host::label).unwrap_or_default();
+                let host = self.host(*host_id);
+                let label = host.map(Host::label).unwrap_or_default();
+                let name = host.map_or("", |h| h.name.trim());
+                // Remplacement volontaire : il faut retaper le nom exact de l'hôte.
+                let replace: Element<'a, Message> = if replacement.is_some() {
+                    let confirmed = crate::app::replace_confirmed(confirm, name);
+                    column![
+                        text(format!(
+                            "Vous avez vérifié la nouvelle clé auprès de l'administrateur ? \
+                             Tapez le nom de l'hôte « {name} » pour remplacer l'ancienne clé :"
+                        ))
+                        .size(t.text.sm)
+                        .color(c.text_muted),
+                        row![
+                            container(ui::text_field(
+                                t,
+                                name,
+                                confirm,
+                                false,
+                                Message::ReplaceConfirm
+                            ))
+                            .width(Length::Fill),
+                            ui::danger_button(
+                                t,
+                                "Remplacer l'ancienne clé",
+                                confirmed.then_some(Message::ReplaceHostKey)
+                            ),
+                        ]
+                        .spacing(t.spacing.x(1.0))
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .into()
+                } else {
+                    text(
+                        "L'ancienne clé est dans un fichier que SSHRUST ne modifie pas \
+                         (OpenSSH) : retirez-la avec la commande ci-dessus si le changement est \
+                         légitime.",
+                    )
+                    .size(t.text.sm)
+                    .color(c.text_muted)
+                    .into()
+                };
                 column![
                     text("Connexion bloquée : la clé de l'hôte a changé")
                         .size(t.text.h4)
@@ -465,6 +509,7 @@ impl App {
                         .font(fonts::MONO)
                         .size(t.text.sm)
                         .color(c.text_muted),
+                    replace,
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Fermer", Some(Message::CancelModal)),
