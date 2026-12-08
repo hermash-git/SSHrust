@@ -1,74 +1,120 @@
 # SSHRUST
 
-Client SSH desktop 100 % Rust, inspiré de Termius : simple, moderne, thème sombre (puis clair).
-Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`. Pas de webview, pas de JavaScript, pas de libssh2.
+Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
+Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : étapes 0 à 7 terminées (préparation, cœur SSH, terminal, coque, hôtes et stockage, sécurité, fiabilité, SFTP) ; étape 8 (finitions) à venir. Sécurité : voir [docs/securite.md](docs/securite.md).
+> Statut : v1 terminée (étapes 0 à 8). Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
-## Lancer l'application
+![Accueil](docs/captures/01-accueil.png)
+
+| Terminal | SFTP |
+|---|---|
+| ![Terminal](docs/captures/03-terminal.png) | ![SFTP](docs/captures/04-sftp.png) |
+| **Clé d'hôte inconnue** | **Réglages** |
+| ![Clé inconnue](docs/captures/05-cle-inconnue.png) | ![Réglages](docs/captures/06-reglages.png) |
+| **Thème clair** | **Formulaire d'hôte** |
+| ![Accueil clair](docs/captures/07-accueil-clair.png) | ![Formulaire](docs/captures/02-formulaire.png) |
+
+## Fonctionnalités
+
+- **Hôtes** : liste groupée, recherche instantanée, menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config`.
+- **Terminal** : onglets multiples, vim / htop / tmux, couleurs 256 et vraies couleurs, historique à la molette, sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK`).
+- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, `~/.ssh/known_hosts` lu sans jamais être modifié) ; coffre chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
+- **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
+- **SFTP** : deux volets local / distant, envoi et téléchargement avec progression, débit, temps restant et annulation (≈ 250 Mo/s en local).
+- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée) et taille, délai de verrouillage, mot de passe maître.
+
+## Installation (Linux)
+
+Les paquets se construisent avec [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) :
 
 ```bash
-cargo run -p sshrust-app
+cargo install cargo-packager --locked
 ```
-
-Ajoutez un hôte (« + Nouvel hôte », ou « Importer ~/.ssh/config »), cliquez sur « Tester la connexion » et approuvez l'empreinte du serveur, enregistrez, puis double-cliquez (ou Entrée) pour ouvrir une session : le mot de passe ou la passphrase est demandé à la connexion et n'est jamais écrit sur disque. Les hôtes sont enregistrés dans `~/.config/sshrust/hosts.toml` (Linux) ; `SSHRUST_HOSTS_FILE=/autre/fichier.toml` permet d'en utiliser un autre, et `SSHRUST_SSH_CONFIG=/autre/config` d'importer un autre fichier que `~/.ssh/config`.
-
-Pour le conteneur de test : adresse `127.0.0.1`, port `2222`, utilisateur `test`, mot de passe `sshrust-test` (ou clé `docker/test_key`, passphrase `sshrust-key-pass`).
-
-Sécurité : la clé du serveur est vérifiée à chaque connexion (confirmation la première fois, blocage si elle change) ; un coffre chiffré facultatif (bouton en bas à droite) garde mots de passe et passphrases derrière un mot de passe maître, avec verrouillage automatique après 15 minutes ; l'authentification par agent SSH (`SSH_AUTH_SOCK`) est disponible.
-
-Fiabilité : une coupure réseau est détectée en ~45 s (keepalive) ; un bandeau propose « Reconnecter », et la reconnexion est automatique (3 essais) quand aucun mot de passe n'est à redemander.
-
-SFTP : « Ouvrir SFTP » (menu de l'hôte ou barre du bas d'une session) ouvre deux volets, local et distant ; « Envoyer → » / « ← Télécharger » transfèrent le fichier sélectionné avec progression et annulation.
-
-Raccourcis : Ctrl+Maj+T nouvel onglet (accueil), Ctrl+Maj+W fermer l'onglet, Ctrl+Tab onglet suivant, Ctrl+Maj+L verrouiller ; sur l'accueil, ↑↓ pour choisir, Entrée pour se connecter, Suppr pour supprimer, clic droit pour le menu.
-
-Molette ou Maj+PageHaut/Bas pour l'historique, glisser pour sélectionner (double clic : mot, triple : ligne), Ctrl+Maj+C pour copier, Ctrl+Maj+V ou Maj+Inser pour coller. Mesure de fluidité : `cargo run --release -p sshrust-app --example flood`.
-
-## Essayer le cœur SSH (CLI de test)
-
-Avec le serveur de test démarré (voir plus bas) :
 
 ```bash
-cargo run -p sshrust-core --example shell -- $(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}')
+cargo packager --release -p sshrust-app
 ```
 
-Ajouter `--key docker/test_key` pour une authentification par clé. Tests de bout en bout :
+Résultat dans `dist/` :
+
+- `sshrust_0.1.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
+- `PKGBUILD` + `sshrust_0.1.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
+
+La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`. Windows (NSIS / MSI) et macOS (DMG) sont pris en charge par cargo-packager mais n'ont pas été construits ni testés.
+
+Ou directement depuis les sources :
+
+```bash
+cargo run --release -p sshrust-app
+```
+
+## Prise en main
+
+1. « + Nouvel hôte » (ou « Importer ~/.ssh/config »), puis « Tester la connexion » et « Faire confiance » à la clé du serveur.
+2. Double-clic (ou Entrée) pour ouvrir une session ; le mot de passe est demandé à la connexion, ou pris dans le coffre.
+3. Facultatif : « Créer un coffre » (barre du bas) pour enregistrer mots de passe et passphrases, chiffrés.
+
+## Raccourcis
+
+| Action | Raccourci |
+|---|---|
+| Nouvel onglet (accueil) / fermer l'onglet | Ctrl+Maj+T / Ctrl+Maj+W |
+| Onglet suivant / précédent | Ctrl+Tab / Ctrl+Maj+Tab |
+| Verrouiller | Ctrl+Maj+L |
+| Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
+| Historique du terminal | molette, Maj+PageHaut / Maj+PageBas |
+| Accueil : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
+
+## Fichiers
+
+Sous Linux, dans `~/.config/sshrust/` :
+
+| Fichier | Contenu |
+|---|---|
+| `hosts.toml` | Hôtes (aucun secret) |
+| `known_hosts` | Clés d'hôtes approuvées dans SSHRUST (format OpenSSH) |
+| `vault.age` | Coffre chiffré (mots de passe, passphrases), si créé |
+| `settings.toml` | Réglages |
+
+Variables d'essai (pour ne pas toucher à la vraie configuration) : `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`.
+
+## Développement
+
+Prérequis : Rust ≥ 1.92 (edition 2024), Docker + Docker Compose pour le serveur de test.
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```bash
+cargo test --workspace
+```
+
+Tests de bout en bout contre le serveur Docker local (voir [docker/README.md](docker/README.md)) :
 
 ```bash
 SSHRUST_TEST_FP=$(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}') cargo test --workspace -- --include-ignored
 ```
 
-## Structure
+Autres outils :
 
-| Dossier           | Rôle                                                        |
-|-------------------|-------------------------------------------------------------|
-| `crates/core`     | SSH, sessions, known_hosts, SFTP (sans dépendance à iced)   |
-| `crates/vault`    | Coffre chiffré, secrets, verrouillage                       |
-| `crates/terminal` | Moteur de terminal + saisie clavier + widget iced           |
-| `crates/app`      | Application iced (écrans, navigation, thème, polices)       |
-| `docs/ecrans.md`  | Spécification des écrans                                    |
-| `docker/`         | Serveur SSH de test local                                   |
+- CLI SSH minimal : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]` ;
+- fluidité du terminal : `cargo run --release -p sshrust-app --example flood` ;
+- coût du coffre : `cargo run --release -p sshrust-vault --example kdf_timing` ;
+- icône : `cargo run -p sshrust-app --example icon` ;
+- captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app`.
 
-## Prérequis
-
-- Rust ≥ 1.92 (edition 2024)
-- Docker + Docker Compose (pour le serveur de test)
-
-## Commandes
-
-```bash
-cargo build
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all --check
-cargo test --workspace
-cargo run -p sshrust-app
-```
-
-## Serveur SSH de test
-
-Voir [docker/README.md](docker/README.md). Serveur local uniquement (`127.0.0.1:2222`), identifiants jetables.
+| Dossier | Rôle |
+|---|---|
+| `crates/core` | SSH, sessions, known_hosts, SFTP (sans dépendance à iced) |
+| `crates/vault` | Coffre chiffré (age) |
+| `crates/terminal` | Moteur de terminal, saisie clavier, widget iced |
+| `crates/app` | Application iced (écrans, thème, polices, réglages) |
+| `docs/` | Spécification des écrans, document de sécurité, captures |
+| `docker/` | Serveur SSH de test local (identifiants jetables) |
 
 ## Licence
 
-À définir.
+À définir. Polices embarquées : JetBrains Mono et Inter, sous SIL OFL 1.1 (voir `crates/app/assets/fonts/`).
