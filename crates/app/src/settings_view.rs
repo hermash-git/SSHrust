@@ -1,7 +1,7 @@
 //! Écran Réglages (écran 5 de `docs/ecrans.md`) : sections à gauche, contenu à droite.
 
-use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
-use iced::{Alignment, Element, Length, Task};
+use iced::widget::{Space, button, column, container, pick_list, row, scrollable, text};
+use iced::{Alignment, Background, Border, Color, Element, Length, Task};
 use sshrust_core::Zeroizing;
 use sshrust_terminal::CellMetrics;
 use sshrust_vault::check_master;
@@ -9,7 +9,8 @@ use sshrust_vault::secrecy::SecretString;
 
 use crate::app::{App, Message, Page};
 use crate::locking::VaultState;
-use crate::settings::{AUTO_LOCK_CHOICES, DEFAULT_FONT, FONT_SIZES, ThemeChoice};
+use crate::settings::{AUTO_LOCK_CHOICES, CursorChoice, DEFAULT_FONT, FONT_SIZES, ThemeChoice};
+use crate::theme::Theme;
 use crate::{fonts, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +25,7 @@ pub enum Section {
 pub enum SettingsMsg {
     Section(Section),
     Theme(ThemeChoice),
+    Cursor(CursorChoice),
     Font(String),
     FontSize(i32),
     AutoLock(u32),
@@ -50,6 +52,16 @@ pub struct SettingsPage {
     pub master_confirm: Zeroizing<String>,
     pub master_message: Option<(String, bool)>,
 }
+
+/// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("Nouvel onglet", "Ctrl Maj T"),
+    ("Fermer l'onglet", "Ctrl Maj W"),
+    ("Onglet suivant", "Ctrl Tab"),
+    ("Copier la sélection", "Ctrl Maj C"),
+    ("Coller", "Ctrl Maj V"),
+    ("Verrouiller le trousseau", "Ctrl Maj L"),
+];
 
 fn lock_label(minutes: u32) -> String {
     match minutes {
@@ -110,6 +122,7 @@ impl App {
                 }
             }
             SettingsMsg::Theme(choice) => self.set_theme(choice),
+            SettingsMsg::Cursor(choice) => self.set_cursor(choice),
             SettingsMsg::Font(family) => {
                 let size = self.settings.terminal_font_size;
                 return self.measure_font(family, size);
@@ -205,78 +218,163 @@ impl App {
         let Some(page) = &self.settings_page else {
             return Space::new().into();
         };
-        let section_button = |label: &'static str, section: Section| {
-            let msg = Some(Message::Settings(SettingsMsg::Section(section)));
-            if page.section == section {
-                ui::primary_button(t, label, msg)
-            } else {
-                ui::ghost_button(t, label, msg)
-            }
+        let item = |label: &'static str, section: Section| {
+            ui::nav_item(
+                t,
+                label,
+                None,
+                page.section == section,
+                Message::Settings(SettingsMsg::Section(section)),
+            )
         };
-        let sections = container(
-            column![
-                text("Réglages").size(t.text.h3).color(c.text),
-                section_button("Apparence", Section::Appearance),
-                section_button("Terminal", Section::Terminal),
-                section_button("Sécurité", Section::Security),
-            ]
-            .spacing(t.spacing.x(1.0)),
-        )
-        .width(t.layout.sidebar_width)
-        .height(Length::Fill)
-        .padding(t.spacing.x(2.0))
-        .style(move |_| ui::surface(c.sidebar, Some(c.border)));
+        let sections = column![
+            item("Apparence", Section::Appearance),
+            item("Terminal", Section::Terminal),
+            item("Sécurité", Section::Security),
+        ]
+        .spacing(t.spacing.x(0.5))
+        .width(216);
 
         let content: Element<'_, Message> = match page.section {
             Section::Appearance => self.appearance_section(),
             Section::Terminal => self.terminal_section(page),
             Section::Security => self.security_section(page),
         };
-        row![
+        let header = column![
+            text("Réglages").size(t.text.h1).color(c.text),
+            text("Les changements s'appliquent immédiatement et sont enregistrés.")
+                .size(t.text.md)
+                .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(0.5));
+        let body = row![
             sections,
-            container(scrollable(
-                container(content).padding(t.spacing.x(4.0)).max_width(720)
-            ))
+            scrollable(container(content).padding(iced::Padding {
+                right: t.spacing.x(2.0),
+                ..iced::Padding::ZERO
+            }))
+            .width(Length::Fill)
+            .height(Length::Fill),
+            scrollable(
+                column![self.preview_card(), self.shortcuts_card()].spacing(t.spacing.x(2.5))
+            )
+            .width(324)
+            .height(Length::Fill),
+        ]
+        .spacing(t.spacing.x(3.5));
+        container(column![header, body].spacing(t.spacing.x(3.0)))
+            .padding([t.spacing.x(3.5), t.spacing.x(4.0)])
             .width(Length::Fill)
             .height(Length::Fill)
-            .style(move |_| ui::surface(c.background, None)),
-        ]
-        .height(Length::Fill)
-        .into()
+            .into()
     }
 
     fn heading<'a>(&'a self, title: &'a str, hint: &'a str) -> Element<'a, Message> {
         let t = &self.theme;
         column![
-            text(title).size(t.text.h4).color(t.colors.text),
+            text(title).size(t.text.xl).color(t.colors.text),
             ui::caption(t, hint),
         ]
         .spacing(t.spacing.x(0.5))
         .into()
     }
 
+    fn label<'a>(&self, label: &'a str) -> Element<'a, Message> {
+        text(label)
+            .size(self.theme.text.md)
+            .color(self.theme.colors.text_muted)
+            .into()
+    }
+
     fn appearance_section(&self) -> Element<'_, Message> {
         let t = &self.theme;
-        let choice = |label: &'static str, value: ThemeChoice| {
-            let msg = Some(Message::Settings(SettingsMsg::Theme(value)));
-            if self.settings.theme == value {
-                ui::primary_button(t, label, msg)
-            } else {
-                ui::ghost_button(t, label, msg)
-            }
-        };
         column![
             self.heading(
                 "Thème",
                 "S'applique immédiatement, terminaux ouverts compris."
             ),
             row![
-                choice("Sombre", ThemeChoice::Dark),
-                choice("Clair", ThemeChoice::Light)
+                self.theme_card("Sombre", ThemeChoice::Dark, Theme::dark()),
+                self.theme_card("Clair", ThemeChoice::Light, Theme::light()),
             ]
-            .spacing(t.spacing.x(1.0)),
+            .spacing(t.spacing.x(2.0)),
         ]
         .spacing(t.spacing.x(2.0))
+        .into()
+    }
+
+    /// Carte de thème : aperçu miniature dans les couleurs du thème, nom, coche si choisi.
+    fn theme_card<'a>(
+        &'a self,
+        label: &'a str,
+        value: ThemeChoice,
+        preview: Theme,
+    ) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let p = preview.colors;
+        let selected = self.settings.theme == value;
+        let bar = |width: f32, height: f32, color: Color| {
+            container(Space::new())
+                .width(width)
+                .height(height)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(color)),
+                    border: Border {
+                        radius: (height / 2.0).into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                })
+        };
+        let mini = container(
+            column![bar(60.0, 6.0, p.primary), bar(100.0, 4.0, p.border_strong)]
+                .spacing(t.spacing.x(1.25)),
+        )
+        .padding([t.spacing.x(1.5), t.spacing.x(1.25)])
+        .width(Length::Fill)
+        .height(52)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.surface)),
+            border: Border {
+                color: p.border,
+                width: 1.0,
+                radius: t.radius.sm.into(),
+            },
+            ..container::Style::default()
+        });
+        let name = if selected {
+            format!("{label}  ✓")
+        } else {
+            label.to_owned()
+        };
+        let radius = t.radius.md;
+        button(
+            column![
+                mini,
+                text(name)
+                    .size(t.text.md)
+                    .color(if selected { c.text } else { c.text_muted })
+            ]
+            .spacing(t.spacing.x(1.25)),
+        )
+        .width(168)
+        .padding(t.spacing.x(1.25))
+        .on_press(Message::Settings(SettingsMsg::Theme(value)))
+        .style(move |_, status| button::Style {
+            background: Some(Background::Color(c.surface)),
+            text_color: c.text,
+            border: Border {
+                color: match (selected, status) {
+                    (true, _) => c.primary,
+                    (false, button::Status::Hovered | button::Status::Pressed) => c.border_strong,
+                    _ => c.border,
+                },
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..button::Style::default()
+        })
         .into()
     }
 
@@ -290,90 +388,210 @@ impl App {
         let picker = pick_list(options, Some(self.settings.terminal_font.clone()), |f| {
             Message::Settings(SettingsMsg::Font(f))
         })
-        .text_size(t.text.md);
-        let loading = page
-            .system_fonts
-            .is_none()
-            .then(|| ui::caption(t, "Recherche des polices installées…"));
+        .text_size(t.text.base)
+        .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+        .width(Length::Fill)
+        .style(move |_, status| pick_list::Style {
+            text_color: c.text,
+            placeholder_color: c.text_subtle,
+            handle_color: c.text_muted,
+            background: Background::Color(c.background),
+            border: Border {
+                color: match status {
+                    pick_list::Status::Opened { .. } => c.primary,
+                    pick_list::Status::Hovered => c.border_strong,
+                    pick_list::Status::Active => c.border,
+                },
+                width: 1.0,
+                radius: t.radius.md.into(),
+            },
+        });
         let size = self.settings.terminal_font_size;
-        let palette = self.theme.ansi;
-        let preview = container(
-            column![
-                text("test@docker:~$ ls --color")
-                    .font(self.terminal_font)
-                    .size(f32::from(size))
-                    .color(palette.foreground),
-                row![
-                    text("Documents  ")
-                        .font(self.terminal_font)
-                        .size(f32::from(size))
-                        .color(palette.normal[4]),
-                    text("script.sh  ")
-                        .font(self.terminal_font)
-                        .size(f32::from(size))
-                        .color(palette.normal[2]),
-                    text("erreur.log")
-                        .font(self.terminal_font)
-                        .size(f32::from(size))
-                        .color(palette.normal[1]),
-                ],
-                text("0O 1lI {}[] => -> ≠ ✓")
-                    .font(self.terminal_font)
-                    .size(f32::from(size))
-                    .color(palette.normal[6]),
+        let radius = t.radius.md;
+        let size_box = container(
+            row![
+                ui::ghost_button(t, "−", Some(Message::Settings(SettingsMsg::FontSize(-1)))),
+                text(format!("{size} pt"))
+                    .size(t.text.base)
+                    .color(c.text)
+                    .width(Length::Fill)
+                    .align_x(Alignment::Center),
+                ui::ghost_button(t, "+", Some(Message::Settings(SettingsMsg::FontSize(1)))),
             ]
-            .spacing(t.spacing.x(0.5)),
+            .align_y(Alignment::Center),
+        )
+        .width(144)
+        .padding(2)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.background)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        let mut font = column![
+            self.label("Police et taille"),
+            row![picker, size_box]
+                .spacing(t.spacing.x(2.0))
+                .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
+        font = font.push(ui::caption(
+            t,
+            match &page.system_fonts {
+                None => "Recherche des polices installées…".to_owned(),
+                Some(_) => format!(
+                    "Cellule mesurée : {:.1} × {:.0} px. Une police illisible fait revenir à \
+                     {DEFAULT_FONT}.",
+                    self.metrics.width, self.metrics.height
+                ),
+            },
+        ));
+        let cursor = column![
+            self.label("Forme du curseur"),
+            container(ui::segmented(
+                t,
+                &[
+                    (CursorChoice::Block, "Bloc"),
+                    (CursorChoice::Beam, "Barre"),
+                    (CursorChoice::Underline, "Souligné"),
+                ],
+                self.settings.cursor,
+                |choice| Message::Settings(SettingsMsg::Cursor(choice)),
+            ))
+            .width(300),
+            ui::caption(
+                t,
+                "vim ou tmux peuvent la changer le temps de leur exécution."
+            ),
+        ]
+        .spacing(t.spacing.x(1.0));
+        column![
+            self.heading(
+                "Terminal",
+                "Police, taille et curseur de tous les terminaux."
+            ),
+            font,
+            cursor,
+        ]
+        .spacing(t.spacing.x(3.0))
+        .into()
+    }
+
+    /// Colonne de droite : aperçu du terminal avec la police, la taille, le curseur et la
+    /// palette actuels.
+    fn preview_card(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let palette = t.ansi;
+        let size = f32::from(self.settings.terminal_font_size);
+        let font = self.terminal_font;
+        let line = |s: &'static str, color: Color| text(s).font(font).size(size).color(color);
+        let (cw, ch) = (self.metrics.width, self.metrics.height);
+        let (cursor_w, cursor_h) = match self.settings.cursor {
+            CursorChoice::Block => (cw, ch),
+            CursorChoice::Beam => (2.0, ch),
+            CursorChoice::Underline => (cw, 2.0),
+        };
+        let cursor = container(
+            container(Space::new())
+                .width(cursor_w)
+                .height(cursor_h)
+                .style(move |_| ui::surface(c.primary, None)),
+        )
+        .height(ch)
+        .align_y(Alignment::End);
+        let terminal = container(
+            column![
+                line("user@prod:~$ ls", palette.normal[2]),
+                line("app  logs  README", palette.foreground),
+                line("[WARN] disque à 80 %", palette.normal[3]),
+                line("[ERR] délai dépassé", palette.normal[1]),
+                Space::new().height(t.spacing.x(1.0)),
+                row![line("user@prod:~$ ", palette.normal[2]), cursor],
+            ]
+            .spacing(2),
         )
         .padding(t.spacing.x(2.0))
         .width(Length::Fill)
-        .style(move |_| ui::surface(palette.background, Some(c.border)));
-        let mut col = column![
-            self.heading(
-                "Police du terminal",
-                "Chaque police est mesurée pour aligner la grille ; une police illisible fait \
-                 revenir à JetBrains Mono."
-            ),
-            picker,
-        ]
-        .spacing(t.spacing.x(1.5));
-        if let Some(loading) = loading {
-            col = col.push(loading);
+        .style(move |_| container::Style {
+            background: Some(Background::Color(palette.background)),
+            border: Border {
+                radius: t.radius.md.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        });
+        let mut swatches = row![].spacing(t.spacing.x(0.75));
+        for color in palette.normal.iter().skip(1).chain([&palette.bright[7]]) {
+            let color = *color;
+            swatches = swatches.push(container(Space::new()).width(26).height(26).style(
+                move |_| container::Style {
+                    background: Some(Background::Color(color)),
+                    border: Border {
+                        radius: 6.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                },
+            ));
         }
-        col.push(
-            row![
-                ui::ghost_button(t, "−", Some(Message::Settings(SettingsMsg::FontSize(-1)))),
-                text(format!("{size} px")).size(t.text.base).color(c.text),
-                ui::ghost_button(t, "+", Some(Message::Settings(SettingsMsg::FontSize(1)))),
-                ui::caption(
-                    t,
-                    format!(
-                        "cellule {:.1} × {:.0} px",
-                        self.metrics.width, self.metrics.height
-                    )
-                ),
+        container(
+            column![
+                text("Aperçu en direct").size(t.text.lg).color(c.text),
+                terminal,
+                self.label("Palette du terminal"),
+                swatches,
             ]
-            .spacing(t.spacing.x(1.0))
-            .align_y(Alignment::Center),
+            .spacing(t.spacing.x(2.0)),
         )
-        .push(preview)
+        .padding([t.spacing.x(2.5), t.spacing.x(3.0)])
+        .width(Length::Fill)
+        .style(move |_| ui::card(t))
         .into()
+    }
+
+    /// Colonne de droite : raccourcis clavier de l'application.
+    fn shortcuts_card(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let mut list = column![text("Raccourcis clavier").size(t.text.lg).color(c.text)]
+            .spacing(t.spacing.x(1.75));
+        for (action, keys) in SHORTCUTS {
+            list = list.push(
+                row![
+                    text(*action)
+                        .size(t.text.md)
+                        .color(c.text)
+                        .width(Length::Fill),
+                    text(*keys).size(t.text.sm).color(c.text_subtle),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
+        container(list)
+            .padding([t.spacing.x(2.5), t.spacing.x(3.0)])
+            .width(Length::Fill)
+            .style(move |_| ui::card(t))
+            .into()
     }
 
     fn security_section<'a>(&'a self, page: &'a SettingsPage) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let lock_choice = |minutes: u32| {
-            let msg = Some(Message::Settings(SettingsMsg::AutoLock(minutes)));
-            if self.settings.auto_lock_minutes == minutes {
-                ui::primary_button(t, lock_label(minutes), msg)
-            } else {
-                ui::ghost_button(t, lock_label(minutes), msg)
-            }
-        };
-        let mut locks = row![].spacing(t.spacing.x(1.0));
-        for minutes in AUTO_LOCK_CHOICES {
-            locks = locks.push(lock_choice(minutes));
-        }
+        let options: Vec<(u32, String)> = AUTO_LOCK_CHOICES
+            .iter()
+            .map(|&m| (m, lock_label(m)))
+            .collect();
+        let locks = container(ui::segmented(
+            t,
+            &options,
+            self.settings.auto_lock_minutes,
+            |m| Message::Settings(SettingsMsg::AutoLock(m)),
+        ))
+        .width(460);
         let master: Element<'a, Message> = match &self.vault {
             VaultState::Absent => {
                 ui::caption(t, "Aucun coffre : créez-en un depuis la barre du bas.")

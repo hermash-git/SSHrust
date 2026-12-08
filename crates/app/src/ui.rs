@@ -497,14 +497,15 @@ pub fn switch<'a, M: Clone + 'a>(
 /// Sélecteur segmenté : une rangée d'options, celle qui est choisie sur fond surface 2.
 pub fn segmented<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(
     t: &Theme,
-    options: &[(T, &'a str)],
+    options: &[(T, impl AsRef<str>)],
     selected: T,
     on_select: impl Fn(T) -> M,
 ) -> Element<'a, M> {
     let c = t.colors;
     let (radius, outer) = (t.radius.sm, t.radius.md);
     let mut items = row![].spacing(2);
-    for &(value, label) in options {
+    for (value, label) in options {
+        let (value, label) = (*value, label.as_ref().to_owned());
         let active = value == selected;
         items = items.push(
             button(container(text(label).size(t.text.md).font(SEMIBOLD)).center_x(Length::Fill))

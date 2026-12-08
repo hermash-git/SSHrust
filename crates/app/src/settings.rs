@@ -21,6 +21,26 @@ pub enum ThemeChoice {
     Light,
 }
 
+/// Forme du curseur du terminal (les programmes distants peuvent la changer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum CursorChoice {
+    #[default]
+    Block,
+    Beam,
+    Underline,
+}
+
+impl CursorChoice {
+    pub fn shape(self) -> sshrust_terminal::CursorShape {
+        match self {
+            Self::Block => sshrust_terminal::CursorShape::Block,
+            Self::Beam => sshrust_terminal::CursorShape::Beam,
+            Self::Underline => sshrust_terminal::CursorShape::Underline,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -28,6 +48,7 @@ pub struct Settings {
     /// Famille de la police du terminal.
     pub terminal_font: String,
     pub terminal_font_size: u16,
+    pub cursor: CursorChoice,
     /// Verrouillage automatique après N minutes d'inactivité (0 = jamais).
     pub auto_lock_minutes: u32,
 }
@@ -38,6 +59,7 @@ impl Default for Settings {
             theme: ThemeChoice::Dark,
             terminal_font: DEFAULT_FONT.into(),
             terminal_font_size: 14,
+            cursor: CursorChoice::Block,
             auto_lock_minutes: 15,
         }
     }
@@ -124,6 +146,7 @@ mod tests {
             theme: ThemeChoice::Light,
             terminal_font: "Fira Code".into(),
             terminal_font_size: 16,
+            cursor: CursorChoice::Beam,
             auto_lock_minutes: 0,
         };
         settings.save(&path).unwrap();

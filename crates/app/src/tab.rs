@@ -145,6 +145,12 @@ impl Tab {
         self.refresh();
     }
 
+    /// Forme du curseur par défaut (réglages).
+    pub fn set_cursor(&mut self, shape: sshrust_terminal::CursorShape) {
+        self.engine.set_default_cursor(shape);
+        self.refresh();
+    }
+
     fn refresh(&mut self) {
         self.screen = self.engine.snapshot();
     }

@@ -184,6 +184,26 @@ impl Engine {
         }
     }
 
+    /// Forme du curseur quand le programme distant n'en demande pas (DECSCUSR l'emporte,
+    /// comme dans vim ou tmux).
+    pub fn set_default_cursor(&mut self, shape: CursorShape) {
+        let shape = match shape {
+            CursorShape::Block => AnsiCursorShape::Block,
+            CursorShape::HollowBlock => AnsiCursorShape::HollowBlock,
+            CursorShape::Underline => AnsiCursorShape::Underline,
+            CursorShape::Beam => AnsiCursorShape::Beam,
+        };
+        self.term.set_options(term::Config {
+            default_cursor_style: ansi::CursorStyle {
+                shape,
+                blinking: false,
+            },
+            ..term::Config::default()
+        });
+        // `set_options` renvoie le titre courant : file d'événements vidée tout de suite.
+        self.process_events();
+    }
+
     /// Analyse des octets reçus du shell.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.parser.advance(&mut self.term, bytes);
@@ -465,6 +485,22 @@ mod tests {
         let mut e = Engine::new(20, 5, palette());
         e.feed(bytes);
         e
+    }
+
+    #[test]
+    fn default_cursor_shape_yields_to_the_program() {
+        let mut engine = Engine::new(10, 3, palette());
+        engine.set_default_cursor(CursorShape::Beam);
+        assert_eq!(engine.snapshot().cursor.unwrap().shape, CursorShape::Beam);
+        // DECSCUSR 4 (souligné fixe) demandé par le programme : il l'emporte…
+        engine.feed(b"\x1b[4 q");
+        assert_eq!(
+            engine.snapshot().cursor.unwrap().shape,
+            CursorShape::Underline
+        );
+        // … et DECSCUSR 0 revient au style par défaut choisi.
+        engine.feed(b"\x1b[0 q");
+        assert_eq!(engine.snapshot().cursor.unwrap().shape, CursorShape::Beam);
     }
 
     #[test]

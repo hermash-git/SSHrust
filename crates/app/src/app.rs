@@ -634,6 +634,9 @@ impl App {
             self.grid(),
             self.theme.terminal_palette(),
         ));
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.set_cursor(self.settings.cursor.shape());
+        }
         self.set_active(Some(id));
     }
 
@@ -1254,6 +1257,15 @@ impl App {
     }
 
     /// Change de thème immédiatement, terminaux ouverts compris.
+    /// Change la forme du curseur de tous les terminaux.
+    pub(crate) fn set_cursor(&mut self, choice: settings::CursorChoice) {
+        self.settings.cursor = choice;
+        for tab in &mut self.tabs {
+            tab.set_cursor(choice.shape());
+        }
+        self.save_settings();
+    }
+
     pub(crate) fn set_theme(&mut self, choice: ThemeChoice) {
         self.settings.theme = choice;
         self.theme = Theme::from_choice(choice);
