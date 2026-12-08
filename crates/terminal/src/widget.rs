@@ -179,8 +179,12 @@ impl<'a, Message> TerminalView<'a, Message> {
             size: Pixels(self.metrics.font_size),
             line_height: LineHeight::Absolute(Pixels(self.metrics.height)),
             font: Font {
+                // Semibold (600) et non Bold (700) : le gras de JetBrains Mono déclare une
+                // graisse de 558, et cosmic-text prend la face la plus proche de la graisse
+                // demandée ; avec 700 il retombait sur une police proportionnelle (texte gras
+                // décalé). 600 choisit aussi le gras à 700 des polices système.
                 weight: if cell.bold {
-                    Weight::Bold
+                    Weight::Semibold
                 } else {
                     Weight::Normal
                 },
