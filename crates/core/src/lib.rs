@@ -12,8 +12,8 @@ pub use hosts::{Host, HostAuth, HostStore, ImportError, StoreError, import_ssh_c
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;
 pub use session::{
-    Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL, KEEPALIVE_MAX,
-    Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
+    Algorithms, Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL,
+    KEEPALIVE_MAX, Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
 pub use sftp::{CancelFlag, Entry, EntryKind, Progress, Sftp};
 pub use shell::{CloseReason, Shell, ShellEvent};

@@ -50,6 +50,10 @@ async fn run_shell(
     script: &str,
 ) -> (String, Option<u32>) {
     let session = Session::connect(&target(), auth).await.expect("connexion");
+    // Algorithmes négociés remontés par `kex_done` (barre d'état de l'application).
+    let algorithms = session.algorithms().expect("algorithmes négociés");
+    assert_eq!(algorithms.host_key, "ssh-ed25519");
+    assert!(!algorithms.cipher.is_empty());
     let mut shell = session.open_shell(size.0, size.1).await.expect("shell");
     if let Some((cols, rows)) = resize {
         shell.resize(cols, rows).await.expect("resize");

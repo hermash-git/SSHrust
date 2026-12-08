@@ -87,7 +87,24 @@ impl fmt::Debug for Auth {
 /// Session SSH authentifiée.
 pub struct Session {
     handle: client::Handle<Client>,
+    slots: Slots,
+}
+
+/// Algorithmes négociés lors de l'échange de clés (affichage seulement).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Algorithms {
+    /// Type de la clé d'hôte (`ssh-ed25519`, `rsa-sha2-512`…).
+    pub host_key: String,
+    /// Chiffrement client → serveur (`chacha20-poly1305@openssh.com`…).
+    pub cipher: String,
+}
+
+/// État partagé entre le gestionnaire russh et la session.
+#[derive(Clone, Default)]
+struct Slots {
+    /// Raison de fin de la connexion, lue par le shell quand son canal se termine.
     end: EndSlot,
+    algorithms: Arc<Mutex<Option<Algorithms>>>,
 }
 
 impl Session {
@@ -107,29 +124,34 @@ impl Session {
     ) -> Result<Self> {
         match auth {
             Auth::Password(password) => {
-                let (mut handle, end) = open_transport(target, options).await?;
+                let (mut handle, slots) = open_transport(target, options).await?;
                 // Limite connue : russh recopie le mot de passe dans un `String` interne
                 // qui n'est pas effacé. `Zeroizing` ne protège que notre propre copie.
                 let result = handle
                     .authenticate_password(target.user.as_str(), password.as_str())
                     .await?;
                 ensure_success(result.success(), target, "mot de passe")?;
-                Ok(Self { handle, end })
+                Ok(Self { handle, slots })
             }
             Auth::Key { path, passphrase } => {
                 let key = load_key(path, passphrase.as_ref().map(|p| p.as_str()))?;
-                let (mut handle, end) = open_transport(target, options).await?;
+                let (mut handle, slots) = open_transport(target, options).await?;
                 let key = PrivateKeyWithHashAlg::new(Arc::new(key), None);
                 let result = handle
                     .authenticate_publickey(target.user.as_str(), key)
                     .await?;
                 ensure_success(result.success(), target, "clé publique")?;
-                Ok(Self { handle, end })
+                Ok(Self { handle, slots })
             }
             Auth::Agent { socket } => {
                 authenticate_with_agent(target, socket.as_deref(), options).await
             }
         }
+    }
+
+    /// Algorithmes négociés (le dernier échange de clés l'emporte).
+    pub fn algorithms(&self) -> Option<Algorithms> {
+        self.slots.algorithms.lock().ok().and_then(|a| a.clone())
     }
 
     /// Ouvre un shell interactif avec un PTY `xterm-256color` de `cols` × `rows`.
@@ -144,7 +166,7 @@ impl Session {
         expect_success(&mut channel, "le terminal (PTY)").await?;
         channel.request_shell(true).await?;
         expect_success(&mut channel, "le shell").await?;
-        Ok(Shell::new(channel, self.end.clone()))
+        Ok(Shell::new(channel, self.slots.end.clone()))
     }
 
     /// Ouvre une session SFTP sur un nouveau canal de cette connexion.
@@ -191,7 +213,7 @@ async fn authenticate_with_agent(
     }
 
     // L'agent est joint AVANT le serveur : un agent absent échoue sans trafic réseau.
-    let (mut handle, end) = open_transport(target, options).await?;
+    let (mut handle, slots) = open_transport(target, options).await?;
     for identity in identities {
         let key = identity.public_key().into_owned();
         let hash_alg = if key.algorithm().is_rsa() {
@@ -209,7 +231,7 @@ async fn authenticate_with_agent(
             .await
             .map_err(|e| Error::Agent(e.to_string()))?;
         if result.success() {
-            return Ok(Session { handle, end });
+            return Ok(Session { handle, slots });
         }
     }
     Err(Error::AuthRejected {
@@ -256,7 +278,7 @@ async fn expect_success(
 async fn open_transport(
     target: &Target,
     options: ConnectOptions,
-) -> Result<(client::Handle<Client>, EndSlot)> {
+) -> Result<(client::Handle<Client>, Slots)> {
     let check = Check::Policy(target.host_key.clone());
     transport(&target.host, target.port, check, options).await
 }
@@ -266,20 +288,20 @@ async fn transport(
     port: u16,
     check: Check,
     options: ConnectOptions,
-) -> Result<(client::Handle<Client>, EndSlot)> {
+) -> Result<(client::Handle<Client>, Slots)> {
     let addr = format!("{host}:{port}");
-    let end = EndSlot::default();
+    let slots = Slots::default();
     let client = Client {
         host: host.to_owned(),
         port,
         check,
-        end: end.clone(),
+        slots: slots.clone(),
     };
     let connect = client::connect(config(options), (host, port), client);
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Err(_) => Err(Error::Timeout { addr }),
         Ok(Err(Error::Ssh(russh::Error::IO(source)))) => Err(Error::Connect { addr, source }),
-        Ok(result) => result.map(|handle| (handle, end)),
+        Ok(result) => result.map(|handle| (handle, slots)),
     }
 }
 
@@ -366,8 +388,7 @@ struct Client {
     host: String,
     port: u16,
     check: Check,
-    /// Raison de fin de la connexion, lue par le shell quand son canal se termine.
-    end: EndSlot,
+    slots: Slots,
 }
 
 /// Texte lisible pour une connexion qui s'arrête sur erreur.
@@ -398,8 +419,23 @@ impl client::Handler for Client {
                 CloseReason::ConnectionLost(lost_reason(&error))
             }
         };
-        if let Ok(mut slot) = self.end.lock() {
+        if let Ok(mut slot) = self.slots.end.lock() {
             slot.get_or_insert(end);
+        }
+        Ok(())
+    }
+
+    async fn kex_done(
+        &mut self,
+        _shared_secret: Option<&[u8]>,
+        names: &russh::Names,
+        _session: &mut client::Session,
+    ) -> Result<()> {
+        if let Ok(mut slot) = self.slots.algorithms.lock() {
+            *slot = Some(Algorithms {
+                host_key: names.key.as_str().to_owned(),
+                cipher: names.client_cipher.as_ref().to_owned(),
+            });
         }
         Ok(())
     }
