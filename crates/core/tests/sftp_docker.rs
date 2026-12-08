@@ -34,10 +34,28 @@ async fn connect() -> (Session, Sftp) {
     (session, sftp)
 }
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sshrust-sftp-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// Dossier temporaire supprimé (avec ses gros fichiers) à la fin du test, même en cas d'échec.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("sshrust-sftp-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Fichier pseudo-aléatoire déterministe (incompressible, pour un vrai débit).
@@ -109,7 +127,7 @@ async fn lists_home_directory() {
 #[tokio::test]
 #[ignore = "nécessite le conteneur Docker"]
 async fn round_trip_100_mb_with_progress() {
-    let dir = temp_dir("roundtrip");
+    let dir = TempDir::new("roundtrip");
     let (local, back) = (dir.join("source.bin"), dir.join("retour.bin"));
     make_file(&local, 100 * MB);
     let (session, sftp) = connect().await;
@@ -170,7 +188,7 @@ async fn round_trip_100_mb_with_progress() {
 #[tokio::test]
 #[ignore = "nécessite le conteneur Docker"]
 async fn cancelled_transfers_leave_no_partial_file() {
-    let dir = temp_dir("cancel");
+    let dir = TempDir::new("cancel");
     let local = dir.join("gros.bin");
     make_file(&local, 50 * MB);
     let (session, sftp) = connect().await;
@@ -228,7 +246,7 @@ async fn cancelled_transfers_leave_no_partial_file() {
 #[tokio::test]
 #[ignore = "nécessite le conteneur Docker"]
 async fn permission_errors_are_clear() {
-    let dir = temp_dir("perm");
+    let dir = TempDir::new("perm");
     let local = dir.join("petit.txt");
     std::fs::write(&local, b"bonjour").unwrap();
     let (session, sftp) = connect().await;
