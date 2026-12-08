@@ -16,6 +16,8 @@ sshrust-core.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "rt"] }
 sshrust-vault = { path = "../vault" }
 directories.workspace = true
+serde.workspace = true
+toml.workspace = true
 rfd.workspace = true
 
 [dev-dependencies]

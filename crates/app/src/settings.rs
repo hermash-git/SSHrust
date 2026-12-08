@@ -1,0 +1,165 @@
+//! Réglages de l'application (`settings.toml`) : thème, police du terminal, verrouillage.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+/// Taille de police du terminal autorisée.
+pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
+/// Délais de verrouillage proposés (minutes ; 0 = jamais).
+pub const AUTO_LOCK_CHOICES: [u32; 5] = [5, 15, 30, 60, 0];
+/// Police embarquée, toujours disponible.
+pub const DEFAULT_FONT: &str = "JetBrains Mono";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ThemeChoice {
+    #[default]
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeChoice,
+    /// Famille de la police du terminal.
+    pub terminal_font: String,
+    pub terminal_font_size: u16,
+    /// Verrouillage automatique après N minutes d'inactivité (0 = jamais).
+    pub auto_lock_minutes: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::Dark,
+            terminal_font: DEFAULT_FONT.into(),
+            terminal_font_size: 14,
+            auto_lock_minutes: 15,
+        }
+    }
+}
+
+impl Settings {
+    /// Lit les réglages ; fichier absent ou illisible = valeurs par défaut (jamais d'échec
+    /// au démarrage pour un simple réglage). Les valeurs hors bornes sont ramenées dedans.
+    pub fn load(path: &Path) -> Self {
+        let settings: Self = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default();
+        settings.sanitized()
+    }
+
+    fn sanitized(mut self) -> Self {
+        self.terminal_font_size = self
+            .terminal_font_size
+            .clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        if !AUTO_LOCK_CHOICES.contains(&self.auto_lock_minutes) {
+            self.auto_lock_minutes = Self::default().auto_lock_minutes;
+        }
+        if self.terminal_font.trim().is_empty() {
+            self.terminal_font = DEFAULT_FONT.into();
+        }
+        self
+    }
+
+    /// Écrit les réglages de façon atomique (temporaire puis renommage).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    }
+
+    /// Délai de verrouillage automatique (`None` = jamais).
+    pub fn auto_lock(&self) -> Option<Duration> {
+        (self.auto_lock_minutes > 0)
+            .then(|| Duration::from_secs(u64::from(self.auto_lock_minutes) * 60))
+    }
+}
+
+/// Emplacement de `settings.toml` (à côté de `hosts.toml`, ou `SSHRUST_SETTINGS_FILE`).
+pub fn settings_path(hosts_file: &Path) -> PathBuf {
+    std::env::var_os("SSHRUST_SETTINGS_FILE")
+        .map_or_else(|| hosts_file.with_file_name("settings.toml"), PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path() -> PathBuf {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sshrust-settings-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.toml")
+    }
+
+    #[test]
+    fn missing_or_corrupted_file_gives_defaults() {
+        let path = temp_path();
+        assert_eq!(Settings::load(&path), Settings::default());
+        std::fs::write(&path, "theme = [ pas du toml").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+    }
+
+    #[test]
+    fn round_trip_and_partial_files() {
+        let path = temp_path();
+        let settings = Settings {
+            theme: ThemeChoice::Light,
+            terminal_font: "Fira Code".into(),
+            terminal_font_size: 16,
+            auto_lock_minutes: 0,
+        };
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), settings);
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("theme = \"light\"")
+        );
+        // Champs manquants : valeurs par défaut pour eux seulement.
+        std::fs::write(&path, "theme = \"light\"\n").unwrap();
+        let partial = Settings::load(&path);
+        assert_eq!(partial.theme, ThemeChoice::Light);
+        assert_eq!(partial.terminal_font_size, 14);
+    }
+
+    #[test]
+    fn out_of_range_values_are_clamped() {
+        let path = temp_path();
+        std::fs::write(
+            &path,
+            "terminal_font_size = 99\nauto_lock_minutes = 7\nterminal_font = \"  \"\n",
+        )
+        .unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.terminal_font_size, 24);
+        assert_eq!(s.auto_lock_minutes, 15);
+        assert_eq!(s.terminal_font, DEFAULT_FONT);
+        assert_eq!(s.auto_lock(), Some(Duration::from_secs(900)));
+        assert_eq!(
+            Settings {
+                auto_lock_minutes: 0,
+                ..s
+            }
+            .auto_lock(),
+            None
+        );
+    }
+}
