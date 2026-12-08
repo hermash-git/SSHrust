@@ -3,27 +3,29 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : v1 terminée (étapes 0 à 8). Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9). Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
 | Terminal | SFTP |
 |---|---|
 | ![Terminal](docs/captures/03-terminal.png) | ![SFTP](docs/captures/04-sftp.png) |
-| **Clé d'hôte inconnue** | **Réglages** |
-| ![Clé inconnue](docs/captures/05-cle-inconnue.png) | ![Réglages](docs/captures/06-reglages.png) |
-| **Thème clair** | **Formulaire d'hôte** |
-| ![Accueil clair](docs/captures/07-accueil-clair.png) | ![Formulaire](docs/captures/02-formulaire.png) |
+| **Formulaire d'hôte** | **Réglages** |
+| ![Formulaire](docs/captures/02-formulaire.png) | ![Réglages](docs/captures/06-reglages.png) |
+| **Clé d'hôte inconnue** | **Clé d'hôte modifiée (bloquant)** |
+| ![Clé inconnue](docs/captures/05-cle-inconnue.png) | ![Clé modifiée](docs/captures/08-cle-modifiee.png) |
+| **Trousseau verrouillé** | **Thème clair** |
+| ![Verrouillage](docs/captures/07-verrouillage.png) | ![Accueil clair](docs/captures/09-accueil-clair.png) |
 
 ## Fonctionnalités
 
-- **Hôtes** : liste groupée, recherche instantanée, menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config`.
-- **Terminal** : onglets multiples, vim / htop / tmux, couleurs 256 et vraies couleurs, historique à la molette, sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux, couleurs 256 et vraies couleurs, historique à la molette, sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK`).
-- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, `~/.ssh/known_hosts` lu sans jamais être modifié) ; coffre chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
+- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
-- **SFTP** : deux volets local / distant, envoi et téléchargement avec progression, débit, temps restant et annulation (≈ 250 Mo/s en local).
-- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée) et taille, délai de verrouillage, mot de passe maître.
+- **SFTP** : deux volets local / distant (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
+- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 
 ## Installation (Linux)
 
@@ -52,20 +54,20 @@ cargo run --release -p sshrust-app
 
 ## Prise en main
 
-1. « + Nouvel hôte » (ou « Importer ~/.ssh/config »), puis « Tester la connexion » et « Faire confiance » à la clé du serveur.
-2. Double-clic (ou Entrée) pour ouvrir une session ; le mot de passe est demandé à la connexion, ou pris dans le coffre.
-3. Facultatif : « Créer un coffre » (barre du bas) pour enregistrer mots de passe et passphrases, chiffrés.
+1. Page **Hôtes** : « + Nouvel hôte » (ou « Importer ~/.ssh/config »), puis « Tester la connexion » et « Faire confiance » à la clé du serveur.
+2. « Terminal » sur la carte (ou double-clic, ou Entrée) pour ouvrir une session ; le mot de passe est demandé à la connexion, ou pris dans le trousseau. « SFTP » ouvre les fichiers.
+3. Facultatif : **Trousseau** dans la barre latérale pour enregistrer mots de passe et passphrases, chiffrés.
 
 ## Raccourcis
 
 | Action | Raccourci |
 |---|---|
-| Nouvel onglet (accueil) / fermer l'onglet | Ctrl+Maj+T / Ctrl+Maj+W |
+| Nouvel onglet (page Hôtes) / fermer l'onglet | Ctrl+Maj+T / Ctrl+Maj+W |
 | Onglet suivant / précédent | Ctrl+Tab / Ctrl+Maj+Tab |
-| Verrouiller | Ctrl+Maj+L |
+| Verrouiller le trousseau | Ctrl+Maj+L |
 | Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
 | Historique du terminal | molette, Maj+PageHaut / Maj+PageBas |
-| Accueil : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
+| Hôtes : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
 
 ## Fichiers
 
@@ -75,7 +77,7 @@ Sous Linux, dans `~/.config/sshrust/` :
 |---|---|
 | `hosts.toml` | Hôtes (aucun secret) |
 | `known_hosts` | Clés d'hôtes approuvées dans SSHRUST (format OpenSSH) |
-| `vault.age` | Coffre chiffré (mots de passe, passphrases), si créé |
+| `vault.age` | Trousseau chiffré (mots de passe, passphrases), si créé |
 | `settings.toml` | Réglages |
 
 Variables d'essai (pour ne pas toucher à la vraie configuration) : `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`.
@@ -102,14 +104,14 @@ Autres outils :
 
 - CLI SSH minimal : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]` ;
 - fluidité du terminal : `cargo run --release -p sshrust-app --example flood` ;
-- coût du coffre : `cargo run --release -p sshrust-vault --example kdf_timing` ;
+- coût du trousseau : `cargo run --release -p sshrust-vault --example kdf_timing` ;
 - icône : `cargo run -p sshrust-app --example icon` ;
 - captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app`.
 
 | Dossier | Rôle |
 |---|---|
 | `crates/core` | SSH, sessions, known_hosts, SFTP (sans dépendance à iced) |
-| `crates/vault` | Coffre chiffré (age) |
+| `crates/vault` | Trousseau chiffré (age) |
 | `crates/terminal` | Moteur de terminal, saisie clavier, widget iced |
 | `crates/app` | Application iced (écrans, thème, polices, réglages) |
 | `docs/` | Spécification des écrans, document de sécurité, captures |
