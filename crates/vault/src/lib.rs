@@ -201,6 +201,14 @@ impl Vault {
         self.save_job()
     }
 
+    /// Vérifie le mot de passe maître actuel (avant de le changer), sans relire le fichier.
+    /// Comparaison en temps constant sur des longueurs égales.
+    pub fn verify_master(&self, candidate: &str) -> bool {
+        use age::secrecy::ExposeSecret;
+        let (a, b) = (self.master.expose_secret().as_bytes(), candidate.as_bytes());
+        a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    }
+
     /// Change le mot de passe maître ; renvoie l'écriture à exécuter (lente).
     pub fn change_master(&mut self, master: SecretString) -> Result<SaveJob> {
         self.master = master;
@@ -460,6 +468,15 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn verify_master_password() {
+        let vault = create(&temp_path());
+        assert!(vault.verify_master(MASTER));
+        assert!(!vault.verify_master("autre chose"));
+        assert!(!vault.verify_master(""));
+        assert!(!vault.verify_master(&format!("{MASTER} ")));
     }
 
     #[test]
