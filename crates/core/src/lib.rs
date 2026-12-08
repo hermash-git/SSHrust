@@ -4,6 +4,7 @@ mod error;
 pub mod hosts;
 pub mod known_hosts;
 mod session;
+pub mod sftp;
 mod shell;
 
 pub use error::{Error, Result};
@@ -14,5 +15,6 @@ pub use session::{
     Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL, KEEPALIVE_MAX,
     Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
+pub use sftp::{CancelFlag, Entry, EntryKind, Progress, Sftp};
 pub use shell::{CloseReason, Shell, ShellEvent};
 pub use zeroize::Zeroizing;

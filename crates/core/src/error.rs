@@ -76,6 +76,22 @@ pub enum Error {
         source: russh::keys::Error,
     },
 
+    /// Erreur SFTP (message déjà traduit).
+    #[error("SFTP : {0}")]
+    Sftp(String),
+
+    /// Erreur sur un fichier local pendant un transfert.
+    #[error("fichier local {} : {source}", path.display())]
+    LocalIo {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// Transfert annulé par l'utilisateur.
+    #[error("transfert annulé")]
+    Cancelled,
+
     /// Le serveur a refusé le PTY ou le shell.
     #[error("le serveur a refusé {0}")]
     ChannelRefused(&'static str),

@@ -147,6 +147,14 @@ impl Session {
         Ok(Shell::new(channel, self.end.clone()))
     }
 
+    /// Ouvre une session SFTP sur un nouveau canal de cette connexion.
+    pub async fn open_sftp(&self) -> Result<crate::Sftp> {
+        let mut channel = self.handle.channel_open_session().await?;
+        channel.request_subsystem(true, "sftp").await?;
+        expect_success(&mut channel, "le service SFTP").await?;
+        crate::Sftp::new(channel.into_stream()).await
+    }
+
     /// Ferme proprement la connexion.
     pub async fn disconnect(&self) -> Result<()> {
         self.handle
