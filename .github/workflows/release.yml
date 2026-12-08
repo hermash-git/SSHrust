@@ -44,7 +44,7 @@ jobs:
           chmod 755 "$dir/AppRun-x86_64"
       - name: Construction des paquets
         run: cargo packager --release -p sshrust-app --formats ${{ matrix.formats }}
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: sshrust-${{ runner.os }}
           path: |
