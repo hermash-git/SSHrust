@@ -34,6 +34,64 @@ pub fn terminal_metrics(font_size: f32) -> CellMetrics {
     CellMetrics::from_font(MONO_REGULAR, font_size).unwrap_or_default()
 }
 
+/// Polices monospace installées sur le système (hors police embarquée), triées.
+/// Lent (lecture de toutes les polices) : à appeler hors du fil de l'interface.
+pub fn system_monospace_families() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut families: Vec<String> = db
+        .faces()
+        .filter(|face| face.monospaced)
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        .filter(|name| name != crate::settings::DEFAULT_FONT)
+        .collect();
+    families.sort_by_key(|f| f.to_lowercase());
+    families.dedup();
+    families
+}
+
+/// Mesure une police (embarquée ou système) à une taille donnée ; `None` si elle est
+/// introuvable ou illisible. Lent pour une police système : hors du fil de l'interface.
+pub fn measure_family(family: &str, font_size: f32) -> Option<CellMetrics> {
+    if family == crate::settings::DEFAULT_FONT {
+        return Some(terminal_metrics(font_size));
+    }
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let id = db.query(&fontdb::Query {
+        families: &[fontdb::Family::Name(family)],
+        ..fontdb::Query::default()
+    })?;
+    // `query` peut retomber sur une autre famille : on vérifie le nom.
+    let face = db.face(id)?;
+    if !face.families.iter().any(|(name, _)| name == family) {
+        return None;
+    }
+    db.with_face_data(id, |data, index| {
+        CellMetrics::from_font_face(data, index, font_size)
+    })
+    .flatten()
+}
+
+/// `Font` pour une famille choisie à l'exécution. iced exige un nom `'static` : chaque nom
+/// est conservé une seule fois dans une table (quelques octets par police choisie).
+pub fn font_for(family: &str) -> Font {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    if family == crate::settings::DEFAULT_FONT {
+        return MONO;
+    }
+    static NAMES: OnceLock<Mutex<HashMap<String, &'static str>>> = OnceLock::new();
+    let mut names = NAMES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let name = *names
+        .entry(family.to_owned())
+        .or_insert_with(|| Box::leak(family.to_owned().into_boxed_str()));
+    Font::with_name(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +118,15 @@ mod tests {
                 families(data)
             );
         }
+    }
+
+    #[test]
+    fn embedded_font_is_always_measurable_and_unknown_fonts_are_not() {
+        let m = measure_family(crate::settings::DEFAULT_FONT, 16.0).unwrap();
+        assert!((m.width - 9.6).abs() < 1e-3, "{m:?}");
+        assert!(measure_family("Police Qui N'Existe Pas 123", 14.0).is_none());
+        assert_eq!(font_for(crate::settings::DEFAULT_FONT), MONO);
+        assert_eq!(font_for("Fira Code"), font_for("Fira Code"));
     }
 
     #[test]

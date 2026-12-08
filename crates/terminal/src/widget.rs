@@ -42,7 +42,12 @@ impl CellMetrics {
     /// arrondie au pixel pour que les fonds de lignes successives se touchent sans liseré.
     /// `None` si le fichier n'est pas une police lisible.
     pub fn from_font(data: &[u8], font_size: f32) -> Option<Self> {
-        let face = ttf_parser::Face::parse(data, 0).ok()?;
+        Self::from_font_face(data, 0, font_size)
+    }
+
+    /// Comme [`CellMetrics::from_font`], pour la face `index` d'une collection (`.ttc`).
+    pub fn from_font_face(data: &[u8], index: u32, font_size: f32) -> Option<Self> {
+        let face = ttf_parser::Face::parse(data, index).ok()?;
         let scale = font_size / f32::from(face.units_per_em());
         let advance = face.glyph_hor_advance(face.glyph_index('M')?)?;
         let line =

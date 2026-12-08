@@ -4703,6 +4703,7 @@ name = "sshrust-app"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "fontdb",
  "iced",
  "rfd",
  "serde",
