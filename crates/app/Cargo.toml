@@ -27,3 +27,16 @@ ttf-parser.workspace = true
 
 [lints]
 workspace = true
+
+# Empaquetage : `cargo packager --release -p sshrust-app` (voir README).
+[package.metadata.packager]
+product-name = "SSHRUST"
+identifier = "io.github.hermash-git.sshrust"
+description = "Client SSH desktop 100 % Rust, inspiré de Termius."
+authors = ["hermash-git"]
+category = "DeveloperTool"
+before-packaging-command = "cargo build --release -p sshrust-app"
+out-dir = "../../dist"
+binaries = [{ path = "sshrust", main = true }]
+icons = ["assets/icons/*.png"]
+formats = ["appimage", "pacman"]
