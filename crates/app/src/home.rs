@@ -569,10 +569,11 @@ impl App {
             }
         };
         let blocking = matches!(modal, Modal::HostKeyChanged { .. });
-        let (width, border_color) = if blocking {
-            (560, c.error)
-        } else {
-            (420, c.border_strong)
+        // Les modales de clé d'hôte affichent l'empreinte complète sur une seule ligne.
+        let (width, border_color) = match modal {
+            Modal::HostKeyChanged { .. } => (560, c.error),
+            Modal::HostKeyUnknown { .. } => (540, c.border_strong),
+            _ => (420, c.border_strong),
         };
         let radius = t.radius.lg;
         let card = container(card)

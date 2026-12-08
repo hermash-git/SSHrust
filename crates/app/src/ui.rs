@@ -170,6 +170,10 @@ pub fn tab<'a, M: Clone + 'a>(
     let label_color = if active { c.text } else { c.text_muted };
     content = content.push(text(label).size(t.text.md).color(label_color));
 
+    // Contenu centré verticalement (sinon le libellé se colle en haut de l'onglet).
+    let content = container(content)
+        .height(Length::Fill)
+        .align_y(Alignment::Center);
     let select = button(content)
         .padding([0.0, t.spacing.x(1.5)])
         .height(Length::Fill)
