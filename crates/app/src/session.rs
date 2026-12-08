@@ -126,7 +126,7 @@ fn stream(
 
 /// Réglages de connexion ; `SSHRUST_KEEPALIVE_SECS` raccourcit l'intervalle de keepalive
 /// pour les essais (détection d'une coupure en ~3 × l'intervalle).
-fn connect_options() -> ConnectOptions {
+pub(crate) fn connect_options() -> ConnectOptions {
     let mut options = ConnectOptions::default();
     if let Some(secs) = std::env::var("SSHRUST_KEEPALIVE_SECS")
         .ok()
@@ -138,7 +138,7 @@ fn connect_options() -> ConnectOptions {
 }
 
 /// Authentification à partir du secret saisi (pris dans l'emplacement, qui se vide).
-fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
+pub(crate) fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
     let secret = secret.take();
     match &connection.auth {
         HostAuth::Password => Auth::Password(secret.unwrap_or_default()),

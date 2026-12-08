@@ -6,6 +6,8 @@ pub mod form;
 pub mod home;
 pub mod locking;
 pub mod session;
+pub mod sftp_session;
+pub mod sftp_tab;
 pub mod storage;
 pub mod tab;
 pub mod theme;

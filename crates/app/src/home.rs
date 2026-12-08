@@ -8,6 +8,7 @@ use sshrust_core::Host;
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
 use crate::locking::VaultMessage;
+use crate::sftp_session::Direction;
 use crate::ui::{self, Status};
 use crate::{fonts, storage};
 
@@ -284,6 +285,7 @@ impl App {
         container(
             row![
                 ui::ghost_button(t, "Se connecter", Some(Message::OpenHost(host.id))),
+                ui::ghost_button(t, "Ouvrir SFTP", Some(Message::OpenSftp(host.id))),
                 ui::ghost_button(t, "Modifier", Some(Message::EditHost(host.id))),
                 ui::ghost_button(t, "Dupliquer", Some(Message::DuplicateHost(host.id))),
                 ui::danger_button(t, "Supprimer", Some(Message::AskDelete(host.id))),
@@ -406,6 +408,31 @@ impl App {
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
                         ui::danger_button(t, "Supprimer", Some(Message::ConfirmDelete)),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .into()
+            }
+            Modal::ConfirmOverwrite {
+                direction,
+                local,
+                remote,
+                ..
+            } => {
+                let target = match direction {
+                    Direction::Upload => format!("le fichier distant {remote}"),
+                    Direction::Download => format!("le fichier local {}", local.display()),
+                };
+                column![
+                    text("Remplacer le fichier ?").size(t.text.h4).color(c.text),
+                    text(format!("{target} existe déjà. Il sera remplacé."))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
+                        ui::danger_button(t, "Remplacer", Some(Message::ConfirmOverwrite)),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 ]

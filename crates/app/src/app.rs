@@ -1,6 +1,7 @@
 //! Coque de l'application : onglet d'accueil (hôtes), onglets de session, barre de statut.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, Key, key::Named};
@@ -16,6 +17,8 @@ use crate::locking::{
     self, CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState,
 };
 use crate::session::{self, Connection, SecretSlot, SessionEvent, TabId};
+use crate::sftp_session::{self, Direction, SftpEvent};
+use crate::sftp_tab::{SftpAction, SftpMsg, SftpState, SftpTab};
 use crate::storage::{self, Paths};
 use crate::tab::{KeyOutcome, Tab, TabState};
 use crate::theme::Theme;
@@ -49,9 +52,17 @@ pub struct SecretPrompt {
 /// gardé vivant jusqu'à l'accusé de réception (ou `CLOSE_GRACE`).
 struct Closing {
     id: TabId,
+    kind: TabKind,
     connection: Connection,
     secret: SecretSlot,
     deadline: Instant,
+}
+
+/// Type d'onglet ouvert pour un hôte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Terminal,
+    Sftp,
 }
 
 /// Délai maximal accordé à une déconnexion propre.
@@ -60,6 +71,13 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 pub enum Modal {
     Secret(SecretPrompt),
     ConfirmDelete(u64),
+    /// SFTP : la destination existe, l'écraser ?
+    ConfirmOverwrite {
+        tab: TabId,
+        direction: Direction,
+        local: PathBuf,
+        remote: String,
+    },
     /// Première connexion : confirmer la clé d'hôte (écran 4 de la spécification).
     HostKeyUnknown {
         host_id: u64,
@@ -87,6 +105,9 @@ pub struct App {
     metrics: CellMetrics,
     window: Size,
     pub(crate) tabs: Vec<Tab>,
+    pub(crate) sftp_tabs: Vec<SftpTab>,
+    /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
+    opening: HashMap<u64, TabKind>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
     next_id: TabId,
@@ -161,6 +182,11 @@ pub enum Message {
     LockTick(Instant),
     // Fiabilité
     Reconnect(TabId),
+    // SFTP
+    OpenSftp(u64),
+    SftpSession((TabId, SftpEvent)),
+    Sftp(TabId, SftpMsg),
+    ConfirmOverwrite,
     RetryTick(Instant),
 }
 
@@ -206,12 +232,33 @@ impl App {
             save_queue: SaveQueue::default(),
             last_activity: Instant::now(),
             closing: Vec::new(),
+            sftp_tabs: Vec::new(),
+            opening: HashMap::new(),
             auto_lock_after: locking::auto_lock_after(),
         }
     }
 
     fn ids(&self) -> Vec<TabId> {
-        self.tabs.iter().map(|t| t.id).collect()
+        self.tabs
+            .iter()
+            .map(|t| t.id)
+            .chain(self.sftp_tabs.iter().map(|t| t.id))
+            .collect()
+    }
+
+    fn sftp_tab_mut(&mut self, id: TabId) -> Option<&mut SftpTab> {
+        self.sftp_tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    fn active_sftp(&self) -> Option<&SftpTab> {
+        self.active
+            .and_then(|id| self.sftp_tabs.iter().find(|t| t.id == id))
+    }
+
+    /// Ouvre un onglet du type demandé au terme du parcours de connexion.
+    fn connect_as(&mut self, host_id: u64, kind: TabKind) -> Task<Message> {
+        self.opening.insert(host_id, kind);
+        self.connect(host_id)
     }
 
     fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
@@ -469,6 +516,19 @@ impl App {
         };
         let id = self.next_id;
         self.next_id += 1;
+        self.active = Some(id);
+        self.notice = None;
+        if self.opening.remove(&host.id) == Some(TabKind::Sftp) {
+            let home = paths.home.clone();
+            self.sftp_tabs.push(SftpTab::new(
+                id,
+                format!("SFTP · {}", host.name),
+                connection,
+                SecretSlot::new(secret),
+                &home,
+            ));
+            return;
+        }
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
@@ -483,12 +543,26 @@ impl App {
 
     fn close(&mut self, id: TabId) {
         let ids = self.ids();
+        if let Some(tab) = self.sftp_tabs.iter().find(|t| t.id == id) {
+            tab.close();
+            if tab.is_connected() {
+                self.closing.push(Closing {
+                    id,
+                    kind: TabKind::Sftp,
+                    connection: tab.connection.clone(),
+                    secret: tab.secret.clone(),
+                    deadline: Instant::now() + CLOSE_GRACE,
+                });
+            }
+        }
+        self.sftp_tabs.retain(|t| t.id != id);
         if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
             tab.close();
             // Session active : on garde son abonnement le temps de la déconnexion propre.
             if tab.is_connected() {
                 self.closing.push(Closing {
                     id,
+                    kind: TabKind::Terminal,
                     connection: tab.connection.clone(),
                     secret: tab.secret.clone(),
                     deadline: Instant::now() + CLOSE_GRACE,
@@ -528,13 +602,17 @@ impl App {
             .iter()
             .find(|t| t.id == id)
             .map(|t| t.connection.host_id)
+            .or_else(|| {
+                self.sftp_tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.connection.host_id)
+            })
         else {
             return Task::none();
         };
         if let Some(secret) = self.secret_without_prompt(host_id) {
-            if let Some(tab) = self.tab_mut(id) {
-                tab.restart(secret, false);
-            }
+            self.restart_tab(id, secret);
             return Task::none();
         }
         let kind = match self.host(host_id).map(|h| &h.auth) {
@@ -551,6 +629,15 @@ impl App {
             reconnect_tab: Some(id),
         }));
         iced::widget::operation::focus(SECRET_INPUT)
+    }
+
+    /// Relance sur place un onglet de session ou SFTP.
+    fn restart_tab(&mut self, id: TabId, secret: Option<Zeroizing<String>>) {
+        if let Some(tab) = self.tab_mut(id) {
+            tab.restart(secret, false);
+        } else if let Some(tab) = self.sftp_tab_mut(id) {
+            tab.restart(secret);
+        }
     }
 
     /// Essais automatiques arrivés à échéance, et déconnexions propres trop longues.
@@ -666,7 +753,41 @@ impl App {
             Message::OpenHost(id) => {
                 self.selected = Some(id);
                 self.menu = None;
-                return self.connect(id);
+                return self.connect_as(id, TabKind::Terminal);
+            }
+            Message::OpenSftp(id) => {
+                self.menu = None;
+                return self.connect_as(id, TabKind::Sftp);
+            }
+            Message::SftpSession((id, event)) => {
+                if self.closing.iter().any(|c| c.id == id) {
+                    if matches!(event, SftpEvent::Closed | SftpEvent::Failed { .. }) {
+                        self.closing.retain(|c| c.id != id);
+                    }
+                    return Task::none();
+                }
+                if let Some(tab) = self.sftp_tab_mut(id) {
+                    let action = tab.on_event(event);
+                    self.sftp_action(id, action);
+                }
+            }
+            Message::Sftp(id, message) => {
+                if let Some(tab) = self.sftp_tab_mut(id) {
+                    let action = tab.update(message);
+                    self.sftp_action(id, action);
+                }
+            }
+            Message::ConfirmOverwrite => {
+                if let Some(Modal::ConfirmOverwrite {
+                    tab,
+                    direction,
+                    local,
+                    remote,
+                }) = self.modal.take()
+                    && let Some(tab) = self.sftp_tab_mut(tab)
+                {
+                    tab.start_transfer(direction, local, remote, true);
+                }
             }
             Message::HostMenu(id) => {
                 self.selected = Some(id);
@@ -757,8 +878,8 @@ impl App {
                     } else {
                         Task::none()
                     };
-                    match reconnect_tab.and_then(|id| self.tab_mut(id)) {
-                        Some(tab) => tab.restart(Some(value), false),
+                    match reconnect_tab {
+                        Some(id) => self.restart_tab(id, Some(value)),
                         None => {
                             if let Some(host) = self.host(host_id).cloned() {
                                 self.open_tab(&host, Some(value));
@@ -974,10 +1095,28 @@ impl App {
         Task::none()
     }
 
+    /// Suite d'une action d'onglet SFTP (confirmation d'écrasement).
+    fn sftp_action(&mut self, tab: TabId, action: SftpAction) {
+        if let SftpAction::ConfirmOverwrite {
+            direction,
+            local,
+            remote,
+        } = action
+        {
+            self.modal = Some(Modal::ConfirmOverwrite {
+                tab,
+                direction,
+                local,
+                remote,
+            });
+        }
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
-        let body = match self.active_tab() {
-            Some(tab) => self.session_view(tab),
-            None => self.home_view(),
+        let body = match (self.active_tab(), self.active_sftp()) {
+            (Some(tab), _) => self.session_view(tab),
+            (None, Some(tab)) => self.sftp_view(tab),
+            (None, None) => self.home_view(),
         };
         let base: Element<'_, Message> = column![self.tab_bar(), body, self.status_bar()].into();
         let base = match &self.modal {
@@ -1011,6 +1150,16 @@ impl App {
         .spacing(t.spacing.x(0.5))
         .height(Length::Fill);
         for tab in &self.tabs {
+            tabs = tabs.push(ui::tab(
+                t,
+                tab.title.clone(),
+                Some(tab.status()),
+                self.active == Some(tab.id),
+                Message::Select(tab.id),
+                Some(Message::Close(tab.id)),
+            ));
+        }
+        for tab in &self.sftp_tabs {
             tabs = tabs.push(ui::tab(
                 t,
                 tab.title.clone(),
@@ -1057,6 +1206,57 @@ impl App {
             Some(banner) => iced::widget::stack![terminal, banner].into(),
             None => terminal.into(),
         }
+    }
+
+    /// Onglet SFTP, avec un bandeau « Reconnecter » si la connexion a échoué.
+    fn sftp_view<'a>(&'a self, tab: &'a SftpTab) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let id = tab.id;
+        let content: Element<'a, Message> = tab.view(t).map(move |m| Message::Sftp(id, m));
+        let SftpState::Failed(why) = &tab.state else {
+            return content;
+        };
+        let radius = t.radius.md;
+        let banner = container(
+            row![
+                ui::status_dot(t, ui::Status::Error),
+                container(
+                    iced::widget::column![
+                        iced::widget::text("Connexion SFTP impossible")
+                            .size(t.text.base)
+                            .color(c.text),
+                        iced::widget::text(why.as_str())
+                            .size(t.text.sm)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(t.spacing.x(0.25))
+                )
+                .width(Length::Fill),
+                ui::primary_button(t, "Reconnecter", Some(Message::Reconnect(id))),
+                ui::ghost_button(t, "Fermer", Some(Message::Close(id))),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center),
+        )
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(c.error_tint)),
+            border: iced::Border {
+                color: c.error,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        iced::widget::stack![
+            content,
+            container(banner)
+                .padding(t.spacing.x(2.0))
+                .width(Length::Fill)
+        ]
+        .into()
     }
 
     /// Bandeau « connexion perdue » (écran 3 de la spécification) : raison, compte à rebours
@@ -1129,10 +1329,22 @@ impl App {
                     (TabState::Failed(_), _) => "erreur".into(),
                     _ => String::new(),
                 };
+                let sftp = Message::OpenSftp(tab.connection.host_id);
                 row![
                     ui::status_dot(t, tab.status()),
                     ui::caption(t, tab.connection.label()),
                     ui::caption(t, detail),
+                    ui::ghost_button(t, "Ouvrir SFTP", Some(sftp)),
+                ]
+                .spacing(t.spacing.x(1.0))
+                .align_y(Alignment::Center)
+                .into()
+            }
+            None if self.active_sftp().is_some() => {
+                let tab = self.active_sftp().expect("vérifié");
+                row![
+                    ui::status_dot(t, tab.status()),
+                    ui::caption(t, format!("SFTP · {}", tab.connection.label())),
                 ]
                 .spacing(t.spacing.x(1.0))
                 .align_y(Alignment::Center)
@@ -1183,13 +1395,24 @@ impl App {
         }
         // Déconnexions propres en cours : leurs abonnements restent vivants.
         for closing in &self.closing {
+            let (id, connection, secret) = (
+                closing.id,
+                closing.connection.clone(),
+                closing.secret.clone(),
+            );
+            subscriptions.push(match closing.kind {
+                TabKind::Terminal => {
+                    session::subscription(id, connection, secret).map(Message::Session)
+                }
+                TabKind::Sftp => {
+                    sftp_session::subscription(id, connection, secret).map(Message::SftpSession)
+                }
+            });
+        }
+        for tab in &self.sftp_tabs {
             subscriptions.push(
-                session::subscription(
-                    closing.id,
-                    closing.connection.clone(),
-                    closing.secret.clone(),
-                )
-                .map(Message::Session),
+                sftp_session::subscription(tab.id, tab.connection.clone(), tab.secret.clone())
+                    .map(Message::SftpSession),
             );
         }
         // Compte à rebours des reconnexions et délai des déconnexions propres.
