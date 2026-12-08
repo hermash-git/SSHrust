@@ -21,12 +21,14 @@ use crate::ui;
 /// l'étape 8 ; `SSHRUST_AUTO_LOCK_SECS` pour les essais).
 pub const AUTO_LOCK_AFTER: Duration = Duration::from_secs(15 * 60);
 
-/// Délai d'inactivité effectif (surcharge par `SSHRUST_AUTO_LOCK_SECS`, minimum 5 s).
-pub fn auto_lock_after() -> Duration {
+/// Délai d'inactivité effectif : `SSHRUST_AUTO_LOCK_SECS` (essais, minimum 5 s) l'emporte
+/// sur le réglage ; `None` = jamais.
+pub fn auto_lock_after(setting: Option<Duration>) -> Option<Duration> {
     std::env::var("SSHRUST_AUTO_LOCK_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .map_or(AUTO_LOCK_AFTER, |secs| Duration::from_secs(secs.max(5)))
+        .map(|secs| Duration::from_secs(secs.max(5)))
+        .or(setting)
 }
 
 /// Faut-il verrouiller ? (`now` peut précéder `last` si l'horloge recule : pas de verrou.)
@@ -237,7 +239,7 @@ impl App {
         }
     }
 
-    fn request_vault_save(&mut self) -> Task<Message> {
+    pub(crate) fn request_vault_save(&mut self) -> Task<Message> {
         if !self.save_queue.request() {
             return Task::none();
         }

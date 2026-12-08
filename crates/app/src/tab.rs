@@ -127,6 +127,12 @@ impl Tab {
         }
     }
 
+    /// Nouvelle palette (changement de thème) : l'écran est recalculé avec ses couleurs.
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.engine.set_palette(palette);
+        self.refresh();
+    }
+
     fn refresh(&mut self) {
         self.screen = self.engine.snapshot();
     }

@@ -62,7 +62,7 @@ pub fn status_dot<'a, M: 'a>(t: &Theme, status: Status) -> Element<'a, M> {
 /// Bouton principal (fond sarcelle). `on_press = None` : désactivé.
 pub fn primary_button<'a, M: Clone + 'a>(
     t: &Theme,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;

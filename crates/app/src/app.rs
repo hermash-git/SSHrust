@@ -17,6 +17,8 @@ use crate::locking::{
     self, CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState,
 };
 use crate::session::{self, Connection, SecretSlot, SessionEvent, TabId};
+use crate::settings::{self, Settings, ThemeChoice};
+use crate::settings_view::{SettingsMsg, SettingsPage};
 use crate::sftp_session::{self, Direction, SftpEvent};
 use crate::sftp_tab::{SftpAction, SftpMsg, SftpState, SftpTab};
 use crate::storage::{self, Paths};
@@ -102,7 +104,12 @@ pub enum Modal {
 
 pub struct App {
     pub(crate) theme: Theme,
-    metrics: CellMetrics,
+    pub(crate) metrics: CellMetrics,
+    /// Police du terminal choisie dans les réglages.
+    pub(crate) terminal_font: iced::Font,
+    pub(crate) settings_page: Option<SettingsPage>,
+    /// La page Réglages remplace l'accueil quand aucun onglet n'est actif.
+    pub(crate) show_settings: bool,
     window: Size,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) sftp_tabs: Vec<SftpTab>,
@@ -135,7 +142,10 @@ pub struct App {
     /// Dernière activité (touche, clic, molette) et délai de verrouillage automatique.
     pub(crate) last_activity: Instant,
     closing: Vec<Closing>,
-    auto_lock_after: Duration,
+    /// `None` = verrouillage automatique désactivé.
+    pub(crate) auto_lock_after: Option<Duration>,
+    pub(crate) settings: Settings,
+    settings_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +156,8 @@ pub enum Message {
     Paste(TabId, Option<String>),
     Resized(Size),
     ShowHome,
+    OpenSettings,
+    Settings(SettingsMsg),
     Select(TabId),
     Close(TabId),
     Tick,
@@ -192,9 +204,16 @@ pub enum Message {
 
 impl App {
     pub fn new() -> Self {
-        let theme = Theme::dark();
-        let metrics = fonts::terminal_metrics(theme.text.base);
         let paths = Paths::detect();
+        let settings_path = paths
+            .as_ref()
+            .map(|p| settings::settings_path(&p.hosts_file));
+        let settings = settings_path
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
+        let theme = Theme::from_choice(settings.theme);
+        let metrics = fonts::terminal_metrics(f32::from(settings.terminal_font_size));
         let store = match &paths {
             Some(paths) => HostStore::load(&paths.hosts_file).map_err(|e| e.to_string()),
             None => {
@@ -211,6 +230,9 @@ impl App {
         Self {
             theme,
             metrics,
+            terminal_font: fonts::MONO,
+            settings_page: None,
+            show_settings: false,
             window: WINDOW,
             tabs: Vec::new(),
             active: None,
@@ -234,7 +256,9 @@ impl App {
             closing: Vec::new(),
             sftp_tabs: Vec::new(),
             opening: HashMap::new(),
-            auto_lock_after: locking::auto_lock_after(),
+            auto_lock_after: locking::auto_lock_after(settings.auto_lock()),
+            settings,
+            settings_path,
         }
     }
 
@@ -289,7 +313,7 @@ impl App {
         self.notice = Some((text.into(), false));
     }
 
-    fn error(&mut self, text: impl Into<String>) {
+    pub(crate) fn error(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), true));
     }
 
@@ -740,7 +764,12 @@ impl App {
                     tab.resize(grid);
                 }
             }
-            Message::ShowHome => self.active = None,
+            Message::ShowHome => {
+                self.active = None;
+                self.show_settings = false;
+            }
+            Message::OpenSettings => return self.open_settings(),
+            Message::Settings(message) => return self.settings_update(message),
             Message::Select(id) => self.active = Some(id),
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
@@ -903,7 +932,8 @@ impl App {
             Message::RetryTick(now) => self.retry_tick(now),
             Message::LockTick(now) => {
                 if self.can_lock()
-                    && locking::should_lock(self.last_activity, now, self.auto_lock_after)
+                    && let Some(after) = self.auto_lock_after
+                    && locking::should_lock(self.last_activity, now, after)
                 {
                     return self.lock();
                 }
@@ -1035,6 +1065,7 @@ impl App {
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
             self.active = None;
+            self.show_settings = false;
             return Task::none();
         }
         if ctrl_shift && is("w") {
@@ -1095,6 +1126,40 @@ impl App {
         Task::none()
     }
 
+    /// Enregistre les réglages (erreur affichée en bandeau, jamais bloquante).
+    pub(crate) fn save_settings(&mut self) {
+        if let Some(path) = &self.settings_path
+            && let Err(e) = self.settings.save(path)
+        {
+            self.error(format!("réglages non enregistrés : {e}"));
+        }
+    }
+
+    /// Applique une police de terminal mesurée : grille recalculée, onglets redimensionnés
+    /// (et nouvelle taille envoyée aux serveurs), réglage enregistré.
+    pub(crate) fn apply_terminal_font(&mut self, family: &str, size: u16, metrics: CellMetrics) {
+        self.settings.terminal_font = family.to_owned();
+        self.settings.terminal_font_size = size;
+        self.terminal_font = fonts::font_for(family);
+        self.metrics = metrics;
+        let grid = self.grid();
+        for tab in &mut self.tabs {
+            tab.resize(grid);
+        }
+        self.save_settings();
+    }
+
+    /// Change de thème immédiatement, terminaux ouverts compris.
+    pub(crate) fn set_theme(&mut self, choice: ThemeChoice) {
+        self.settings.theme = choice;
+        self.theme = Theme::from_choice(choice);
+        let palette = self.theme.terminal_palette();
+        for tab in &mut self.tabs {
+            tab.set_palette(palette);
+        }
+        self.save_settings();
+    }
+
     /// Suite d'une action d'onglet SFTP (confirmation d'écrasement).
     fn sftp_action(&mut self, tab: TabId, action: SftpAction) {
         if let SftpAction::ConfirmOverwrite {
@@ -1116,6 +1181,7 @@ impl App {
         let body = match (self.active_tab(), self.active_sftp()) {
             (Some(tab), _) => self.session_view(tab),
             (None, Some(tab)) => self.sftp_view(tab),
+            (None, None) if self.show_settings => self.settings_view(),
             (None, None) => self.home_view(),
         };
         let base: Element<'_, Message> = column![self.tab_bar(), body, self.status_bar()].into();
@@ -1129,12 +1195,21 @@ impl App {
     /// Démarrage : focus sur le mot de passe maître si l'écran de verrouillage est affiché.
     pub fn boot() -> (Self, Task<Message>) {
         let app = Self::new();
-        let task = if app.lock_screen.is_some() {
+        let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
         } else {
             Task::none()
         };
-        (app, task)
+        // Police système choisie précédemment : mesurée en arrière-plan au démarrage.
+        let font = if app.settings.terminal_font == settings::DEFAULT_FONT {
+            Task::none()
+        } else {
+            app.measure_font(
+                app.settings.terminal_font.clone(),
+                app.settings.terminal_font_size,
+            )
+        };
+        (app, Task::batch([focus, font]))
     }
 
     fn tab_bar(&self) -> Element<'_, Message> {
@@ -1143,7 +1218,7 @@ impl App {
             t,
             "Hôtes".into(),
             None,
-            self.active.is_none(),
+            self.active.is_none() && !self.show_settings,
             Message::ShowHome,
             None,
         )]
@@ -1174,6 +1249,15 @@ impl App {
                 .height(Length::Fill)
                 .align_y(Alignment::Center),
         );
+        tabs = tabs.push(iced::widget::Space::new().width(Length::Fill));
+        tabs = tabs.push(ui::tab(
+            t,
+            "Réglages".into(),
+            None,
+            self.active.is_none() && self.show_settings,
+            Message::OpenSettings,
+            None,
+        ));
         container(tabs)
             .height(t.layout.tab_bar_height)
             .width(Length::Fill)
@@ -1190,7 +1274,7 @@ impl App {
         let t = &self.theme;
         let id = tab.id;
         let terminal = TerminalView::new(&tab.screen, self.metrics)
-            .font(fonts::MONO)
+            .font(self.terminal_font)
             .on_event(move |event| Message::Terminal(id, event));
         let terminal = container(
             Canvas::new(terminal)
@@ -1383,11 +1467,11 @@ impl App {
         subscriptions.push(window::resize_events().map(|(_, size)| Message::Resized(size)));
         // Verrouillage automatique : seulement si un coffre existe et que l'écran n'est pas
         // déjà verrouillé.
-        if self.can_lock() {
+        if self.can_lock()
+            && let Some(after) = self.auto_lock_after
+        {
             subscriptions.push(iced::event::listen_with(locking::activity));
-            subscriptions.push(
-                time::every(locking::check_interval(self.auto_lock_after)).map(Message::LockTick),
-            );
+            subscriptions.push(time::every(locking::check_interval(after)).map(Message::LockTick));
         }
         // Horloge seulement quand une durée de session est affichée.
         if self.active_tab().is_some_and(|tab| tab.uptime().is_some()) {
