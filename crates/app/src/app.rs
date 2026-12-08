@@ -27,7 +27,7 @@ use crate::theme::Theme;
 use crate::{fonts, ui};
 
 /// Taille initiale de la fenêtre.
-pub const WINDOW: Size = Size::new(1180.0, 760.0);
+pub const WINDOW: Size = Size::new(1440.0, 900.0);
 
 /// Identifiant du champ de la modale de secret (pour lui donner le focus).
 pub(crate) const SECRET_INPUT: &str = "secret-input";
@@ -1551,11 +1551,17 @@ impl Default for App {
 }
 
 /// Grille du terminal pour une fenêtre donnée (barre d'onglets, barre de statut et marges ôtées).
-fn terminal_grid(window: Size, theme: &Theme, metrics: &CellMetrics) -> (usize, usize) {
+/// Grille du terminal pour une fenêtre donnée : barre latérale (+ sa bordure), barre
+/// d'onglets, en-tête de session, barre d'état et marges ôtées.
+pub(crate) fn terminal_grid(window: Size, theme: &Theme, metrics: &CellMetrics) -> (usize, usize) {
     let l = &theme.layout;
     let area = Size::new(
-        (window.width - 2.0 * l.terminal_padding).max(0.0),
-        (window.height - l.tab_bar_height - l.status_bar_height - 2.0 * l.terminal_padding)
+        (window.width - l.sidebar_width - 1.0 - 2.0 * l.terminal_padding).max(0.0),
+        (window.height
+            - l.tab_bar_height
+            - l.session_header_height
+            - l.status_bar_height
+            - 2.0 * l.terminal_padding)
             .max(0.0),
     );
     metrics.grid_size(area)
@@ -1614,8 +1620,8 @@ mod tests {
             height: 18.0,
             font_size: 14.0,
         };
-        // 1180 − 16 = 1164 → 138 colonnes ; 760 − 40 − 32 − 16 = 672 → 37 lignes.
-        assert_eq!(terminal_grid(WINDOW, &theme, &metrics), (138, 37));
+        // 1440 − 232 − 1 − 40 = 1167 → 138 colonnes ; 900 − 52 − 36 − 40 − 40 = 732 → 40 lignes.
+        assert_eq!(terminal_grid(WINDOW, &theme, &metrics), (138, 40));
         assert_eq!(terminal_grid(Size::ZERO, &theme, &metrics), (1, 1));
     }
 

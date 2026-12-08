@@ -1,8 +1,9 @@
 //! Composants réutilisables. Toutes les couleurs et tailles viennent de [`Theme`].
 
-use iced::widget::{Space, button, column, container, row, text, text_input};
-use iced::{Alignment, Background, Border, Color, Element, Length, border};
+use iced::widget::{Space, button, column, container, row, text, text_input, toggler};
+use iced::{Alignment, Background, Border, Color, Element, Font, Length, border, font};
 
+use crate::fonts;
 use crate::theme::{Colors, Theme};
 
 /// État affiché par une pastille (les couleurs de statut sont réservées aux états).
@@ -66,9 +67,9 @@ pub fn primary_button<'a, M: Clone + 'a>(
     on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;
-    let radius = t.radius.sm;
-    button(text(label).size(t.text.md))
-        .padding([t.spacing.x(1.0), t.spacing.x(2.0)])
+    let radius = t.radius.md;
+    button(text(label).size(t.text.md).font(SEMIBOLD))
+        .padding([t.spacing.x(1.25), t.spacing.x(2.0)])
         .on_press_maybe(on_press)
         .style(move |_, status| {
             let (background, text_color) = match status {
@@ -96,9 +97,9 @@ pub fn danger_button<'a, M: Clone + 'a>(
     on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;
-    let radius = t.radius.sm;
-    button(text(label).size(t.text.md))
-        .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+    let radius = t.radius.md;
+    button(text(label).size(t.text.md).font(SEMIBOLD))
+        .padding([t.spacing.x(1.25), t.spacing.x(2.0)])
         .on_press_maybe(on_press)
         .style(move |_, status| {
             let (background, text_color) = match status {
@@ -260,10 +261,10 @@ fn styled_input<'a, M: Clone + 'a>(
     invalid: bool,
 ) -> text_input::TextInput<'a, M> {
     let c = t.colors;
-    let radius = t.radius.sm;
+    let radius = t.radius.md;
     input
-        .size(t.text.md)
-        .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+        .size(t.text.base)
+        .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
         .style(move |_, status| {
             let border_color = match status {
                 _ if invalid => c.error,
@@ -272,7 +273,7 @@ fn styled_input<'a, M: Clone + 'a>(
                 _ => c.border,
             };
             text_input::Style {
-                background: Background::Color(c.surface),
+                background: Background::Color(c.background),
                 border: Border {
                     color: border_color,
                     width: 1.0,
@@ -342,4 +343,352 @@ pub fn caption<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> El
         .size(t.text.sm)
         .color(t.colors.text_muted)
         .into()
+}
+
+/// Inter semi-gras (boutons, titres de cartes).
+pub const SEMIBOLD: Font = Font {
+    weight: font::Weight::Semibold,
+    ..fonts::UI
+};
+
+/// Bouton secondaire (fond surface 2, bordure).
+pub fn secondary_button<'a, M: Clone + 'a>(
+    t: &Theme,
+    label: impl text::IntoFragment<'a>,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    button(text(label).size(t.text.md).font(SEMIBOLD))
+        .padding([t.spacing.x(1.25), t.spacing.x(2.0)])
+        .on_press_maybe(on_press)
+        .style(move |_, status| {
+            let (background, border_color, text_color) = match status {
+                button::Status::Active => (c.surface_2, c.border_strong, c.text),
+                button::Status::Hovered | button::Status::Pressed => {
+                    (c.surface_2, c.text_subtle, c.text)
+                }
+                button::Status::Disabled => (c.surface, c.border, c.text_subtle),
+            };
+            button::Style {
+                background: Some(Background::Color(background)),
+                text_color,
+                border: Border {
+                    color: border_color,
+                    width: 1.0,
+                    radius: radius.into(),
+                },
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+/// Lien (texte sarcelle, souligné au survol par un changement de teinte).
+pub fn link_button<'a, M: Clone + 'a>(
+    t: &Theme,
+    label: impl text::IntoFragment<'a>,
+    on_press: Option<M>,
+) -> Element<'a, M> {
+    let c = t.colors;
+    button(text(label).size(t.text.md).font(SEMIBOLD))
+        .padding(0)
+        .on_press_maybe(on_press)
+        .style(move |_, status| button::Style {
+            background: None,
+            text_color: match status {
+                button::Status::Active => c.primary,
+                button::Status::Hovered | button::Status::Pressed => c.accent,
+                button::Status::Disabled => c.text_subtle,
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// Couleur d'une étiquette d'hôte, choisie d'après son nom (comme dans le design :
+/// production en rouge, développement en bleu, le reste en violet).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagTone {
+    Error,
+    Accent,
+    Warning,
+    Violet,
+}
+
+pub fn tag_tone(tag: &str) -> TagTone {
+    let tag = tag.trim().to_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| tag.starts_with(p));
+    if starts(&["prod", "prd", "live"]) {
+        TagTone::Error
+    } else if starts(&["dev", "test", "qa", "lab"]) {
+        TagTone::Accent
+    } else if starts(&["stag", "preprod", "recette"]) {
+        TagTone::Warning
+    } else {
+        TagTone::Violet
+    }
+}
+
+impl TagTone {
+    /// (texte, fond) de l'étiquette.
+    pub fn colors(self, c: &Colors) -> (Color, Color) {
+        match self {
+            Self::Error => (c.error, c.error_tint),
+            Self::Accent => (c.accent, c.accent_tint),
+            Self::Warning => (c.warning, c.warning_tint),
+            Self::Violet => (c.violet, c.violet_tint),
+        }
+    }
+}
+
+/// Étiquette colorée (« prod », « dev »…).
+pub fn tag_chip<'a, M: 'a>(t: &Theme, label: &str) -> Element<'a, M> {
+    let (fg, bg) = tag_tone(label).colors(&t.colors);
+    pill(t, text(label.to_string()).size(t.text.xs).color(fg), bg)
+}
+
+/// Pastille de texte arrondie sur un fond donné.
+pub fn pill<'a, M: 'a>(t: &Theme, content: impl Into<Element<'a, M>>, bg: Color) -> Element<'a, M> {
+    container(content)
+        .padding([2.0, t.spacing.x(1.0)])
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                radius: 6.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Interrupteur avec libellé à gauche (style du design : piste sarcelle quand actif).
+pub fn switch<'a, M: Clone + 'a>(
+    t: &Theme,
+    value: bool,
+    on_toggle: impl Fn(bool) -> M + 'a,
+) -> Element<'a, M> {
+    let c = t.colors;
+    toggler(value)
+        .size(20)
+        .on_toggle(on_toggle)
+        .style(move |_, status| {
+            let (on, hovered) = match status {
+                toggler::Status::Active { is_toggled } => (is_toggled, false),
+                toggler::Status::Hovered { is_toggled } => (is_toggled, true),
+                toggler::Status::Disabled { is_toggled } => (is_toggled, false),
+            };
+            toggler::Style {
+                background: Background::Color(if on { c.primary } else { c.surface_2 }),
+                background_border_width: 1.0,
+                background_border_color: match (on, hovered) {
+                    (true, _) => c.primary,
+                    (false, true) => c.text_subtle,
+                    (false, false) => c.border_strong,
+                },
+                foreground: Background::Color(if on { c.on_primary } else { c.text_muted }),
+                foreground_border_width: 0.0,
+                foreground_border_color: Color::TRANSPARENT,
+                text_color: Some(c.text),
+                border_radius: None,
+                padding_ratio: 0.15,
+            }
+        })
+        .into()
+}
+
+/// Sélecteur segmenté : une rangée d'options, celle qui est choisie sur fond surface 2.
+pub fn segmented<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(
+    t: &Theme,
+    options: &[(T, &'a str)],
+    selected: T,
+    on_select: impl Fn(T) -> M,
+) -> Element<'a, M> {
+    let c = t.colors;
+    let (radius, outer) = (t.radius.sm, t.radius.md);
+    let mut items = row![].spacing(2);
+    for &(value, label) in options {
+        let active = value == selected;
+        items = items.push(
+            button(container(text(label).size(t.text.md).font(SEMIBOLD)).center_x(Length::Fill))
+                .width(Length::Fill)
+                .padding([t.spacing.x(0.75), t.spacing.x(1.5)])
+                .on_press(on_select(value))
+                .style(move |_, status| button::Style {
+                    background: active.then_some(Background::Color(c.surface_2)),
+                    text_color: match (active, status) {
+                        (true, _) => c.text,
+                        (false, button::Status::Hovered | button::Status::Pressed) => c.text,
+                        _ => c.text_muted,
+                    },
+                    border: Border {
+                        color: if active {
+                            c.border_strong
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                        width: 1.0,
+                        radius: radius.into(),
+                    },
+                    ..button::Style::default()
+                }),
+        );
+    }
+    container(items)
+        .padding(3)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.background)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: outer.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Entrée de la barre latérale : icône (glyphe), libellé, compteur facultatif.
+pub fn nav_item<'a, M: Clone + 'a>(
+    t: &Theme,
+    icon: &'a str,
+    label: &'a str,
+    badge: Option<String>,
+    active: bool,
+    on_press: M,
+) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.sm;
+    let fg = if active { c.primary } else { c.text_muted };
+    let mut content = row![
+        container(text(icon).size(t.text.base).color(fg)).width(18),
+        text(label)
+            .size(t.text.base)
+            .color(if active { c.primary } else { c.text }),
+        Space::new().width(Length::Fill),
+    ]
+    .spacing(t.spacing.x(1.25))
+    .align_y(Alignment::Center);
+    if let Some(badge) = badge {
+        content = content.push(text(badge).size(t.text.xs).color(c.text_subtle));
+    }
+    button(content)
+        .width(Length::Fill)
+        .padding([t.spacing.x(1.0), t.spacing.x(1.25)])
+        .on_press(on_press)
+        .style(move |_, status| button::Style {
+            background: match (active, status) {
+                (true, _) => Some(Background::Color(c.primary_tint)),
+                (false, button::Status::Hovered | button::Status::Pressed) => {
+                    Some(Background::Color(c.surface))
+                }
+                _ => None,
+            },
+            text_color: fg,
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// Libellé de section en capitales (« ESPACE », « SÉCURITÉ »).
+pub fn section_label<'a, M: 'a>(t: &Theme, label: &str) -> Element<'a, M> {
+    text(label.to_uppercase())
+        .size(t.text.xs)
+        .font(SEMIBOLD)
+        .color(t.colors.text_subtle)
+        .into()
+}
+
+/// Style de carte : surface, bordure fine, rayon 14.
+pub fn card(t: &Theme) -> container::Style {
+    panel(t, t.radius.lg)
+}
+
+/// Style de modale : surface, bordure forte, rayon 18.
+pub fn modal(t: &Theme) -> container::Style {
+    let mut style = panel(t, t.radius.xl);
+    style.border.color = t.colors.border_strong;
+    style
+}
+
+fn panel(t: &Theme, radius: f32) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(t.colors.surface)),
+        border: Border {
+            color: t.colors.border,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// Logo : carré sarcelle arrondi avec l'invite `>_`, puis « SSHRUST » si `with_name`.
+pub fn logo<'a, M: 'a>(t: &Theme, size: f32, with_name: bool) -> Element<'a, M> {
+    let c = t.colors;
+    let mark = container(
+        text(">_")
+            .size(size * 0.45)
+            .font(Font {
+                weight: font::Weight::Bold,
+                ..fonts::MONO
+            })
+            .color(c.on_primary),
+    )
+    .width(size)
+    .height(size)
+    .center(size)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(c.primary)),
+        border: Border {
+            radius: (size * 0.28).into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    });
+    if !with_name {
+        return mark.into();
+    }
+    row![
+        mark,
+        text("SSHRUST")
+            .size(t.text.xl)
+            .font(Font {
+                weight: font::Weight::Bold,
+                ..fonts::UI
+            })
+            .color(c.text),
+    ]
+    .spacing(t.spacing.x(1.25))
+    .align_y(Alignment::Center)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_tone_follows_environment_names() {
+        assert_eq!(tag_tone("prod"), TagTone::Error);
+        assert_eq!(tag_tone("Production"), TagTone::Error);
+        assert_eq!(tag_tone("dev"), TagTone::Accent);
+        assert_eq!(tag_tone("test"), TagTone::Accent);
+        assert_eq!(tag_tone("staging"), TagTone::Warning);
+        assert_eq!(tag_tone("bastion"), TagTone::Violet);
+        assert_eq!(tag_tone("maison"), TagTone::Violet);
+        assert_eq!(tag_tone(" PROD "), TagTone::Error);
+    }
+
+    #[test]
+    fn tag_colors_come_from_theme() {
+        let c = Theme::dark().colors;
+        assert_eq!(TagTone::Error.colors(&c), (c.error, c.error_tint));
+        assert_eq!(TagTone::Violet.colors(&c), (c.violet, c.violet_tint));
+    }
 }

@@ -51,6 +51,12 @@ pub struct Colors {
     pub error_tint: Color,
     pub violet: Color,
     pub violet_tint: Color,
+    /// Surbrillance d'alerte (ligne d'hôte à vérifier).
+    pub warning_highlight: Color,
+    /// Voiles : fond assombri derrière une modale, barre latérale et texte voilés.
+    pub veil: Color,
+    pub veil_sidebar: Color,
+    pub veil_text: Color,
 }
 
 /// Palette du terminal : premier plan, fond et les 16 couleurs ANSI.
@@ -77,6 +83,9 @@ pub struct TextSizes {
     pub h3: f32,
     pub h2: f32,
     pub h1: f32,
+    /// Titre de l'écran de verrouillage (22) et grand chiffre (40).
+    pub lock: f32,
+    pub hero: f32,
 }
 
 /// Rayons d'arrondi.
@@ -100,6 +109,8 @@ pub struct Layout {
     pub sidebar_width: f32,
     pub tab_bar_height: f32,
     pub status_bar_height: f32,
+    /// En-tête d'une session au-dessus du terminal (pastille, nom, adresse).
+    pub session_header_height: f32,
     /// Marge intérieure autour de la grille du terminal.
     pub terminal_padding: f32,
 }
@@ -140,6 +151,10 @@ impl Theme {
             error_tint: hex(0x3A1A20),
             violet: hex(0xA78BFA),
             violet_tint: hex(0x271F45),
+            warning_highlight: hex(0x2A2410),
+            veil: hex(0x05070C),
+            veil_sidebar: hex(0x090D15),
+            veil_text: hex(0x141C2B),
         };
 
         // Palette ANSI provisoire, à valider visuellement à l'étape 2.
@@ -176,6 +191,8 @@ impl Theme {
                 h3: 20.0,
                 h2: 24.0,
                 h1: 28.0,
+                lock: 22.0,
+                hero: 40.0,
             },
             radius: Radii {
                 sm: 8.0,
@@ -185,10 +202,11 @@ impl Theme {
             },
             spacing: Spacing { unit: 8.0 },
             layout: Layout {
-                sidebar_width: 248.0,
-                tab_bar_height: 40.0,
-                status_bar_height: 32.0,
-                terminal_padding: 8.0,
+                sidebar_width: 232.0,
+                tab_bar_height: 52.0,
+                status_bar_height: 40.0,
+                session_header_height: 36.0,
+                terminal_padding: 20.0,
             },
         }
     }
@@ -237,12 +255,12 @@ impl Theme {
     /// pour un contraste WCAG AA (le sarcelle `#2DD4BF` serait illisible sur blanc).
     pub fn light() -> Self {
         let colors = Colors {
-            background: hex(0xF7F9FC),
+            background: hex(0xF3F4F6),
             surface: hex(0xFFFFFF),
-            surface_2: hex(0xEEF2F8),
-            border: hex(0xDDE3EE),
-            border_strong: hex(0xC9D2E1),
-            sidebar: hex(0xF0F3F9),
+            surface_2: hex(0xE9ECF0),
+            border: hex(0xD1D5DB),
+            border_strong: hex(0xBFC5CE),
+            sidebar: hex(0xEBEDF0),
             terminal: hex(0xFBFCFE),
             modal_nav: hex(0xFFFFFF),
 
@@ -250,8 +268,8 @@ impl Theme {
             text_muted: hex(0x4A5670),
             text_subtle: hex(0x7A869E),
 
-            primary: hex(0x0D7F73),
-            primary_tint: hex(0xD7F2EE),
+            primary: hex(0x0F766E),
+            primary_tint: hex(0xCCEAE6),
             on_primary: hex(0xFFFFFF),
             accent: hex(0x0369A1),
             accent_tint: hex(0xDCEFFB),
@@ -262,6 +280,10 @@ impl Theme {
             error_tint: hex(0xFCE4E4),
             violet: hex(0x6D28D9),
             violet_tint: hex(0xEDE5FB),
+            warning_highlight: hex(0xFDF6E3),
+            veil: hex(0x8A93A3),
+            veil_sidebar: hex(0x7F8899),
+            veil_text: hex(0xC9CED8),
         };
         let normal = [
             colors.text,

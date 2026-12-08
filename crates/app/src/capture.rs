@@ -196,15 +196,7 @@ impl App {
     }
 
     fn demo_grid(&self) -> (usize, usize) {
-        let l = &self.theme.layout;
-        let area = iced::Size::new(
-            crate::app::WINDOW.width - 2.0 * l.terminal_padding,
-            crate::app::WINDOW.height
-                - l.tab_bar_height
-                - l.status_bar_height
-                - 2.0 * l.terminal_padding,
-        );
-        self.metrics.grid_size(area)
+        crate::app::terminal_grid(crate::app::WINDOW, &self.theme, &self.metrics)
     }
 
     /// Met l'interface dans l'état de la scène `index`.
