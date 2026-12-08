@@ -186,27 +186,84 @@ impl Session {
     }
 }
 
-/// Authentification par agent : chaque clé de l'agent est proposée jusqu'à acceptation.
+/// Agent SSH du système sous un type commun : socket Unix, tube nommé Windows ou Pageant.
+type Agent = russh::keys::agent::client::AgentClient<
+    Box<dyn russh::keys::agent::client::AgentStream + Send + Unpin>,
+>;
+
+/// Tube nommé du service « OpenSSH Authentication Agent » de Windows.
+#[cfg(windows)]
+const OPENSSH_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
+
+/// Agent Unix : `socket` explicite, sinon `SSH_AUTH_SOCK`.
 #[cfg(unix)]
-async fn authenticate_with_agent(
-    target: &Target,
-    socket: Option<&Path>,
-    options: ConnectOptions,
-) -> Result<Session> {
+async fn connect_agent(socket: Option<&Path>) -> Result<Agent> {
     use russh::keys::agent::client::AgentClient;
 
-    let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
-    let mut agent = match socket {
+    match socket {
         Some(path) => AgentClient::connect_uds(path).await,
         None => AgentClient::connect_env().await,
     }
+    .map(AgentClient::dynamic)
     .map_err(|e| match e {
         russh::keys::Error::EnvVar(_) => {
             Error::Agent("aucun agent SSH (variable SSH_AUTH_SOCK absente)".into())
         }
         russh::keys::Error::BadAuthSock => Error::Agent("socket de l'agent SSH introuvable".into()),
-        other => agent_error(other),
-    })?;
+        other => Error::Agent(other.to_string()),
+    })
+}
+
+/// Agent Windows : tube nommé explicite (`socket` ou `SSH_AUTH_SOCK`), sinon le service
+/// « OpenSSH Authentication Agent », sinon Pageant (PuTTY).
+#[cfg(windows)]
+async fn connect_agent(socket: Option<&Path>) -> Result<Agent> {
+    use russh::keys::agent::client::AgentClient;
+
+    let explicit = socket
+        .map(|p| p.as_os_str().to_owned())
+        .or_else(|| std::env::var_os("SSH_AUTH_SOCK"));
+    if let Some(pipe) = explicit {
+        return AgentClient::connect_named_pipe(&pipe)
+            .await
+            .map(AgentClient::dynamic)
+            .map_err(|e| {
+                Error::Agent(format!(
+                    "agent SSH injoignable ({}) : {e}",
+                    pipe.to_string_lossy()
+                ))
+            });
+    }
+    if let Ok(agent) = AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await {
+        return Ok(agent.dynamic());
+    }
+    AgentClient::connect_pageant()
+        .await
+        .map(AgentClient::dynamic)
+        .map_err(|_| {
+            Error::Agent(
+                "aucun agent SSH : démarrez le service « OpenSSH Authentication Agent » \
+                 (ssh-agent) ou Pageant"
+                    .into(),
+            )
+        })
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn connect_agent(_socket: Option<&Path>) -> Result<Agent> {
+    Err(Error::Agent(
+        "l'agent SSH n'est pas pris en charge sur ce système".into(),
+    ))
+}
+
+/// Authentification par agent : chaque clé de l'agent est proposée jusqu'à acceptation.
+async fn authenticate_with_agent(
+    target: &Target,
+    socket: Option<&Path>,
+    options: ConnectOptions,
+) -> Result<Session> {
+    let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
+    let mut agent = connect_agent(socket).await?;
     let identities = agent.request_identities().await.map_err(agent_error)?;
     if identities.is_empty() {
         return Err(Error::Agent("l'agent SSH ne contient aucune clé".into()));
@@ -238,17 +295,6 @@ async fn authenticate_with_agent(
         user: target.user.clone(),
         method: "agent SSH",
     })
-}
-
-#[cfg(not(unix))]
-async fn authenticate_with_agent(
-    _target: &Target,
-    _socket: Option<&Path>,
-    _options: ConnectOptions,
-) -> Result<Session> {
-    Err(Error::Agent(
-        "l'agent SSH n'est pas encore pris en charge sur ce système".into(),
-    ))
 }
 
 fn config(options: ConnectOptions) -> Arc<client::Config> {

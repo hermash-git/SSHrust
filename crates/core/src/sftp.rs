@@ -285,7 +285,8 @@ pub fn part_path(local: &Path) -> PathBuf {
 }
 
 /// Contenu d'un dossier local, au même format que [`Sftp::list`].
-/// Droits Unix d'un fichier local (aucun sous Windows).
+/// Droits d'un fichier local. Windows n'a pas de bits Unix : seul l'attribut « lecture
+/// seule » existe, traduit en `r--r--r--` (lecture seule) ou `rw-r--r--`.
 fn local_mode(metadata: &std::fs::Metadata) -> Option<u32> {
     #[cfg(unix)]
     {
@@ -294,8 +295,13 @@ fn local_mode(metadata: &std::fs::Metadata) -> Option<u32> {
     }
     #[cfg(not(unix))]
     {
-        let _ = metadata;
-        None
+        let write = if metadata.permissions().readonly() {
+            0
+        } else {
+            0o200
+        };
+        let exec = if metadata.is_dir() { 0o111 } else { 0 };
+        Some(0o444 | write | exec)
     }
 }
 
