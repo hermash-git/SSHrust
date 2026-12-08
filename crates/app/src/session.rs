@@ -152,6 +152,9 @@ pub(crate) fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
     }
 }
 
+// `sshrust_core::Error` dépasse 128 octets sous Windows (types réseau plus gros) : une seule
+// erreur par session, en fin de connexion, donc aucun coût mesurable à ne pas l'encapsuler.
+#[allow(clippy::result_large_err)]
 async fn run(
     id: TabId,
     connection: &Connection,

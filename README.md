@@ -23,7 +23,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 
 - **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
 - **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux, couleurs 256 et vraies couleurs, historique à la molette, sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
-- **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK`).
+- **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
 - **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
 - **SFTP** : deux volets local / distant (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
@@ -75,7 +75,7 @@ cargo run --release -p sshrust-app
 
 ## Fichiers
 
-Sous Linux, dans `~/.config/sshrust/` :
+Sous Linux dans `~/.config/sshrust/`, sous Windows dans `%APPDATA%\sshrust\config\`, sous macOS dans `~/Library/Application Support/` (dossier sshrust) :
 
 | Fichier | Contenu |
 |---|---|

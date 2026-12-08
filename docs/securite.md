@@ -97,7 +97,10 @@ l'ouverture, age refuse un coût supérieur d'un facteur 16 à celui de la machi
 ### Fichier
 
 `~/.config/sshrust/vault.age` (`SSHRUST_VAULT_FILE`), écrit de façon atomique (temporaire puis
-renommage), droits **0600**. Contenu déchiffré : TOML `version` + liste `host_id` / `secret`
+renommage), droits **0600**. Sous Windows (`%APPDATA%\sshrust\config\vault.age`), les bits
+Unix n'existent pas : le fichier hérite des droits du profil utilisateur (l'utilisateur,
+SYSTEM et les administrateurs seulement), ce qui équivaut à 0600 ; il reste de toute façon
+chiffré. Même chose pour `hosts.toml`. Contenu déchiffré : TOML `version` + liste `host_id` / `secret`
 (mots de passe et passphrases uniquement ; les clés privées restent dans leurs fichiers).
 Illisible dans un éditeur : vérifié par un test (ni secret, ni nom de champ, ni mot de passe
 maître dans les octets).
@@ -161,12 +164,13 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
 
 - Les clés privées **restent dans l'agent** : SSHRUST ne lit ni ne reçoit jamais la clé,
   l'agent signe le défi d'authentification. Aucun secret n'est demandé ni stocké.
-- Socket : `SSH_AUTH_SOCK` (ou un chemin explicite, utilisé par les tests). L'agent est
+- Unix : socket `SSH_AUTH_SOCK` (ou un chemin explicite, utilisé par les tests).
+- Windows : tube nommé de `SSH_AUTH_SOCK` s'il est défini, sinon le service « OpenSSH
+  Authentication Agent » (`\\.\pipe\openssh-ssh-agent`), sinon Pageant (PuTTY). L'agent est
   joint **avant** le serveur : agent absent ou vide = erreur claire, sans trafic réseau.
 - Chaque identité de l'agent est proposée jusqu'à acceptation (meilleur hachage RSA choisi
   si besoin). Attention : un agent chargé de nombreuses clés peut atteindre le
   `MaxAuthTries` du serveur, comme avec OpenSSH.
-- Unix uniquement pour l'instant (Pageant / OpenSSH Windows : plus tard).
 - La transmission de l'agent au serveur (*agent forwarding*) n'est **pas** activée.
 
 ## Secrets (état actuel)

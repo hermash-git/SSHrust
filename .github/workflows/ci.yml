@@ -1,9 +1,10 @@
-# Vérifications à chaque push / pull request : format, clippy, tests (sans Docker).
+# Vérifications à chaque push / pull request : format, clippy, tests (sans Docker), sur
+# Linux, Windows et macOS (le code propre à chaque système n'est compilé que sur lui).
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 
 permissions:
@@ -11,16 +12,23 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Dépendances système (fenêtre, clavier)
+      - name: Dépendances système (Linux)
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libfontconfig1-dev
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Les tests Docker sont marqués #[ignore] : ils ne tournent qu'en local.
       - run: cargo test --workspace

@@ -89,6 +89,9 @@ fn stream(
 
 type TransferFuture<'a> = Pin<Box<dyn Future<Output = sshrust_core::Result<u64>> + Send + 'a>>;
 
+// `sshrust_core::Error` dépasse 128 octets sous Windows (types réseau plus gros) : une seule
+// erreur par session, en fin de connexion, donc aucun coût mesurable à ne pas l'encapsuler.
+#[allow(clippy::result_large_err)]
 async fn run(
     id: TabId,
     connection: &Connection,

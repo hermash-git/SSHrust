@@ -30,7 +30,7 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 - Si une API est inconnue ou une version douteuse, le dire : les API d'iced, de russh et d'alacritty_terminal changent. Vérifier dans les sources installées (`~/.cargo/registry/src/...`) ou sur docs.rs avant d'écrire du code, ne pas deviner.
 - Avant toute crate : vérifier version, licence et maintenance (`cargo info`). Ne pas ajouter de dépendance sans l'annoncer en une phrase.
 - Chaque étape se termine par des tests ou une vérification manuelle lançable : donner la commande exacte et ce qu'il faut observer.
-- Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `push` ni de `reset --hard` sans demande.
+- Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `push` ni de `reset --hard` sans demande. Branche de travail : `dev` (suit `origin/dev`) ; on ne pousse plus directement sur `main`, qui ne reçoit `dev` que par fusion ou pull request demandée.
 - À chaque étape validée, mettre à jour `CLAUDE.md` (section « État actuel ») et `README.md`.
 - Dire honnêtement ce qui n'a pas pu être vérifié (par exemple une fenêtre graphique).
 

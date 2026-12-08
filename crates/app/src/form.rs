@@ -656,10 +656,7 @@ impl HostForm {
                 "La passphrase éventuelle est demandée à la connexion, ou lue dans le \
                  trousseau déverrouillé."
             }
-            AuthChoice::Agent => {
-                "Les clés de l'agent SSH (SSH_AUTH_SOCK) sont proposées une à une ; aucun \
-                 secret n'est demandé."
-            }
+            AuthChoice::Agent => AGENT_HINT,
         };
         if self.auth == AuthChoice::Key {
             col = col.push(
@@ -755,6 +752,15 @@ impl HostForm {
     }
 }
 
+/// Où l'agent SSH est cherché, selon le système.
+#[cfg(windows)]
+const AGENT_HINT: &str = "Les clés de l'agent SSH sont proposées une à une ; aucun secret n'est \
+     demandé. Agent cherché : SSH_AUTH_SOCK, puis le service « OpenSSH Authentication Agent », \
+     puis Pageant.";
+#[cfg(not(windows))]
+const AGENT_HINT: &str = "Les clés de l'agent SSH (SSH_AUTH_SOCK) sont proposées une à une ; \
+     aucun secret n'est demandé.";
+
 /// Largeur de la modale et hauteur fixe de sa zone de champs (stable d'une section à l'autre).
 const MODAL_WIDTH: f32 = 960.0;
 const BODY_HEIGHT: f32 = 540.0;
@@ -769,9 +775,9 @@ pub fn parse_tags(input: &str) -> Vec<String> {
         .collect()
 }
 
-/// Développe un `~` initial avec le dossier personnel.
+/// Développe un `~` initial avec le dossier personnel (`~/…`, ou `~\…` sous Windows).
 pub fn expand_home(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix("~/") {
+    match path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
         Some(rest) => home.join(rest),
         None if path == "~" => home.to_owned(),
         None => PathBuf::from(path),
@@ -950,5 +956,8 @@ mod tests {
         let home = Path::new("/home/u");
         assert_eq!(expand_home("~/.ssh/k", home), Path::new("/home/u/.ssh/k"));
         assert_eq!(expand_home("/abs/k", home), Path::new("/abs/k"));
+        // Saisie à la Windows : même résultat que `~/`.
+        assert_eq!(expand_home("~\\.ssh\\k", home), home.join(".ssh\\k"));
+        assert_eq!(expand_home("~", home), home);
     }
 }
