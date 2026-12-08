@@ -232,6 +232,70 @@ impl Theme {
     }
 }
 
+impl Theme {
+    /// Thème clair : mêmes tailles, rayons et espacements que le sombre ; couleurs choisies
+    /// pour un contraste WCAG AA (le sarcelle `#2DD4BF` serait illisible sur blanc).
+    pub fn light() -> Self {
+        let colors = Colors {
+            background: hex(0xF7F9FC),
+            surface: hex(0xFFFFFF),
+            surface_2: hex(0xEEF2F8),
+            border: hex(0xDDE3EE),
+            border_strong: hex(0xC9D2E1),
+            sidebar: hex(0xF0F3F9),
+            terminal: hex(0xFBFCFE),
+            modal_nav: hex(0xFFFFFF),
+
+            text: hex(0x0B0F17),
+            text_muted: hex(0x4A5670),
+            text_subtle: hex(0x7A869E),
+
+            primary: hex(0x0D7F73),
+            primary_tint: hex(0xD7F2EE),
+            on_primary: hex(0xFFFFFF),
+            accent: hex(0x0369A1),
+            accent_tint: hex(0xDCEFFB),
+            success: hex(0x15803D),
+            warning: hex(0xB45309),
+            warning_tint: hex(0xFDF0D9),
+            error: hex(0xB91C1C),
+            error_tint: hex(0xFCE4E4),
+            violet: hex(0x6D28D9),
+            violet_tint: hex(0xEDE5FB),
+        };
+        let normal = [
+            colors.text,
+            colors.error,
+            colors.success,
+            colors.warning,
+            colors.accent,
+            colors.violet,
+            colors.primary,
+            colors.border,
+        ];
+        let mut bright = normal;
+        bright[0] = colors.text_muted;
+        bright[7] = colors.background;
+        Self {
+            colors,
+            ansi: AnsiPalette {
+                foreground: colors.text,
+                background: colors.terminal,
+                normal,
+                bright,
+            },
+            ..Self::dark()
+        }
+    }
+
+    pub fn from_choice(choice: crate::settings::ThemeChoice) -> Self {
+        match choice {
+            crate::settings::ThemeChoice::Dark => Self::dark(),
+            crate::settings::ThemeChoice::Light => Self::light(),
+        }
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self::dark()
@@ -265,6 +329,51 @@ mod tests {
         assert_eq!(p.foreground, Rgb::new(0xE8, 0xEC, 0xF4));
         assert_eq!(p.ansi[1], Rgb::new(0xF8, 0x71, 0x71));
         assert_eq!(p.ansi[8], Rgb::new(0x5D, 0x6B, 0x85));
+    }
+
+    /// Rapport de contraste WCAG 2.1 entre deux couleurs opaques.
+    fn contrast(a: Color, b: Color) -> f32 {
+        let lum = |c: Color| {
+            let ch = |v: f32| {
+                if v <= 0.03928 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b)
+        };
+        let (la, lb) = (lum(a), lum(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn both_themes_meet_wcag_aa_for_text() {
+        for (name, t) in [("sombre", Theme::dark()), ("clair", Theme::light())] {
+            let c = t.colors;
+            let pairs = [
+                ("texte / fond", c.text, c.background, 4.5),
+                ("texte / surface", c.text, c.surface, 4.5),
+                ("atténué / surface", c.text_muted, c.surface, 4.5),
+                ("sur primaire / primaire", c.on_primary, c.primary, 4.5),
+                ("erreur / teinte erreur", c.error, c.error_tint, 4.5),
+                ("terminal", t.ansi.foreground, t.ansi.background, 4.5),
+                ("discret / surface", c.text_subtle, c.surface, 3.0),
+                ("primaire / fond", c.primary, c.background, 3.0),
+            ];
+            for (label, fg, bg, min) in pairs {
+                let ratio = contrast(fg, bg);
+                assert!(ratio >= min, "thème {name}, {label} : {ratio:.2} < {min}");
+            }
+        }
+    }
+
+    #[test]
+    fn light_theme_keeps_layout_tokens() {
+        let (d, l) = (Theme::dark(), Theme::light());
+        assert_eq!((d.text, d.radius, d.layout), (l.text, l.radius, l.layout));
+        assert_ne!(d.colors.background, l.colors.background);
+        assert_eq!(l.terminal_palette().background, Rgb::new(0xFB, 0xFC, 0xFE));
     }
 
     #[test]
