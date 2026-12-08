@@ -17,6 +17,14 @@ pub enum AuthChoice {
     Agent,
 }
 
+/// Section affichée dans la modale (navigation de gauche).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormSection {
+    General,
+    Auth,
+    HostKey,
+}
+
 /// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Probe {
@@ -53,6 +61,7 @@ pub enum FormMessage {
     Browsed(Option<PathBuf>),
     Group(String),
     Tags(String),
+    Section(FormSection),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -103,6 +112,7 @@ pub struct HostForm {
     last_connected: Option<u64>,
     pub probe: Probe,
     pub save_error: Option<String>,
+    pub section: FormSection,
     home: PathBuf,
     known_hosts: KnownHosts,
 }
@@ -124,6 +134,7 @@ impl HostForm {
             last_connected: None,
             probe: Probe::Idle,
             save_error: None,
+            section: FormSection::General,
             home,
             known_hosts,
         }
@@ -150,6 +161,7 @@ impl HostForm {
             last_connected: host.last_connected,
             probe: Probe::Idle,
             save_error: None,
+            section: FormSection::General,
             home,
             known_hosts,
         }
@@ -224,13 +236,7 @@ impl HostForm {
             AuthChoice::Agent => HostAuth::Agent,
         };
         let group = Some(self.group.trim().to_owned()).filter(|g| !g.is_empty());
-        let tags = self
-            .tags
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_owned)
-            .collect();
+        let tags = parse_tags(&self.tags);
         Some(Host {
             id: self.editing.unwrap_or(0),
             name: self.name.trim().to_owned(),
@@ -331,7 +337,10 @@ impl HostForm {
             FormMessage::Browsed(None) => {}
             FormMessage::Group(v) => self.group = v,
             FormMessage::Tags(v) => self.tags = v,
+            FormMessage::Section(section) => self.section = section,
             FormMessage::Test => {
+                // Le résultat du test s'affiche dans la section « Clé du serveur ».
+                self.section = FormSection::HostKey;
                 let (Some(port), Some(address)) = (
                     self.port_value(),
                     Some(self.address.trim().to_owned()).filter(|a| !a.is_empty()),
@@ -374,164 +383,305 @@ impl HostForm {
         FormAction::None
     }
 
+    /// Modale « Nouvel hôte » / « Modifier l'hôte » : en-tête, sections à gauche, champs,
+    /// pied avec test, annulation et enregistrement.
     pub fn view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
         let c = t.colors;
         let errors = self.errors();
-        let field = |label: &'a str,
-                     placeholder: &'a str,
-                     value: &'a str,
-                     error: Option<&'static str>,
-                     on_input: fn(String) -> FormMessage| {
-            let mut col = column![
-                text(label).size(t.text.sm).color(c.text_muted),
-                ui::text_field(t, placeholder, value, error.is_some(), on_input),
-            ]
-            .spacing(t.spacing.x(0.75));
-            if let Some(error) = error {
-                col = col.push(text(error).size(t.text.sm).color(c.error));
-            }
-            col
-        };
 
-        let segment = |label: &'a str, choice: AuthChoice, enabled: bool| {
-            let message = enabled.then_some(FormMessage::Auth(choice));
-            if self.auth == choice {
-                ui::primary_button(t, label, message)
-            } else {
-                ui::ghost_button(t, label, message)
-            }
-        };
-        let mut auth = column![
-            text("Authentification").size(t.text.sm).color(c.text_muted),
+        let header = container(
             row![
-                segment("Mot de passe", AuthChoice::Password, true),
-                segment("Clé privée", AuthChoice::Key, true),
-                segment("Agent SSH", AuthChoice::Agent, true),
-            ]
-            .spacing(t.spacing.x(1.0)),
-        ]
-        .spacing(t.spacing.x(0.75));
-        if self.auth == AuthChoice::Key {
-            auth = auth.push(
-                row![
-                    container(field(
-                        "Clé privée",
-                        "~/.ssh/id_ed25519",
-                        &self.key_path,
-                        errors.key_path,
-                        FormMessage::KeyPath,
-                    ))
-                    .width(Length::Fill),
-                    ui::ghost_button(t, "Parcourir…", Some(FormMessage::Browse)),
+                column![
+                    text(if self.is_editing() {
+                        "Modifier l'hôte"
+                    } else {
+                        "Nouvel hôte"
+                    })
+                    .size(t.text.h3)
+                    .color(c.text),
+                    text(
+                        "Les mots de passe et passphrases sont chiffrés dans le trousseau, \
+                         jamais en clair."
+                    )
+                    .size(t.text.md)
+                    .color(c.text_muted),
                 ]
-                .spacing(t.spacing.x(1.0))
-                .align_y(Alignment::Center),
-            );
-        } else if let Some(error) = errors.key_path {
-            auth = auth.push(text(error).size(t.text.sm).color(c.error));
-        }
+                .spacing(t.spacing.x(0.75))
+                .width(Length::Fill),
+                ui::ghost_button(t, "×", Some(FormMessage::Cancel)),
+            ]
+            .align_y(Alignment::Start),
+        )
+        .padding([t.spacing.x(3.0), t.spacing.x(4.0)]);
+
+        let general_errors = errors.name.is_some()
+            || errors.address.is_some()
+            || errors.port.is_some()
+            || errors.user.is_some();
+        let badge = |bad: bool| bad.then(|| "à corriger".to_owned());
+        let nav = container(
+            column![
+                ui::nav_item(
+                    t,
+                    "Général",
+                    badge(general_errors),
+                    self.section == FormSection::General,
+                    FormMessage::Section(FormSection::General),
+                ),
+                ui::nav_item(
+                    t,
+                    "Authentification",
+                    badge(errors.key_path.is_some()),
+                    self.section == FormSection::Auth,
+                    FormMessage::Section(FormSection::Auth),
+                ),
+                ui::nav_item(
+                    t,
+                    "Clé du serveur",
+                    None,
+                    self.section == FormSection::HostKey,
+                    FormMessage::Section(FormSection::HostKey),
+                ),
+            ]
+            .spacing(t.spacing.x(0.5)),
+        )
+        .width(200)
+        .height(Length::Fill)
+        .padding(t.spacing.x(1.5))
+        .style(move |_| ui::surface(c.surface, None));
+
+        let body: Element<'a, FormMessage> = match self.section {
+            FormSection::General => self.general_view(t, &errors),
+            FormSection::Auth => self.auth_view(t, &errors),
+            FormSection::HostKey => column![
+                text("Clé du serveur").size(t.text.xl).color(c.text),
+                self.fingerprint_view(t),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+        };
+        let body = row![
+            nav,
+            scrollable(container(body).padding([t.spacing.x(3.0), t.spacing.x(4.0)]))
+                .width(Length::Fill)
+                .height(Length::Fill),
+        ]
+        .height(BODY_HEIGHT);
 
         let can_test = errors.address.is_none() && errors.port.is_none();
         let test_button = if self.probe == Probe::Running {
-            ui::ghost_button(t, "Test en cours…", None)
+            ui::link_button(t, "Test en cours…", None)
         } else {
-            ui::ghost_button(
+            ui::link_button(
                 t,
                 "Tester la connexion",
                 can_test.then_some(FormMessage::Test),
             )
         };
-
         let mut footer = row![
+            // Aligné sur la colonne des champs (navigation de 200 px + marge).
+            Space::new().width(200.0 - t.spacing.x(3.0) + t.spacing.x(4.0)),
             test_button,
             Space::new().width(Length::Fill),
-            ui::ghost_button(t, "Annuler", Some(FormMessage::Cancel)),
-            ui::primary_button(
-                t,
-                "Enregistrer",
-                errors.is_empty().then_some(FormMessage::Save)
-            ),
         ]
         .spacing(t.spacing.x(1.0))
         .align_y(Alignment::Center);
         if let Some(error) = &self.save_error {
             footer = footer.push(text(error).size(t.text.sm).color(c.error));
         }
+        footer = footer
+            .push(ui::secondary_button(
+                t,
+                "Annuler",
+                Some(FormMessage::Cancel),
+            ))
+            .push(ui::primary_button(
+                t,
+                if self.is_editing() {
+                    "Enregistrer"
+                } else {
+                    "Créer"
+                },
+                errors.is_empty().then_some(FormMessage::Save),
+            ));
+        let footer = container(footer).padding([t.spacing.x(2.0), t.spacing.x(3.0)]);
 
-        let content = column![
-            text(if self.is_editing() {
-                "Modifier l'hôte"
-            } else {
-                "Nouvel hôte"
+        let divider = || {
+            container(Space::new())
+                .width(Length::Fill)
+                .height(1)
+                .style(move |_| ui::surface(c.border, None))
+        };
+        container(column![header, divider(), body, divider(), footer])
+            .width(MODAL_WIDTH)
+            .clip(true)
+            .style(move |_| {
+                let mut style = ui::modal(t);
+                style.background = Some(iced::Background::Color(c.modal_nav));
+                style
             })
-            .size(t.text.h2)
-            .color(c.text),
-            field(
-                "Nom",
-                "Serveur web",
-                &self.name,
-                errors.name,
-                FormMessage::Name
-            ),
+            .into()
+    }
+
+    fn field<'a>(
+        &self,
+        t: &'a Theme,
+        label: &'a str,
+        placeholder: &'a str,
+        value: &'a str,
+        error: Option<&'static str>,
+        on_input: fn(String) -> FormMessage,
+    ) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let mut col = column![
+            text(label).size(t.text.md).color(c.text_muted),
+            ui::text_field(t, placeholder, value, error.is_some(), on_input),
+        ]
+        .spacing(t.spacing.x(0.75));
+        if let Some(error) = error {
+            col = col.push(text(error).size(t.text.sm).color(c.error));
+        }
+        col.width(Length::Fill).into()
+    }
+
+    fn general_view<'a>(&'a self, t: &'a Theme, errors: &Errors) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let gap = t.spacing.x(3.0);
+        let mut tags = row![].spacing(t.spacing.x(0.75));
+        for tag in parse_tags(&self.tags) {
+            tags = tags.push(ui::tag_chip(t, &tag));
+        }
+        column![
             row![
-                container(field(
-                    "Adresse",
-                    "exemple.com ou 192.168.1.10",
-                    &self.address,
-                    errors.address,
-                    FormMessage::Address,
-                ))
-                .width(Length::Fill),
-                container(field(
-                    "Port",
-                    "22",
-                    &self.port,
-                    errors.port,
-                    FormMessage::Port
-                ))
-                .width(120),
-            ]
-            .spacing(t.spacing.x(2.0)),
-            field(
-                "Utilisateur",
-                "root",
-                &self.user,
-                errors.user,
-                FormMessage::User
-            ),
-            auth,
-            row![
-                container(field(
+                self.field(
+                    t,
+                    "Nom",
+                    "Serveur web",
+                    &self.name,
+                    errors.name,
+                    FormMessage::Name
+                ),
+                self.field(
+                    t,
                     "Groupe",
                     "Production",
                     &self.group,
                     None,
                     FormMessage::Group
-                ))
-                .width(Length::Fill),
-                container(field(
-                    "Tags",
-                    "web, debian (séparés par des virgules)",
-                    &self.tags,
-                    None,
-                    FormMessage::Tags,
-                ))
+                ),
+            ]
+            .spacing(gap),
+            row![
+                self.field(
+                    t,
+                    "Adresse (hôte, IP ou alias)",
+                    "exemple.com ou 192.168.1.10",
+                    &self.address,
+                    errors.address,
+                    FormMessage::Address,
+                ),
+                row![
+                    container(self.field(
+                        t,
+                        "Port",
+                        "22",
+                        &self.port,
+                        errors.port,
+                        FormMessage::Port
+                    ))
+                    .width(96),
+                    self.field(
+                        t,
+                        "Utilisateur",
+                        "root",
+                        &self.user,
+                        errors.user,
+                        FormMessage::User
+                    ),
+                ]
+                .spacing(t.spacing.x(3.0))
                 .width(Length::Fill),
             ]
-            .spacing(t.spacing.x(2.0)),
-            self.fingerprint_view(t),
-            footer,
+            .spacing(gap),
+            row![
+                column![
+                    self.field(
+                        t,
+                        "Tags",
+                        "prod, api (séparés par des virgules)",
+                        &self.tags,
+                        None,
+                        FormMessage::Tags,
+                    ),
+                    tags,
+                ]
+                .spacing(t.spacing.x(1.0))
+                .width(Length::Fill),
+                Space::new().width(Length::Fill),
+            ]
+            .spacing(gap),
+            text(
+                "Les étiquettes « prod », « dev », « staging »… prennent une couleur sur la \
+                 carte de l'hôte."
+            )
+            .size(t.text.sm)
+            .color(c.text_subtle),
         ]
         .spacing(t.spacing.x(2.5))
-        .max_width(640);
-
-        scrollable(
-            container(content)
-                .center_x(Length::Fill)
-                .padding(t.spacing.x(4.0)),
-        )
-        .height(Length::Fill)
         .into()
+    }
+
+    fn auth_view<'a>(&'a self, t: &'a Theme, errors: &Errors) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let mut col = column![
+            text("Authentification").size(t.text.xl).color(c.text),
+            ui::segmented(
+                t,
+                &[
+                    (AuthChoice::Password, "Mot de passe"),
+                    (AuthChoice::Key, "Clé SSH"),
+                    (AuthChoice::Agent, "Agent SSH"),
+                ],
+                self.auth,
+                FormMessage::Auth,
+            ),
+        ]
+        .spacing(t.spacing.x(2.5));
+        let hint = match self.auth {
+            AuthChoice::Password => {
+                "Le mot de passe est demandé à la connexion, ou lu dans le trousseau \
+                 déverrouillé. Il n'est jamais écrit dans la liste des hôtes."
+            }
+            AuthChoice::Key => {
+                "La passphrase éventuelle est demandée à la connexion, ou lue dans le \
+                 trousseau déverrouillé."
+            }
+            AuthChoice::Agent => {
+                "Les clés de l'agent SSH (SSH_AUTH_SOCK) sont proposées une à une ; aucun \
+                 secret n'est demandé."
+            }
+        };
+        if self.auth == AuthChoice::Key {
+            col = col.push(
+                row![
+                    self.field(
+                        t,
+                        "Clé privée",
+                        "~/.ssh/id_ed25519",
+                        &self.key_path,
+                        errors.key_path,
+                        FormMessage::KeyPath,
+                    ),
+                    ui::secondary_button(t, "Parcourir…", Some(FormMessage::Browse)),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::End),
+            );
+        } else if let Some(error) = errors.key_path {
+            col = col.push(text(error).size(t.text.sm).color(c.error));
+        }
+        col.push(text(hint).size(t.text.md).color(c.text_muted))
+            .into()
     }
 
     fn fingerprint_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
@@ -603,6 +753,20 @@ impl HostForm {
             .style(move |_| ui::surface(c.surface, border))
             .into()
     }
+}
+
+/// Largeur de la modale et hauteur fixe de sa zone de champs (stable d'une section à l'autre).
+const MODAL_WIDTH: f32 = 960.0;
+const BODY_HEIGHT: f32 = 540.0;
+
+/// Étiquettes saisies « prod, api » → `["prod", "api"]` (vides ignorées).
+pub fn parse_tags(input: &str) -> Vec<String> {
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Développe un `~` initial avec le dossier personnel.
@@ -680,6 +844,22 @@ mod tests {
         f.auth = AuthChoice::Agent;
         assert!(f.errors().is_empty(), "agent : aucun chemin de clé requis");
         assert_eq!(f.to_host().unwrap().auth, HostAuth::Agent);
+    }
+
+    #[test]
+    fn testing_shows_the_host_key_section() {
+        let mut f = form();
+        assert_eq!(f.section, FormSection::General);
+        let _ = f.update(FormMessage::Section(FormSection::Auth));
+        assert_eq!(f.section, FormSection::Auth);
+        let _ = f.update(FormMessage::Test);
+        assert_eq!(f.section, FormSection::HostKey);
+    }
+
+    #[test]
+    fn tags_are_split_on_commas() {
+        assert_eq!(parse_tags(" prod, ,api ,"), ["prod", "api"]);
+        assert!(parse_tags("").is_empty());
     }
 
     #[test]

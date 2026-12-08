@@ -19,7 +19,6 @@ impl App {
             ui::section_label(t, "Espace"),
             ui::nav_item(
                 t,
-                ">_",
                 "Terminal",
                 count(self.tabs.len()),
                 page == Page::Terminal,
@@ -27,7 +26,6 @@ impl App {
             ),
             ui::nav_item(
                 t,
-                "☰",
                 "Hôtes",
                 count(hosts),
                 page == Page::Hosts,
@@ -35,7 +33,6 @@ impl App {
             ),
             ui::nav_item(
                 t,
-                "⇅",
                 "Fichiers SFTP",
                 count(self.sftp_tabs.len()),
                 page == Page::Sftp,
@@ -54,7 +51,6 @@ impl App {
         if self.paths.is_some() {
             security = security.push(ui::nav_item(
                 t,
-                "⚿",
                 "Trousseau",
                 Some(action.to_owned()),
                 false,
@@ -69,7 +65,6 @@ impl App {
             Space::new().height(Length::Fill),
             ui::nav_item(
                 t,
-                "⚙",
                 "Réglages",
                 None,
                 page == Page::Settings,

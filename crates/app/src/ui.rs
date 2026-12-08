@@ -545,10 +545,10 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(
         .into()
 }
 
-/// Entrée de la barre latérale : icône (glyphe), libellé, compteur facultatif.
+/// Entrée de navigation (barre latérale, sections d'une modale) : libellé, compteur
+/// facultatif.
 pub fn nav_item<'a, M: Clone + 'a>(
     t: &Theme,
-    icon: &'a str,
     label: &'a str,
     badge: Option<String>,
     active: bool,
@@ -558,7 +558,6 @@ pub fn nav_item<'a, M: Clone + 'a>(
     let radius = t.radius.sm;
     let fg = if active { c.primary } else { c.text_muted };
     let mut content = row![
-        container(text(icon).size(t.text.base).color(fg)).width(18),
         text(label)
             .size(t.text.base)
             .color(if active { c.primary } else { c.text }),

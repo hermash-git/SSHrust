@@ -56,13 +56,28 @@ impl App {
     }
 
     pub(crate) fn home_view(&self) -> Element<'_, Message> {
-        match &self.form {
-            Some(form) => container(form.view(&self.theme).map(Message::Form))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
-            None => self.host_list(),
-        }
+        self.host_list()
+    }
+
+    /// Formulaire d'hôte en modale au-dessus de toute la fenêtre, sur un voile.
+    pub(crate) fn form_overlay<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
+        let Some(form) = &self.form else {
+            return base;
+        };
+        let veil = Color {
+            a: 0.8,
+            ..self.theme.colors.veil
+        };
+        stack![
+            base,
+            opaque(
+                container(form.view(&self.theme).map(Message::Form))
+                    .center(Length::Fill)
+                    .padding(self.theme.spacing.x(3.0))
+                    .style(move |_| ui::surface(veil, None))
+            ),
+        ]
+        .into()
     }
 
     fn host_status(&self, id: u64) -> Status {

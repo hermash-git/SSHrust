@@ -1319,7 +1319,7 @@ impl App {
             .width(1)
             .height(Length::Fill)
             .style(move |_| ui::surface(c.border, None));
-        let base: Element<'_, Message> = row![self.sidebar(), divider, main].into();
+        let base = self.form_overlay(row![self.sidebar(), divider, main].into());
         let base = match &self.modal {
             Some(modal) => self.modal_view(base, modal),
             None => base,
