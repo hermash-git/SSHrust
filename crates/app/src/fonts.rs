@@ -12,6 +12,20 @@ const UI_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Inter-Medium.ttf");
 const UI_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 const UI_BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
 
+/// Icône de la fenêtre (générée par `cargo run -p sshrust-app --example icon`).
+const ICON_PNG: &[u8] = include_bytes!("../assets/icons/64x64.png");
+
+/// Icône de la fenêtre, décodée depuis le PNG embarqué (`None` si illisible).
+pub fn window_icon() -> Option<iced::window::Icon> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(ICON_PNG))
+        .read_info()
+        .ok()?;
+    let mut rgba = vec![0; decoder.output_buffer_size()?];
+    let info = decoder.next_frame(&mut rgba).ok()?;
+    rgba.truncate(info.buffer_size());
+    iced::window::icon::from_rgba(rgba, info.width, info.height).ok()
+}
+
 /// Police du terminal (les graisses et l'italique sont choisis par le widget).
 pub const MONO: Font = Font::with_name("JetBrains Mono");
 /// Police de l'interface.
@@ -127,6 +141,11 @@ mod tests {
         assert!(measure_family("Police Qui N'Existe Pas 123", 14.0).is_none());
         assert_eq!(font_for(crate::settings::DEFAULT_FONT), MONO);
         assert_eq!(font_for("Fira Code"), font_for("Fira Code"));
+    }
+
+    #[test]
+    fn window_icon_decodes() {
+        assert!(window_icon().is_some());
     }
 
     #[test]

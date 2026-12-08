@@ -17,6 +17,10 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .title(App::title)
         .theme(App::iced_theme)
-        .window_size(WINDOW)
+        .window(iced::window::Settings {
+            size: WINDOW,
+            icon: fonts::window_icon(),
+            ..iced::window::Settings::default()
+        })
         .run()
 }
