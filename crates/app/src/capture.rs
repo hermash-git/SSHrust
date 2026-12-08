@@ -40,7 +40,15 @@ pub fn requested_dir() -> Option<PathBuf> {
 const DEMO_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPkAnffpA+KhYd6Qd0ONW1c6iXpSnnjRK+KzSXf6szJW";
 
-fn demo_host(id: u64, name: &str, user: &str, address: &str, group: &str, ago: u64) -> Host {
+fn demo_host(
+    id: u64,
+    name: &str,
+    user: &str,
+    address: &str,
+    group: &str,
+    tags: &[&str],
+    ago: u64,
+) -> Host {
     Host {
         id,
         name: name.into(),
@@ -49,7 +57,7 @@ fn demo_host(id: u64, name: &str, user: &str, address: &str, group: &str, ago: u
         user: user.into(),
         auth: HostAuth::Agent,
         group: Some(group.into()),
-        tags: Vec::new(),
+        tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         fingerprint: None,
         last_connected: (ago > 0).then(|| now_secs().saturating_sub(ago)),
     }
@@ -105,23 +113,57 @@ impl App {
         let mut app = Self::with(Some(paths.clone()), Settings::default(), None);
         let mut store = HostStore::load(&paths.hosts_file).ok()?;
         for host in [
-            demo_host(1, "web-01", "deploy", "203.0.113.10", "Production", 420),
-            demo_host(2, "web-02", "deploy", "203.0.113.11", "Production", 86_400),
+            demo_host(
+                1,
+                "web-01",
+                "deploy",
+                "203.0.113.10",
+                "Production",
+                &["prod"],
+                420,
+            ),
+            demo_host(
+                2,
+                "web-02",
+                "deploy",
+                "203.0.113.11",
+                "Production",
+                &["prod"],
+                86_400,
+            ),
             demo_host(
                 3,
                 "base-de-données",
                 "postgres",
                 "198.51.100.20",
                 "Production",
+                &["prod", "bdd"],
                 3 * 86_400,
             ),
-            demo_host(4, "sauvegarde", "backup", "198.51.100.40", "Interne", 0),
-            demo_host(5, "intégration", "ci", "192.0.2.15", "Interne", 7_200),
+            demo_host(
+                4,
+                "sauvegarde",
+                "backup",
+                "198.51.100.40",
+                "Interne",
+                &["maison"],
+                0,
+            ),
+            demo_host(
+                5,
+                "intégration",
+                "ci",
+                "192.0.2.15",
+                "Interne",
+                &["dev"],
+                7_200,
+            ),
         ] {
             store.upsert(host);
         }
         app.store = Ok(store);
         app.selected = Some(1);
+        app.ssh_config_new = 4;
 
         let connection = Connection {
             host_id: 1,

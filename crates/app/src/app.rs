@@ -135,6 +135,10 @@ pub struct App {
     pub(crate) store: Result<HostStore, String>,
     pub(crate) selected: Option<u64>,
     pub(crate) collapsed: HashSet<String>,
+    /// Filtre « En ligne » de la page Hôtes.
+    pub(crate) online_only: bool,
+    /// Hôtes de `~/.ssh/config` absents de la liste (bandeau d'import).
+    pub(crate) ssh_config_new: usize,
     /// Hôte dont le menu contextuel est ouvert.
     pub(crate) menu: Option<u64>,
     pub(crate) form: Option<HostForm>,
@@ -185,6 +189,8 @@ pub enum Message {
     ConfirmDelete,
     ImportSshConfig,
     ToggleGroup(String),
+    OnlineOnly(bool),
+    ClearFilters,
     DismissNotice,
     Form(FormMessage),
     // Modale de secret
@@ -225,7 +231,9 @@ impl App {
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
-        Self::with(paths, settings, settings_path)
+        let mut app = Self::with(paths, settings, settings_path);
+        app.count_ssh_config_hosts();
+        app
     }
 
     /// Construction à partir de chemins et de réglages donnés (application normale, ou
@@ -265,6 +273,8 @@ impl App {
             store,
             selected: None,
             collapsed: HashSet::new(),
+            online_only: false,
+            ssh_config_new: 0,
             menu: None,
             form: None,
             modal: None,
@@ -936,6 +946,11 @@ impl App {
                 }
             }
             Message::ImportSshConfig => self.import_ssh_config(),
+            Message::OnlineOnly(value) => self.online_only = value,
+            Message::ClearFilters => {
+                self.online_only = false;
+                self.search.clear();
+            }
             Message::ToggleGroup(group) => {
                 if !self.collapsed.remove(&group) {
                     self.collapsed.insert(group);
@@ -1062,6 +1077,26 @@ impl App {
         Task::none()
     }
 
+    /// Compte les hôtes de `~/.ssh/config` pas encore importés (bandeau de la page Hôtes).
+    /// Silencieux : sans fichier, ou fichier illisible, aucun bandeau.
+    pub(crate) fn count_ssh_config_hosts(&mut self) {
+        let (Some(paths), Ok(store)) = (&self.paths, &self.store) else {
+            return;
+        };
+        self.ssh_config_new = sshrust_core::import_ssh_config(
+            &paths.ssh_config,
+            &paths.home,
+            &storage::default_user(),
+        )
+        .map(|hosts| {
+            hosts
+                .iter()
+                .filter(|h| !store.hosts().iter().any(|known| known.name == h.name))
+                .count()
+        })
+        .unwrap_or(0);
+    }
+
     fn import_ssh_config(&mut self) {
         let Some(paths) = self.paths.clone() else {
             return;
@@ -1086,6 +1121,7 @@ impl App {
         };
         let found = hosts.len();
         let added = store.import(hosts);
+        self.ssh_config_new = 0;
         match self.save_store() {
             Ok(()) => self.info(format!(
                 "{added} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \

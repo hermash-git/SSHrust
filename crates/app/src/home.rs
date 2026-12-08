@@ -1,10 +1,12 @@
 //! Accueil : liste des hôtes (écran 1 de `docs/ecrans.md`) et modales.
 
+use std::collections::HashSet;
+
 use iced::widget::{
-    Space, checkbox, column, container, mouse_area, opaque, row, scrollable, stack, text,
+    Space, button, checkbox, column, container, mouse_area, opaque, row, scrollable, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
-use sshrust_core::Host;
+use sshrust_core::{Host, HostAuth};
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
 use crate::locking::VaultMessage;
@@ -14,6 +16,10 @@ use crate::{fonts, storage};
 
 /// Nom affiché pour les hôtes sans groupe.
 const NO_GROUP: &str = "Sans groupe";
+/// Cartes d'hôtes par rangée.
+const COLUMNS: usize = 3;
+/// Hauteur fixe d'une carte (cartes alignées même sans étiquette).
+const CARD_HEIGHT: f32 = 136.0;
 
 impl App {
     /// Hôtes filtrés par la recherche, triés par groupe (« Sans groupe » en dernier) puis nom.
@@ -25,6 +31,7 @@ impl App {
             .hosts()
             .iter()
             .filter(|h| h.matches(&self.search))
+            .filter(|h| !self.online_only || self.host_online(h.id))
             .collect();
         hosts.sort_by_key(|h| {
             (
@@ -49,101 +56,13 @@ impl App {
     }
 
     pub(crate) fn home_view(&self) -> Element<'_, Message> {
-        let c = self.theme.colors;
-        let main: Element<'_, Message> = match &self.form {
-            Some(form) => form.view(&self.theme).map(Message::Form),
-            None => self.host_list(),
-        };
-        row![
-            self.host_tree(),
-            container(main)
+        match &self.form {
+            Some(form) => container(form.view(&self.theme).map(Message::Form))
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .style(move |_| ui::surface(c.background, None)),
-        ]
-        .height(Length::Fill)
-        .into()
-    }
-
-    fn host_tree(&self) -> Element<'_, Message> {
-        let t = &self.theme;
-        let c = t.colors;
-        let mut tree = column![].spacing(t.spacing.x(0.5));
-        for (group, hosts) in self.grouped_hosts() {
-            let collapsed = self.collapsed.contains(&group);
-            let header = format!(
-                "{} {}  ({})",
-                if collapsed { "▸" } else { "▾" },
-                group,
-                hosts.len()
-            );
-            tree = tree.push(
-                mouse_area(
-                    container(text(header).size(t.text.sm).color(c.text_muted))
-                        .padding([t.spacing.x(0.5), 0.0])
-                        .width(Length::Fill),
-                )
-                .on_press(Message::ToggleGroup(group.clone()))
-                .interaction(iced::mouse::Interaction::Pointer),
-            );
-            if collapsed {
-                continue;
-            }
-            for host in hosts {
-                let selected = self.selected == Some(host.id);
-                let radius = t.radius.sm;
-                tree = tree.push(
-                    mouse_area(
-                        container(
-                            row![
-                                ui::status_dot(t, self.host_status(host.id)),
-                                text(host.name.as_str()).size(t.text.md).color(if selected {
-                                    c.text
-                                } else {
-                                    c.text_muted
-                                }),
-                            ]
-                            .spacing(t.spacing.x(1.0))
-                            .align_y(Alignment::Center),
-                        )
-                        .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
-                        .width(Length::Fill)
-                        .style(move |_| container::Style {
-                            background: selected.then_some(Background::Color(c.surface_2)),
-                            border: Border {
-                                radius: radius.into(),
-                                ..Border::default()
-                            },
-                            ..container::Style::default()
-                        }),
-                    )
-                    .on_press(Message::SelectHost(host.id))
-                    .on_double_click(Message::OpenHost(host.id))
-                    .on_right_press(Message::HostMenu(host.id)),
-                );
-            }
+                .into(),
+            None => self.host_list(),
         }
-
-        let can_edit = self.store.is_ok();
-        container(
-            column![
-                ui::search_input(t, "Rechercher un hôte", &self.search, Message::Search),
-                text("GROUPES").size(t.text.xs).color(c.text_subtle),
-                scrollable(tree).height(Length::Fill),
-                ui::ghost_button(
-                    t,
-                    "Importer ~/.ssh/config",
-                    can_edit.then_some(Message::ImportSshConfig)
-                ),
-                ui::primary_button(t, "+ Nouvel hôte", can_edit.then_some(Message::NewHost)),
-            ]
-            .spacing(t.spacing.x(2.0)),
-        )
-        .width(t.layout.sidebar_width)
-        .height(Length::Fill)
-        .padding(t.spacing.x(2.0))
-        .style(move |_| ui::surface(c.sidebar, Some(c.border)))
-        .into()
     }
 
     fn host_status(&self, id: u64) -> Status {
@@ -154,11 +73,62 @@ impl App {
         }
     }
 
+    /// « 6 hôtes · 3 groupes · 2 en ligne maintenant ».
+    fn hosts_summary(&self) -> String {
+        let Ok(store) = &self.store else {
+            return String::new();
+        };
+        let hosts = store.hosts();
+        let groups: HashSet<&str> = hosts.iter().filter_map(|h| h.group.as_deref()).collect();
+        let online = hosts.iter().filter(|h| self.host_online(h.id)).count();
+        let plural =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n > 1 { many } else { one });
+        format!(
+            "{} · {} · {} maintenant",
+            plural(hosts.len(), "hôte", "hôtes"),
+            plural(groups.len(), "groupe", "groupes"),
+            plural(online, "en ligne", "en ligne"),
+        )
+    }
+
     fn host_list(&self) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let mut page = column![].spacing(t.spacing.x(2.0));
+        let can_edit = self.store.is_ok();
+        let header = row![
+            column![
+                text("Hôtes").size(t.text.h1).color(c.text),
+                text(self.hosts_summary())
+                    .size(t.text.md)
+                    .color(c.text_muted),
+            ]
+            .spacing(t.spacing.x(0.5)),
+            Space::new().width(Length::Fill),
+            ui::secondary_button(
+                t,
+                "Importer ~/.ssh/config",
+                can_edit.then_some(Message::ImportSshConfig)
+            ),
+            ui::primary_button(t, "+ Nouvel hôte", can_edit.then_some(Message::NewHost)),
+        ]
+        .spacing(t.spacing.x(1.5))
+        .align_y(Alignment::Center);
 
+        let filters = row![
+            container(ui::search_input(
+                t,
+                "Rechercher un hôte, un tag, une adresse…",
+                &self.search,
+                Message::Search
+            ))
+            .width(360),
+            self.filter_chip("Tous", !self.online_only, Message::OnlineOnly(false)),
+            self.filter_chip("En ligne", self.online_only, Message::OnlineOnly(true)),
+        ]
+        .spacing(t.spacing.x(1.5))
+        .align_y(Alignment::Center);
+
+        let mut page = column![header, filters].spacing(t.spacing.x(3.0));
         if let Err(error) = &self.store {
             page = page.push(self.banner(
                 format!("Liste d'hôtes illisible, rien ne sera écrit : {error}"),
@@ -171,7 +141,6 @@ impl App {
         }
 
         let total = self.store.as_ref().map_or(0, |s| s.hosts().len());
-        let visible = self.visible_hosts();
         let content: Element<'_, Message> = if total == 0 {
             ui::empty_state(
                 t,
@@ -181,83 +150,202 @@ impl App {
                     ui::primary_button(
                         t,
                         "Ajouter votre premier hôte",
-                        self.store.is_ok().then_some(Message::NewHost)
+                        can_edit.then_some(Message::NewHost)
                     ),
-                    ui::ghost_button(
+                    ui::secondary_button(
                         t,
                         "Importer ~/.ssh/config",
-                        self.store.is_ok().then_some(Message::ImportSshConfig)
+                        can_edit.then_some(Message::ImportSshConfig)
                     ),
                 ]
                 .spacing(t.spacing.x(1.0))
                 .into(),
             )
-        } else if visible.is_empty() {
+        } else if self.visible_hosts().is_empty() {
             ui::empty_state(
                 t,
                 "Aucun résultat",
-                "Aucun hôte ne correspond à cette recherche (nom ou adresse).",
-                ui::ghost_button(
-                    t,
-                    "Effacer la recherche",
-                    Some(Message::Search(String::new())),
-                ),
+                "Aucun hôte ne correspond à cette recherche ou à ce filtre.",
+                ui::secondary_button(t, "Tout afficher", Some(Message::ClearFilters)),
             )
         } else {
-            let mut list = column![].spacing(t.spacing.x(0.5));
-            for host in visible {
-                list = list.push(self.host_row(host));
-                if self.menu == Some(host.id) {
-                    list = list.push(self.host_menu(host));
-                }
+            let mut grid = column![].spacing(t.spacing.x(3.0));
+            let groups = self.grouped_hosts();
+            let count = groups.len();
+            for (index, (group, hosts)) in groups.into_iter().enumerate() {
+                grid = grid.push(self.group_section(group, hosts, index + 1 == count));
             }
-            scrollable(list).height(Length::Fill).into()
+            if self.ssh_config_new > 0 && can_edit {
+                grid = grid.push(self.import_banner());
+            }
+            scrollable(container(grid).padding(iced::Padding {
+                right: t.spacing.x(2.0),
+                ..iced::Padding::ZERO
+            }))
+            .height(Length::Fill)
+            .into()
         };
 
-        page = page.push(
-            row![
-                text("Hôtes").size(t.text.h3).color(c.text),
-                ui::caption(t, format!("{total}")),
-            ]
-            .spacing(t.spacing.x(1.0))
-            .align_y(Alignment::Center),
-        );
         container(page.push(content))
-            .padding(t.spacing.x(3.0))
+            .padding(iced::Padding {
+                top: t.spacing.x(3.5),
+                bottom: 0.0,
+                left: t.spacing.x(4.0),
+                right: t.spacing.x(2.0),
+            })
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     }
 
-    fn host_row<'a>(&'a self, host: &'a Host) -> Element<'a, Message> {
+    /// Filtre « pilule » : fond sarcelle teinté quand il est actif.
+    fn filter_chip<'a>(
+        &self,
+        label: &'a str,
+        active: bool,
+        on_press: Message,
+    ) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let radius = t.radius.md;
+        button(text(label).size(t.text.base))
+            .padding([t.spacing.x(1.0), t.spacing.x(2.0)])
+            .on_press(on_press)
+            .style(move |_, status| button::Style {
+                background: match (active, status) {
+                    (true, _) => Some(Background::Color(c.primary_tint)),
+                    (false, button::Status::Hovered | button::Status::Pressed) => {
+                        Some(Background::Color(c.surface))
+                    }
+                    _ => None,
+                },
+                text_color: if active { c.primary } else { c.text_muted },
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..button::Style::default()
+            })
+            .into()
+    }
+
+    /// Un groupe : titre cliquable (replier), cartes sur trois colonnes, menu contextuel
+    /// éventuel sous la rangée de l'hôte concerné.
+    fn group_section<'a>(
+        &'a self,
+        group: String,
+        hosts: Vec<&'a Host>,
+        last: bool,
+    ) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let collapsed = self.collapsed.contains(&group);
+        let title = format!(
+            "{}  ·  {}{}",
+            group.to_uppercase(),
+            hosts.len(),
+            if collapsed { "  ▸" } else { "" }
+        );
+        let header = mouse_area(text(title).size(t.text.sm).color(c.text_muted))
+            .on_press(Message::ToggleGroup(group))
+            .interaction(iced::mouse::Interaction::Pointer);
+        let mut section = column![header].spacing(t.spacing.x(1.5));
+        if collapsed {
+            return section.into();
+        }
+        // Le dernier groupe se termine par la carte « + Ajouter un hôte ».
+        let mut cards: Vec<Element<'a, Message>> = Vec::new();
+        let mut menus: Vec<Option<&'a Host>> = Vec::new();
+        for host in &hosts {
+            cards.push(self.host_card(host));
+            menus.push((self.menu == Some(host.id)).then_some(*host));
+        }
+        if last && self.store.is_ok() {
+            cards.push(self.add_card());
+            menus.push(None);
+        }
+        let mut cards = cards.into_iter();
+        let mut menus = menus.into_iter();
+        loop {
+            let line: Vec<Element<'a, Message>> = cards.by_ref().take(COLUMNS).collect();
+            if line.is_empty() {
+                break;
+            }
+            let menu = menus.by_ref().take(line.len()).flatten().next();
+            let mut grid_row = row![].spacing(t.spacing.x(2.5));
+            let filled = line.len();
+            for card in line {
+                grid_row = grid_row.push(container(card).width(Length::Fill));
+            }
+            for _ in filled..COLUMNS {
+                grid_row = grid_row.push(Space::new().width(Length::Fill));
+            }
+            section = section.push(grid_row);
+            if let Some(host) = menu {
+                section = section.push(self.host_menu(host));
+            }
+        }
+        section.into()
+    }
+
+    fn host_card<'a>(&'a self, host: &'a Host) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
         let selected = self.selected == Some(host.id);
-        let last = match host.last_connected {
-            Some(then) => storage::relative_time(storage::now_secs(), then),
-            None => "jamais connecté".into(),
+        let online = self.host_online(host.id);
+        let auth = match host.auth {
+            HostAuth::Password => "mot de passe",
+            HostAuth::Key { .. } => "clé SSH",
+            HostAuth::Agent => "agent SSH",
         };
-        let right = row![ui::caption(t, last)]
-            .spacing(t.spacing.x(1.5))
-            .align_y(Alignment::Center);
-        let radius = t.radius.md;
+        let (status, status_color) = match (online, host.last_connected) {
+            (true, _) => ("Session ouverte".to_owned(), c.success),
+            (false, Some(then)) => (
+                format!(
+                    "Connecté {}",
+                    storage::relative_time(storage::now_secs(), then)
+                ),
+                c.text_subtle,
+            ),
+            (false, None) => ("Jamais connecté".to_owned(), c.text_subtle),
+        };
+        let mut tags = row![].spacing(t.spacing.x(0.75));
+        for tag in &host.tags {
+            tags = tags.push(ui::tag_chip(t, tag));
+        }
+        let footer = row![
+            text(status).size(t.text.sm).color(status_color),
+            Space::new().width(Length::Fill),
+            ui::link_button(t, "Terminal", Some(Message::OpenHost(host.id))),
+            text("·").size(t.text.sm).color(c.text_subtle),
+            ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))),
+        ]
+        .spacing(t.spacing.x(0.75))
+        .align_y(Alignment::Center);
+        let radius = t.radius.lg;
         mouse_area(
             container(
-                row![
-                    ui::status_dot(t, self.host_status(host.id)),
-                    column![
-                        text(host.name.as_str()).size(t.text.base).color(c.text),
-                        ui::caption(t, host.label()),
+                column![
+                    row![
+                        ui::status_dot(t, self.host_status(host.id)),
+                        text(host.name.as_str())
+                            .size(t.text.xl)
+                            .font(ui::SEMIBOLD)
+                            .color(c.text),
                     ]
-                    .spacing(t.spacing.x(0.25)),
-                    Space::new().width(Length::Fill),
-                    right,
+                    .spacing(t.spacing.x(1.25))
+                    .align_y(Alignment::Center),
+                    text(format!("{} · {auth}", host.label()))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                    container(tags).height(22),
+                    footer,
                 ]
-                .spacing(t.spacing.x(1.5))
-                .align_y(Alignment::Center),
+                .spacing(t.spacing.x(1.25)),
             )
-            .padding([t.spacing.x(1.25), t.spacing.x(2.0)])
+            .padding([t.spacing.x(2.0), t.spacing.x(2.5)])
             .width(Length::Fill)
+            .height(CARD_HEIGHT)
             .style(move |_| container::Style {
                 background: Some(Background::Color(if selected {
                     c.surface_2
@@ -275,6 +363,80 @@ impl App {
         .on_press(Message::SelectHost(host.id))
         .on_double_click(Message::OpenHost(host.id))
         .on_right_press(Message::HostMenu(host.id))
+        .into()
+    }
+
+    /// Carte « + Ajouter un hôte ».
+    fn add_card(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let radius = t.radius.lg;
+        button(
+            container(
+                text("+ Ajouter un hôte")
+                    .size(t.text.base)
+                    .font(ui::SEMIBOLD),
+            )
+            .center(Length::Fill),
+        )
+        .width(Length::Fill)
+        .height(CARD_HEIGHT)
+        .on_press(Message::NewHost)
+        .style(move |_, status| button::Style {
+            background: Some(Background::Color(match status {
+                button::Status::Hovered | button::Status::Pressed => c.surface,
+                _ => c.background,
+            })),
+            text_color: c.primary,
+            border: Border {
+                color: c.border_strong,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..button::Style::default()
+        })
+        .into()
+    }
+
+    /// Bandeau « N hôtes détectés dans ~/.ssh/config ».
+    fn import_banner(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let count = self.ssh_config_new;
+        let title = if count > 1 {
+            format!("{count} hôtes détectés dans ~/.ssh/config")
+        } else {
+            "1 hôte détecté dans ~/.ssh/config".to_owned()
+        };
+        let radius = t.radius.lg;
+        container(
+            row![
+                column![
+                    text(title).size(t.text.lg).color(c.text),
+                    text(
+                        "Importez-les en un clic : adresse, port, utilisateur et clé sont \
+                         conservés."
+                    )
+                    .size(t.text.md)
+                    .color(c.text_muted),
+                ]
+                .spacing(t.spacing.x(0.5))
+                .width(Length::Fill),
+                ui::secondary_button(t, "Importer", Some(Message::ImportSshConfig)),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding([t.spacing.x(2.0), t.spacing.x(3.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.surface)),
+            border: Border {
+                color: c.border,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
         .into()
     }
 
