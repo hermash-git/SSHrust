@@ -63,6 +63,7 @@ impl App {
     /// Ouvre la page Réglages (et lance le chargement des polices système une fois).
     pub(crate) fn open_settings(&mut self) -> Task<Message> {
         self.active = None;
+        self.show_settings = true;
         let first = self.settings_page.is_none();
         let page = self.settings_page.get_or_insert_with(SettingsPage::default);
         if first || page.system_fonts.is_none() {
@@ -437,5 +438,25 @@ impl App {
         ]
         .spacing(t.spacing.x(1.5))
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_tab_opens_and_hosts_tab_closes_the_page() {
+        let mut app = App::demo().expect("application de démonstration");
+        app.active = Some(100);
+        let _ = app.update(Message::OpenSettings);
+        assert!(
+            app.show_settings,
+            "le bouton Réglages doit afficher la page"
+        );
+        assert_eq!(app.active, None);
+        assert!(app.settings_page.is_some());
+        let _ = app.update(Message::ShowHome);
+        assert!(!app.show_settings);
     }
 }
