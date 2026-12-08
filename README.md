@@ -121,4 +121,4 @@ Autres outils :
 
 ## Licence
 
-À définir. Polices embarquées : JetBrains Mono et Inter, sous SIL OFL 1.1 (voir `crates/app/assets/fonts/`).
+Au choix : [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE) (`MIT OR Apache-2.0`), comme l'essentiel de l'écosystème Rust. Polices embarquées : JetBrains Mono et Inter, sous SIL OFL 1.1 (voir `crates/app/assets/fonts/`).
