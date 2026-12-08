@@ -92,6 +92,10 @@ pub enum Modal {
     HostKeyChanged {
         host_id: u64,
         fingerprint: String,
+        /// Type de la clé reçue.
+        key_type: String,
+        /// Empreinte et type de la clé enregistrée.
+        recorded: (String, String),
         /// Comment retirer l'ancienne clé si le changement est légitime.
         removal: String,
         /// Nouvelle clé, si l'ancienne est dans un fichier de SSHRUST (remplacement possible
@@ -448,12 +452,17 @@ impl App {
         };
         match status {
             HostKeyStatus::Known => self.continue_connect(host_id),
-            HostKeyStatus::Changed { file } => {
+            HostKeyStatus::Changed { file, recorded } => {
                 self.notice = None;
                 let replaceable = file.as_path() == known.own_file();
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
                     fingerprint,
+                    key_type: known_hosts::key_type(&key),
+                    recorded: (
+                        known_hosts::fingerprint(&recorded),
+                        known_hosts::key_type(&recorded),
+                    ),
                     removal: format!(
                         "Ancienne clé enregistrée dans {}. Pour la retirer :\n{}",
                         file.display(),
@@ -477,6 +486,11 @@ impl App {
                 self.notice = None;
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
+                    key_type: known_hosts::key_type(&key),
+                    recorded: (
+                        host.fingerprint.clone().unwrap_or_default(),
+                        "approuvée avant la mise à jour".into(),
+                    ),
                     fingerprint,
                     removal: "L'empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) \
                               est différente."

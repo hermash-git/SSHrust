@@ -467,7 +467,7 @@ impl client::Handler for Client {
                         key_type: known_hosts::key_type(&key),
                         other_types,
                     }),
-                    HostKeyStatus::Changed { file } => Err(Error::HostKeyChanged {
+                    HostKeyStatus::Changed { file, .. } => Err(Error::HostKeyChanged {
                         host: self.host.clone(),
                         port: self.port,
                         fingerprint,

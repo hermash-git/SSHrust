@@ -271,7 +271,7 @@ impl HostForm {
         match self.known_hosts.check(&address, port, &key) {
             Err(e) => Probe::Failed(e.to_string()),
             Ok(HostKeyStatus::Known) => Probe::Verified,
-            Ok(HostKeyStatus::Changed { file }) => Probe::Mismatch {
+            Ok(HostKeyStatus::Changed { file, .. }) => Probe::Mismatch {
                 fingerprint,
                 removal: format!(
                     "Ancienne clé dans {}. Si le changement est légitime :\n{}",

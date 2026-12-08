@@ -8,7 +8,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use iced::widget::{Space, column, container, opaque, row, stack, text};
+use iced::widget::{Space, column, container, opaque, row, stack, text, text_input};
 use iced::{Alignment, Background, Border, Element, Length, Task};
 use sshrust_core::Zeroizing;
 use sshrust_vault::secrecy::SecretString;
@@ -88,6 +88,9 @@ pub struct LockScreen {
     pub busy: bool,
     /// Au démarrage on peut continuer sans coffre ; après un verrouillage, non.
     pub can_skip: bool,
+    /// Mot de passe affiché en clair (« Afficher », choix volontaire ; masqué à chaque
+    /// nouveau verrouillage).
+    pub show: bool,
 }
 
 impl LockScreen {
@@ -97,6 +100,7 @@ impl LockScreen {
             error: None,
             busy: false,
             can_skip,
+            show: false,
         }
     }
 }
@@ -161,6 +165,7 @@ impl SaveQueue {
 pub enum VaultMessage {
     StatusClicked,
     UnlockInput(String),
+    ToggleShow,
     Unlock,
     Unlocked(Result<VaultHandoff, String>),
     Skip,
@@ -288,6 +293,11 @@ impl App {
                 }
                 VaultState::Unlocked(_) => return self.lock(),
             },
+            VaultMessage::ToggleShow => {
+                if let Some(screen) = &mut self.lock_screen {
+                    screen.show = !screen.show;
+                }
+            }
             VaultMessage::UnlockInput(value) => {
                 if let Some(screen) = &mut self.lock_screen {
                     screen.value = Zeroizing::new(value);
@@ -483,43 +493,120 @@ impl App {
     fn lock_screen_view<'a>(&'a self, screen: &'a LockScreen) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let mut content = column![
-            text("SSHRUST est verrouillé").size(t.text.h3).color(c.text),
-            text("Entrez le mot de passe maître pour accéder aux secrets enregistrés.")
-                .size(t.text.md)
-                .color(c.text_muted),
-            ui::secret_field(
-                t,
-                "Mot de passe maître",
-                &screen.value,
-                UNLOCK_INPUT,
-                |v| Message::Vault(VaultMessage::UnlockInput(v)),
-                Message::Vault(VaultMessage::Unlock),
-            ),
-        ]
-        .spacing(t.spacing.x(2.0));
-        if let Some(error) = &screen.error {
-            content = content.push(text(error.as_str()).size(t.text.sm).color(c.error));
-        }
-        let mut buttons = row![Space::new().width(Length::Fill)].spacing(t.spacing.x(1.0));
-        if screen.can_skip {
-            buttons = buttons.push(ui::ghost_button(
-                t,
-                "Continuer sans le coffre",
-                (!screen.busy).then_some(Message::Vault(VaultMessage::Skip)),
-            ));
-        }
-        buttons = buttons.push(ui::primary_button(
+        let submit = (!screen.busy).then_some(Message::Vault(VaultMessage::Unlock));
+        // Champ du mot de passe maître avec « Afficher » intégré à droite.
+        let input = text_input("Mot de passe maître", &screen.value)
+            .id(UNLOCK_INPUT)
+            .secure(!screen.show)
+            .on_input(|v| Message::Vault(VaultMessage::UnlockInput(v)))
+            .on_submit_maybe(submit.clone())
+            .size(t.text.base)
+            .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+            .style(move |_, _| text_input::Style {
+                background: Background::Color(iced::Color::TRANSPARENT),
+                border: Border::default(),
+                icon: c.text_muted,
+                placeholder: c.text_subtle,
+                value: c.text,
+                selection: c.primary_tint,
+            });
+        let radius = t.radius.md;
+        let error = screen.error.is_some();
+        let field = container(
+            row![
+                input,
+                ui::ghost_button(
+                    t,
+                    if screen.show { "Masquer" } else { "Afficher" },
+                    Some(Message::Vault(VaultMessage::ToggleShow))
+                ),
+            ]
+            .align_y(Alignment::Center),
+        )
+        .padding(iced::Padding {
+            right: t.spacing.x(0.5),
+            ..iced::Padding::ZERO
+        })
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.background)),
+            border: Border {
+                color: if error { c.error } else { c.primary },
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        let unlock = container(ui::primary_button(
             t,
             if screen.busy {
                 "Déverrouillage…"
             } else {
                 "Déverrouiller"
             },
-            (!screen.busy).then_some(Message::Vault(VaultMessage::Unlock)),
-        ));
+            submit,
+        ))
+        .center_x(Length::Fill);
+        let mut content = column![
+            ui::logo(t, 40.0, false),
+            text("Trousseau verrouillé").size(t.text.lock).color(c.text),
+            text("Saisissez votre mot de passe maître pour continuer.")
+                .size(t.text.md)
+                .color(c.text_muted),
+            Space::new().height(t.spacing.x(1.0)),
+            field,
+        ]
+        .spacing(t.spacing.x(1.5))
+        .align_x(Alignment::Center);
+        if let Some(error) = &screen.error {
+            content = content.push(text(error.as_str()).size(t.text.sm).color(c.error));
+        }
+        content = content.push(unlock);
+        if screen.can_skip {
+            content = content.push(ui::link_button(
+                t,
+                "Continuer sans le trousseau",
+                (!screen.busy).then_some(Message::Vault(VaultMessage::Skip)),
+            ));
+        }
+        let delay = match self.settings.auto_lock_minutes {
+            0 => "Verrouillage automatique désactivé".to_owned(),
+            60 => "Verrouillage automatique après 1 h d'inactivité".to_owned(),
+            m => format!("Verrouillage automatique après {m} min d'inactivité"),
+        };
+        content = content
+            .push(
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(1)
+                    .style(move |_| ui::surface(c.border, None)),
+            )
+            .push(text(delay).size(t.text.sm).color(c.text_subtle));
+        let card = container(content)
+            .width(400)
+            .padding([t.spacing.x(3.5), t.spacing.x(3.5)])
+            .style(move |_| ui::modal(t));
         // Fond OPAQUE : rien de l'application (sessions comprises) n'est visible dessous.
-        self.overlay_card(content.push(buttons).into(), false)
+        opaque(
+            container(
+                column![
+                    Space::new().height(Length::Fill),
+                    card,
+                    Space::new().height(Length::Fill),
+                    text(
+                        "Vos secrets sont chiffrés localement (age, scrypt). Rien ne quitte cet \
+                         appareil."
+                    )
+                    .size(t.text.sm)
+                    .color(c.text_subtle),
+                ]
+                .width(Length::Fill)
+                .align_x(Alignment::Center)
+                .padding(t.spacing.x(4.0)),
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| ui::surface(c.background, None)),
+        )
     }
 
     /// Carte centrée sur un fond semi-transparent (`see_through`) ou opaque.

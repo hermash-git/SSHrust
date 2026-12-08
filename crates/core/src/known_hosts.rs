@@ -21,8 +21,9 @@ pub enum HostKeyStatus {
     /// Clé jamais vue : demander confirmation. `other_types` : l'hôte est connu avec des clés
     /// d'autres types (avertissement renforcé).
     Unknown { other_types: bool },
-    /// Une AUTRE clé du même type est enregistrée dans `file` : connexion bloquée.
-    Changed { file: PathBuf },
+    /// Une AUTRE clé du même type (`recorded`) est enregistrée dans `file` : connexion
+    /// bloquée.
+    Changed { file: PathBuf, recorded: PublicKey },
 }
 
 /// Ensemble des fichiers `known_hosts` consultés.
@@ -66,7 +67,10 @@ impl KnownHosts {
                 } else if recorded.key_data() == key.key_data() {
                     known = true;
                 } else {
-                    return Ok(HostKeyStatus::Changed { file: file.clone() });
+                    return Ok(HostKeyStatus::Changed {
+                        file: file.clone(),
+                        recorded,
+                    });
                 }
             }
         }
@@ -205,7 +209,10 @@ mod tests {
         let (kh, _, openssh) = setup("", &format!("[10.0.0.1]:2222 ssh-ed25519 {ED_OTHER}\n"));
         assert_eq!(
             kh.check("10.0.0.1", 2222, &key(ED)).unwrap(),
-            HostKeyStatus::Changed { file: openssh }
+            HostKeyStatus::Changed {
+                file: openssh,
+                recorded: key(ED_OTHER)
+            }
         );
     }
 
@@ -218,7 +225,10 @@ mod tests {
         );
         assert_eq!(
             kh.check("srv", 22, &key(ED)).unwrap(),
-            HostKeyStatus::Changed { file: openssh }
+            HostKeyStatus::Changed {
+                file: openssh,
+                recorded: key(ED_OTHER)
+            }
         );
     }
 
@@ -312,7 +322,7 @@ mod tests {
         // L'ancienne clé d'OpenSSH bloque toujours.
         assert!(matches!(
             kh.check("srv", 22, &key(ED)).unwrap(),
-            HostKeyStatus::Changed { file } if file == openssh
+            HostKeyStatus::Changed { file, .. } if file == openssh
         ));
     }
 

@@ -20,15 +20,17 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 8] = [
+pub const SCENES: [&str; 10] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
     "04-sftp",
     "05-cle-inconnue",
     "06-reglages",
-    "07-accueil-clair",
-    "08-terminal-clair",
+    "07-verrouillage",
+    "08-cle-modifiee",
+    "09-accueil-clair",
+    "10-terminal-clair",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -266,6 +268,7 @@ impl App {
     fn stage(&mut self, index: usize) {
         self.modal = None;
         self.form = None;
+        self.lock_screen = None;
         self.set_active(None);
         match SCENES[index] {
             "01-accueil" => {}
@@ -276,7 +279,7 @@ impl App {
                     self.form = Some(form);
                 }
             }
-            "03-terminal" | "08-terminal-clair" => self.set_active(Some(100)),
+            "03-terminal" | "10-terminal-clair" => self.set_active(Some(100)),
             "04-sftp" => self.set_active(Some(101)),
             "05-cle-inconnue" => {
                 if let Ok(key) = sshrust_core::PublicKey::from_openssh(DEMO_KEY) {
@@ -289,13 +292,35 @@ impl App {
                     });
                 }
             }
+            "07-verrouillage" => {
+                let mut screen = crate::locking::LockScreen::new(false);
+                screen.value = sshrust_core::Zeroizing::new("exemple-fictif".into());
+                self.lock_screen = Some(screen);
+            }
+            "08-cle-modifiee" => {
+                if let Ok(key) = sshrust_core::PublicKey::from_openssh(DEMO_KEY) {
+                    self.set_active(Some(100));
+                    self.modal = Some(Modal::HostKeyChanged {
+                        host_id: 1,
+                        fingerprint: sshrust_core::known_hosts::fingerprint(&key),
+                        key_type: "ssh-ed25519".into(),
+                        recorded: (
+                            "SHA256:Gh5f8Kq2nVb0yXr3LmT7wQe9ZpA1sD4uJcK6oIhFKd1".into(),
+                            "ssh-ed25519".into(),
+                        ),
+                        removal: String::new(),
+                        replacement: Some(key),
+                        confirm: "web-0".into(),
+                    });
+                }
+            }
             "06-reglages" => {
                 self.page = crate::app::Page::Settings;
                 let page = self.settings_page.get_or_insert_with(SettingsPage::default);
                 page.section = Section::Terminal;
                 page.system_fonts = Some(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);
             }
-            "07-accueil-clair" => self.set_theme(ThemeChoice::Light),
+            "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}
         }
     }

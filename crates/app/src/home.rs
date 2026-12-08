@@ -624,21 +624,43 @@ impl App {
                 ..
             } => {
                 let label = self.host(*host_id).map(Host::label).unwrap_or_default();
+                let radius = t.radius.md;
+                let key_box = container(
+                    column![
+                        text(format!("EMPREINTE · {key_type}"))
+                            .size(t.text.xs)
+                            .color(c.text_subtle),
+                        text(fingerprint.as_str())
+                            .font(fonts::MONO)
+                            .size(t.text.sm)
+                            .color(c.text),
+                    ]
+                    .spacing(t.spacing.x(0.75)),
+                )
+                .padding(t.spacing.x(1.5))
+                .width(Length::Fill)
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(c.background)),
+                    border: Border {
+                        color: c.border,
+                        width: 1.0,
+                        radius: radius.into(),
+                    },
+                    ..container::Style::default()
+                });
                 let mut content = column![
-                    text("Clé d'hôte inconnue").size(t.text.h4).color(c.text),
+                    text("Première connexion à ce serveur")
+                        .size(t.text.h3)
+                        .color(c.text),
                     text(format!(
-                        "Première connexion à {label}. Vérifiez cette empreinte auprès de \
+                        "{label} n'a jamais été approuvé. Vérifiez cette empreinte auprès de \
                          l'administrateur du serveur avant de continuer."
                     ))
-                    .size(t.text.md)
+                    .size(t.text.base)
                     .color(c.text_muted),
-                    ui::caption(t, key_type.as_str()),
-                    text(fingerprint.as_str())
-                        .font(fonts::MONO)
-                        .size(t.text.md)
-                        .color(c.text),
+                    key_box,
                 ]
-                .spacing(t.spacing.x(1.5));
+                .spacing(t.spacing.x(2.0));
                 if *other_types {
                     content = content.push(
                         text(
@@ -653,10 +675,10 @@ impl App {
                     .push(
                         row![
                             Space::new().width(Length::Fill),
-                            ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
+                            ui::secondary_button(t, "Annuler", Some(Message::CancelModal)),
                             ui::primary_button(
                                 t,
-                                "Accepter et continuer",
+                                "Faire confiance et se connecter",
                                 Some(Message::AcceptHostKey)
                             ),
                         ]
@@ -667,112 +689,158 @@ impl App {
             Modal::HostKeyChanged {
                 host_id,
                 fingerprint,
+                key_type,
+                recorded,
                 removal,
                 replacement,
                 confirm,
             } => {
                 let host = self.host(*host_id);
-                let label = host.map(Host::label).unwrap_or_default();
                 let name = host.map_or("", |h| h.name.trim());
-                // Remplacement volontaire : il faut retaper le nom exact de l'hôte.
-                let replace: Element<'a, Message> = if replacement.is_some() {
-                    let confirmed = crate::app::replace_confirmed(confirm, name);
-                    column![
-                        text(format!(
-                            "Vous avez vérifié la nouvelle clé auprès de l'administrateur ? \
-                             Tapez le nom de l'hôte « {name} » pour remplacer l'ancienne clé :"
-                        ))
-                        .size(t.text.sm)
-                        .color(c.text_muted),
-                        row![
-                            container(ui::text_field(
-                                t,
-                                name,
-                                confirm,
-                                false,
-                                Message::ReplaceConfirm
-                            ))
-                            .width(Length::Fill),
-                            ui::danger_button(
-                                t,
-                                "Remplacer l'ancienne clé",
-                                confirmed.then_some(Message::ReplaceHostKey)
-                            ),
+                let address = host.map_or(String::new(), |h| h.address.clone());
+                let radius = t.radius.md;
+                // Encadré d'empreinte : titre en capitales, empreinte (type) en police mono.
+                let key_box = |title: String, fp: &str, kind: &str, alert: bool| {
+                    container(
+                        column![
+                            text(title).size(t.text.xs).color(if alert {
+                                c.error
+                            } else {
+                                c.text_subtle
+                            }),
+                            text(format!("{fp}   ({kind})"))
+                                .font(fonts::MONO)
+                                .size(t.text.sm)
+                                .color(c.text),
                         ]
-                        .spacing(t.spacing.x(1.0))
-                        .align_y(Alignment::Center),
-                    ]
-                    .spacing(t.spacing.x(1.0))
+                        .spacing(t.spacing.x(0.75)),
+                    )
+                    .padding([t.spacing.x(1.5), t.spacing.x(1.5)])
+                    .width(Length::Fill)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(c.background)),
+                        border: Border {
+                            color: if alert { c.error } else { c.border },
+                            width: 1.0,
+                            radius: radius.into(),
+                        },
+                        ..container::Style::default()
+                    })
+                };
+                let icon = container(text("!").size(t.text.h3).color(c.warning))
+                    .center(40)
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(c.warning_tint)),
+                        border: Border {
+                            radius: 20.0.into(),
+                            ..Border::default()
+                        },
+                        ..container::Style::default()
+                    });
+                let mut content = column![
+                    icon,
+                    text("L'empreinte du serveur a changé")
+                        .size(t.text.h3)
+                        .color(c.text),
+                    text(format!(
+                        "{name} ({address}) présente une clé différente de celle enregistrée. \
+                         Cela arrive après une réinstallation du serveur, mais cela peut aussi \
+                         signaler une interception de votre connexion (attaque de l'homme du \
+                         milieu)."
+                    ))
+                    .size(t.text.base)
+                    .color(c.text_muted),
+                    key_box("ENREGISTRÉE".into(), &recorded.0, &recorded.1, false),
+                    key_box("REÇUE MAINTENANT".into(), fingerprint, key_type, true),
+                    text(
+                        "En cas de doute, vérifiez cette empreinte auprès de l'administrateur \
+                         du serveur."
+                    )
+                    .size(t.text.md)
+                    .color(c.warning),
+                ]
+                .spacing(t.spacing.x(2.0));
+                // Remplacement VOLONTAIRE : seulement si l'ancienne clé est dans un fichier de
+                // SSHRUST, et après avoir retapé le nom exact de l'hôte.
+                let trust: Element<'a, Message> = if replacement.is_some() {
+                    let confirmed = crate::app::replace_confirmed(confirm, name);
+                    content = content.push(
+                        column![
+                            text(format!(
+                                "Pour faire confiance à la nouvelle clé, retapez le nom de \
+                                 l'hôte « {name} » :"
+                            ))
+                            .size(t.text.sm)
+                            .color(c.text_muted),
+                            ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
+                        ]
+                        .spacing(t.spacing.x(1.0)),
+                    );
+                    container(ui::danger_button(
+                        t,
+                        "Faire confiance à la nouvelle clé",
+                        confirmed.then_some(Message::ReplaceHostKey),
+                    ))
+                    .width(Length::Fill)
                     .into()
                 } else {
-                    text(
-                        "L'ancienne clé est dans un fichier que SSHRUST ne modifie pas \
-                         (OpenSSH) : retirez-la avec la commande ci-dessus si le changement est \
-                         légitime.",
-                    )
-                    .size(t.text.sm)
-                    .color(c.text_muted)
-                    .into()
+                    content = content.push(
+                        column![
+                            text(
+                                "L'ancienne clé est dans un fichier que SSHRUST ne modifie \
+                                 jamais (OpenSSH). Si le changement est légitime :"
+                            )
+                            .size(t.text.sm)
+                            .color(c.text_muted),
+                            text(removal.as_str())
+                                .font(fonts::MONO)
+                                .size(t.text.xs)
+                                .color(c.text_muted),
+                        ]
+                        .spacing(t.spacing.x(1.0)),
+                    );
+                    Space::new().width(Length::Fill).into()
                 };
-                column![
-                    text("Connexion bloquée : la clé de l'hôte a changé")
-                        .size(t.text.h4)
-                        .color(c.error),
-                    text(format!(
-                        "La clé présentée par {label} ne correspond pas à celle enregistrée. \
-                         Quelqu'un intercepte peut-être la connexion (attaque de l'homme du \
-                         milieu). Il se peut aussi que le serveur ait été réinstallé : \
-                         vérifiez auprès de son administrateur."
+                content
+                    .push(
+                        row![
+                            container(ui::primary_button(
+                                t,
+                                "Annuler la connexion",
+                                Some(Message::CancelModal)
+                            ))
+                            .width(Length::Fill),
+                            trust,
+                        ]
+                        .spacing(t.spacing.x(1.5)),
+                    )
+                    .push(ui::caption(
+                        t,
+                        "La connexion est bloquée tant que vous n'avez pas choisi.",
                     ))
-                    .size(t.text.md)
-                    .color(c.text),
-                    ui::caption(t, "Clé reçue :"),
-                    text(fingerprint.as_str())
-                        .font(fonts::MONO)
-                        .size(t.text.md)
-                        .color(c.text),
-                    text(removal.as_str())
-                        .font(fonts::MONO)
-                        .size(t.text.sm)
-                        .color(c.text_muted),
-                    replace,
-                    row![
-                        Space::new().width(Length::Fill),
-                        ui::ghost_button(t, "Fermer", Some(Message::CancelModal)),
-                    ],
-                ]
-                .spacing(t.spacing.x(1.5))
-                .into()
+                    .into()
             }
         };
-        let blocking = matches!(modal, Modal::HostKeyChanged { .. });
         // Les modales de clé d'hôte affichent l'empreinte complète sur une seule ligne.
         let (width, border_color) = match modal {
-            Modal::HostKeyChanged { .. } => (560, c.error),
-            Modal::HostKeyUnknown { .. } => (540, c.border_strong),
-            _ => (420, c.border_strong),
+            Modal::HostKeyChanged { .. } => (580, c.warning_tint),
+            Modal::HostKeyUnknown { .. } => (560, c.border_strong),
+            _ => (440, c.border_strong),
         };
-        let radius = t.radius.lg;
+        let radius = t.radius.xl;
         let card = container(card)
             .width(width)
             .padding(t.spacing.x(3.0))
             .style(move |_| container::Style {
-                background: Some(Background::Color(if blocking {
-                    c.error_tint
-                } else {
-                    c.modal_nav
-                })),
+                background: Some(Background::Color(c.surface)),
                 border: Border {
                     color: border_color,
-                    width: if blocking { 2.0 } else { 1.0 },
+                    width: 1.0,
                     radius: radius.into(),
                 },
                 ..container::Style::default()
             });
-        let backdrop = Color {
-            a: 0.7,
-            ..c.background
-        };
+        let backdrop = Color { a: 0.8, ..c.veil };
         stack![
             base,
             opaque(
