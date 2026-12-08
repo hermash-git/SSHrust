@@ -55,7 +55,7 @@ impl App {
             None => self.host_list(),
         };
         row![
-            self.sidebar(),
+            self.host_tree(),
             container(main)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -65,7 +65,7 @@ impl App {
         .into()
     }
 
-    fn sidebar(&self) -> Element<'_, Message> {
+    fn host_tree(&self) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
         let mut tree = column![].spacing(t.spacing.x(0.5));

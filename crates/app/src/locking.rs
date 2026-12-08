@@ -411,22 +411,6 @@ impl App {
         Task::none()
     }
 
-    /// Bouton d'état du coffre (barre de statut).
-    pub(crate) fn vault_status(&self) -> Element<'_, Message> {
-        let t = &self.theme;
-        let label = match &self.vault {
-            VaultState::Absent => "Créer un coffre".to_owned(),
-            VaultState::Locked => "Coffre verrouillé".to_owned(),
-            VaultState::Unlocked(vault) => format!("Coffre ouvert ({}) · verrouiller", vault.len()),
-        };
-        let enabled = self.paths.is_some();
-        ui::ghost_button(
-            t,
-            label,
-            enabled.then_some(Message::Vault(VaultMessage::StatusClicked)),
-        )
-    }
-
     /// Superpose la modale de création et l'écran de verrouillage à `base`.
     pub(crate) fn vault_overlays<'a>(&'a self, base: Element<'a, Message>) -> Element<'a, Message> {
         let mut layers = stack![base];

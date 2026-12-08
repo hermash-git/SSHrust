@@ -143,6 +143,10 @@ impl App {
             app.theme.terminal_palette(),
         );
         terminal.demo = true;
+        terminal.algorithms = Some(sshrust_core::Algorithms {
+            host_key: "ssh-ed25519".into(),
+            cipher: "chacha20-poly1305@openssh.com".into(),
+        });
         terminal.state = TabState::Connected {
             since: Instant::now() - Duration::from_secs(754),
         };
@@ -203,8 +207,7 @@ impl App {
     fn stage(&mut self, index: usize) {
         self.modal = None;
         self.form = None;
-        self.show_settings = false;
-        self.active = None;
+        self.set_active(None);
         match SCENES[index] {
             "01-accueil" => {}
             "02-formulaire" => {
@@ -214,8 +217,8 @@ impl App {
                     self.form = Some(form);
                 }
             }
-            "03-terminal" | "08-terminal-clair" => self.active = Some(100),
-            "04-sftp" => self.active = Some(101),
+            "03-terminal" | "08-terminal-clair" => self.set_active(Some(100)),
+            "04-sftp" => self.set_active(Some(101)),
             "05-cle-inconnue" => {
                 if let Ok(key) = sshrust_core::PublicKey::from_openssh(DEMO_KEY) {
                     self.modal = Some(Modal::HostKeyUnknown {
@@ -228,7 +231,7 @@ impl App {
                 }
             }
             "06-reglages" => {
-                self.show_settings = true;
+                self.page = crate::app::Page::Settings;
                 let page = self.settings_page.get_or_insert_with(SettingsPage::default);
                 page.section = Section::Terminal;
                 page.system_fonts = Some(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);

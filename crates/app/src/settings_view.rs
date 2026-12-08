@@ -7,7 +7,7 @@ use sshrust_terminal::CellMetrics;
 use sshrust_vault::check_master;
 use sshrust_vault::secrecy::SecretString;
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, Page};
 use crate::locking::VaultState;
 use crate::settings::{AUTO_LOCK_CHOICES, DEFAULT_FONT, FONT_SIZES, ThemeChoice};
 use crate::{fonts, ui};
@@ -63,7 +63,7 @@ impl App {
     /// Ouvre la page Réglages (et lance le chargement des polices système une fois).
     pub(crate) fn open_settings(&mut self) -> Task<Message> {
         self.active = None;
-        self.show_settings = true;
+        self.page = Page::Settings;
         let first = self.settings_page.is_none();
         let page = self.settings_page.get_or_insert_with(SettingsPage::default);
         if first || page.system_fonts.is_none() {
@@ -450,13 +450,14 @@ mod tests {
         let mut app = App::demo().expect("application de démonstration");
         app.active = Some(100);
         let _ = app.update(Message::OpenSettings);
-        assert!(
-            app.show_settings,
+        assert_eq!(
+            app.page,
+            Page::Settings,
             "le bouton Réglages doit afficher la page"
         );
         assert_eq!(app.active, None);
         assert!(app.settings_page.is_some());
         let _ = app.update(Message::ShowHome);
-        assert!(!app.show_settings);
+        assert_eq!(app.page, Page::Hosts);
     }
 }

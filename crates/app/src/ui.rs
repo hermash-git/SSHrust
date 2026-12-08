@@ -1,7 +1,7 @@
 //! Composants réutilisables. Toutes les couleurs et tailles viennent de [`Theme`].
 
 use iced::widget::{Space, button, column, container, row, text, text_input, toggler};
-use iced::{Alignment, Background, Border, Color, Element, Font, Length, border, font};
+use iced::{Alignment, Background, Border, Color, Element, Font, Length, font};
 
 use crate::fonts;
 use crate::theme::{Colors, Theme};
@@ -154,7 +154,7 @@ fn ghost_style(c: &Colors, radius: f32, status: button::Status) -> button::Style
     }
 }
 
-/// Onglet de la barre d'onglets : pastille facultative, libellé, bouton de fermeture facultatif.
+/// Onglet en pilule : pastille facultative, libellé, bouton de fermeture facultatif.
 pub fn tab<'a, M: Clone + 'a>(
     t: &Theme,
     label: String,
@@ -171,13 +171,8 @@ pub fn tab<'a, M: Clone + 'a>(
     let label_color = if active { c.text } else { c.text_muted };
     content = content.push(text(label).size(t.text.md).color(label_color));
 
-    // Contenu centré verticalement (sinon le libellé se colle en haut de l'onglet).
-    let content = container(content)
-        .height(Length::Fill)
-        .align_y(Alignment::Center);
     let select = button(content)
-        .padding([0.0, t.spacing.x(1.5)])
-        .height(Length::Fill)
+        .padding([t.spacing.x(0.875), 0.0])
         .on_press(on_select)
         .style(move |_, _| button::Style {
             background: None,
@@ -185,12 +180,14 @@ pub fn tab<'a, M: Clone + 'a>(
             ..button::Style::default()
         });
 
-    let mut inner = row![select].align_y(Alignment::Center).height(Length::Fill);
+    let mut inner = row![select]
+        .spacing(t.spacing.x(0.75))
+        .align_y(Alignment::Center);
     if let Some(close) = on_close {
         let radius = t.radius.sm;
         inner = inner.push(
-            button(text("×").size(t.text.lg))
-                .padding([0.0, t.spacing.x(0.75)])
+            button(text("×").size(t.text.base))
+                .padding([0.0, t.spacing.x(0.5)])
                 .on_press(close)
                 .style(move |_, status| ghost_style(&c, radius, status)),
         );
@@ -198,14 +195,13 @@ pub fn tab<'a, M: Clone + 'a>(
 
     let radius = t.radius.md;
     container(inner)
-        .height(Length::Fill)
-        .padding([0.0, t.spacing.x(0.5)])
+        .padding([0.0, t.spacing.x(1.5)])
         .style(move |_| container::Style {
-            background: active.then_some(Background::Color(c.terminal)),
+            background: active.then_some(Background::Color(c.surface_2)),
             border: Border {
-                color: if active { c.border } else { Color::TRANSPARENT },
+                color: if active { c.border_strong } else { c.border },
                 width: 1.0,
-                radius: border::top(radius),
+                radius: radius.into(),
             },
             ..container::Style::default()
         })

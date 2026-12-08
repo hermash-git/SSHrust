@@ -6,6 +6,7 @@ pub mod fonts;
 pub mod form;
 pub mod home;
 pub mod locking;
+pub mod nav;
 pub mod session;
 pub mod settings;
 pub mod settings_view;

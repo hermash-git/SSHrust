@@ -102,14 +102,24 @@ pub enum Modal {
     },
 }
 
+/// Page choisie dans la barre latérale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Hosts,
+    Terminal,
+    Sftp,
+    Settings,
+}
+
 pub struct App {
     pub(crate) theme: Theme,
     pub(crate) metrics: CellMetrics,
     /// Police du terminal choisie dans les réglages.
     pub(crate) terminal_font: iced::Font,
     pub(crate) settings_page: Option<SettingsPage>,
-    /// La page Réglages remplace l'accueil quand aucun onglet n'est actif.
-    pub(crate) show_settings: bool,
+    /// Page affichée (barre latérale). Terminal / SFTP : l'onglet actif de ce type, ou un
+    /// état vide s'il n'y en a aucun.
+    pub(crate) page: Page,
     window: Size,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) sftp_tabs: Vec<SftpTab>,
@@ -156,6 +166,7 @@ pub enum Message {
     Paste(TabId, Option<String>),
     Resized(Size),
     ShowHome,
+    ShowPage(Page),
     OpenSettings,
     Settings(SettingsMsg),
     Select(TabId),
@@ -244,7 +255,7 @@ impl App {
             metrics,
             terminal_font: fonts::MONO,
             settings_page: None,
-            show_settings: false,
+            page: Page::Hosts,
             window: WINDOW,
             tabs: Vec::new(),
             active: None,
@@ -299,6 +310,46 @@ impl App {
 
     fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Type de l'onglet `id`, s'il existe.
+    fn kind_of(&self, id: TabId) -> Option<TabKind> {
+        if self.tabs.iter().any(|t| t.id == id) {
+            Some(TabKind::Terminal)
+        } else if self.sftp_tabs.iter().any(|t| t.id == id) {
+            Some(TabKind::Sftp)
+        } else {
+            None
+        }
+    }
+
+    /// Affiche l'onglet `id` (et la page de son type), ou l'accueil pour `None`.
+    pub(crate) fn set_active(&mut self, active: Option<TabId>) {
+        self.active = active;
+        self.page = match active.and_then(|id| self.kind_of(id)) {
+            Some(TabKind::Terminal) => Page::Terminal,
+            Some(TabKind::Sftp) => Page::Sftp,
+            None => Page::Hosts,
+        };
+    }
+
+    /// Page affichée par une entrée de la barre latérale.
+    fn show_page(&mut self, page: Page) -> Task<Message> {
+        let last = match page {
+            Page::Hosts => {
+                self.set_active(None);
+                return Task::none();
+            }
+            Page::Settings => return self.open_settings(),
+            Page::Terminal => self.tabs.last().map(|t| t.id),
+            Page::Sftp => self.sftp_tabs.last().map(|t| t.id),
+        };
+        // L'onglet déjà affiché reste affiché ; sinon le dernier ouvert de ce type.
+        if self.page != page {
+            self.active = last;
+        }
+        self.page = page;
+        Task::none()
     }
 
     fn active_tab(&self) -> Option<&Tab> {
@@ -552,7 +603,6 @@ impl App {
         };
         let id = self.next_id;
         self.next_id += 1;
-        self.active = Some(id);
         self.notice = None;
         if self.opening.remove(&host.id) == Some(TabKind::Sftp) {
             let home = paths.home.clone();
@@ -563,6 +613,7 @@ impl App {
                 SecretSlot::new(secret),
                 &home,
             ));
+            self.set_active(Some(id));
             return;
         }
         self.tabs.push(Tab::new(
@@ -573,12 +624,15 @@ impl App {
             self.grid(),
             self.theme.terminal_palette(),
         ));
-        self.active = Some(id);
-        self.notice = None;
+        self.set_active(Some(id));
     }
 
     fn close(&mut self, id: TabId) {
-        let ids = self.ids();
+        // Voisin du même type : fermer un terminal laisse sur la page Terminal.
+        let ids: Vec<TabId> = match self.kind_of(id) {
+            Some(TabKind::Sftp) => self.sftp_tabs.iter().map(|t| t.id).collect(),
+            _ => self.tabs.iter().map(|t| t.id).collect(),
+        };
         if let Some(tab) = self.sftp_tabs.iter().find(|t| t.id == id) {
             tab.close();
             if tab.is_connected() {
@@ -708,7 +762,7 @@ impl App {
             }
             return;
         }
-        let ready = matches!(event, SessionEvent::Ready(_));
+        let ready = matches!(event, SessionEvent::Ready(..));
         let hard_failure = matches!(
             event,
             SessionEvent::Failed {
@@ -776,13 +830,11 @@ impl App {
                     tab.resize(grid);
                 }
             }
-            Message::ShowHome => {
-                self.active = None;
-                self.show_settings = false;
-            }
+            Message::ShowHome => self.set_active(None),
+            Message::ShowPage(page) => return self.show_page(page),
             Message::OpenSettings => return self.open_settings(),
             Message::Settings(message) => return self.settings_update(message),
-            Message::Select(id) => self.active = Some(id),
+            Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
             Message::Tick => {}
@@ -1081,8 +1133,7 @@ impl App {
         }
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
-            self.active = None;
-            self.show_settings = false;
+            self.set_active(None);
             return Task::none();
         }
         if ctrl_shift && is("w") {
@@ -1092,7 +1143,7 @@ impl App {
             return Task::none();
         }
         if modifiers.control() && *key == Key::Named(Named::Tab) {
-            self.active = cycle(self.active, &self.ids(), !modifiers.shift());
+            self.set_active(cycle(self.active, &self.ids(), !modifiers.shift()));
             return Task::none();
         }
 
@@ -1194,14 +1245,45 @@ impl App {
         }
     }
 
+    /// Page réellement affichée : celle de l'onglet actif, sinon celle choisie.
+    pub(crate) fn current_page(&self) -> Page {
+        match self.active.and_then(|id| self.kind_of(id)) {
+            Some(TabKind::Terminal) => Page::Terminal,
+            Some(TabKind::Sftp) => Page::Sftp,
+            None => self.page,
+        }
+    }
+
     pub fn view(&self) -> Element<'_, Message> {
-        let body = match (self.active_tab(), self.active_sftp()) {
-            (Some(tab), _) => self.session_view(tab),
-            (None, Some(tab)) => self.sftp_view(tab),
-            (None, None) if self.show_settings => self.settings_view(),
-            (None, None) => self.home_view(),
+        let t = &self.theme;
+        let body = match self.current_page() {
+            Page::Terminal => {
+                let content = match self.active_tab() {
+                    Some(tab) => self.session_view(tab),
+                    None => self.no_tab_view(TabKind::Terminal),
+                };
+                column![self.tab_bar(TabKind::Terminal), content].into()
+            }
+            Page::Sftp => {
+                let content = match self.active_sftp() {
+                    Some(tab) => self.sftp_view(tab),
+                    None => self.no_tab_view(TabKind::Sftp),
+                };
+                column![self.tab_bar(TabKind::Sftp), content].into()
+            }
+            Page::Settings => self.settings_view(),
+            Page::Hosts => self.home_view(),
         };
-        let base: Element<'_, Message> = column![self.tab_bar(), body, self.status_bar()].into();
+        let c = t.colors;
+        let main = container(column![body, self.status_bar()])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .style(move |_| ui::surface(c.background, None));
+        let divider = container(iced::widget::Space::new())
+            .width(1)
+            .height(Length::Fill)
+            .style(move |_| ui::surface(c.border, None));
+        let base: Element<'_, Message> = row![self.sidebar(), divider, main].into();
         let base = match &self.modal {
             Some(modal) => self.modal_view(base, modal),
             None => base,
@@ -1236,62 +1318,62 @@ impl App {
         (app, Task::batch([focus, font]))
     }
 
-    fn tab_bar(&self) -> Element<'_, Message> {
+    /// Onglets « pilules » des sessions d'un type (page Terminal ou SFTP).
+    fn tab_bar(&self, kind: TabKind) -> Element<'_, Message> {
         let t = &self.theme;
-        let mut tabs = row![ui::tab(
-            t,
-            "Hôtes".into(),
-            None,
-            self.active.is_none() && !self.show_settings,
-            Message::ShowHome,
-            None,
-        )]
-        .spacing(t.spacing.x(0.5))
-        .height(Length::Fill);
-        for tab in &self.tabs {
+        let mut tabs = row![].spacing(t.spacing.x(0.75)).align_y(Alignment::Center);
+        let items: Vec<(TabId, String, ui::Status)> = match kind {
+            TabKind::Terminal => self
+                .tabs
+                .iter()
+                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .collect(),
+            TabKind::Sftp => self
+                .sftp_tabs
+                .iter()
+                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .collect(),
+        };
+        for (id, title, status) in items {
             tabs = tabs.push(ui::tab(
                 t,
-                tab.title.clone(),
-                Some(tab.status()),
-                self.active == Some(tab.id),
-                Message::Select(tab.id),
-                Some(Message::Close(tab.id)),
+                title,
+                Some(status),
+                self.active == Some(id),
+                Message::Select(id),
+                Some(Message::Close(id)),
             ));
         }
-        for tab in &self.sftp_tabs {
-            tabs = tabs.push(ui::tab(
-                t,
-                tab.title.clone(),
-                Some(tab.status()),
-                self.active == Some(tab.id),
-                Message::Select(tab.id),
-                Some(Message::Close(tab.id)),
-            ));
-        }
-        tabs = tabs.push(
-            container(ui::ghost_button(t, "+", Some(Message::ShowHome)))
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
-        );
-        tabs = tabs.push(iced::widget::Space::new().width(Length::Fill));
-        tabs = tabs.push(ui::tab(
-            t,
-            "Réglages".into(),
-            None,
-            self.active.is_none() && self.show_settings,
-            Message::OpenSettings,
-            None,
-        ));
+        tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));
+        let c = t.colors;
         container(tabs)
             .height(t.layout.tab_bar_height)
             .width(Length::Fill)
-            .padding(iced::Padding {
-                top: t.spacing.x(0.5),
-                left: t.spacing.x(1.0),
-                ..iced::Padding::ZERO
-            })
-            .style(move |_| ui::surface(t.colors.sidebar, None))
+            .padding([0.0, t.spacing.x(2.0)])
+            .align_y(Alignment::Center)
+            .style(move |_| ui::surface(c.background, None))
             .into()
+    }
+
+    /// Page Terminal ou SFTP sans aucun onglet ouvert.
+    fn no_tab_view(&self, kind: TabKind) -> Element<'_, Message> {
+        let t = &self.theme;
+        let (title, body) = match kind {
+            TabKind::Terminal => (
+                "Aucune session ouverte",
+                "Choisissez un hôte et ouvrez un terminal (double-clic ou Entrée).",
+            ),
+            TabKind::Sftp => (
+                "Aucun transfert de fichiers ouvert",
+                "Ouvrez SFTP depuis la carte d'un hôte ou depuis une session.",
+            ),
+        };
+        ui::empty_state(
+            t,
+            title,
+            body,
+            ui::primary_button(t, "Voir les hôtes", Some(Message::ShowHome)),
+        )
     }
 
     fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
@@ -1309,11 +1391,59 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| ui::surface(t.colors.terminal, None));
-        match self.connection_banner(tab) {
+        let terminal: Element<'a, Message> = match self.connection_banner(tab) {
             // Superposé : la grille du terminal (et sa taille côté serveur) ne bouge pas.
             Some(banner) => iced::widget::stack![terminal, banner].into(),
             None => terminal.into(),
-        }
+        };
+        column![self.session_header(tab), terminal].into()
+    }
+
+    /// En-tête du volet de session : pastille, nom, adresse, accès SFTP.
+    fn session_header<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let detail = match (&tab.state, tab.uptime()) {
+            (_, Some(uptime)) => {
+                format!("{} · {}", tab.connection.label(), format_duration(uptime))
+            }
+            (TabState::Connecting, _) => format!("{} · connexion…", tab.connection.label()),
+            (TabState::Exited(code), _) => {
+                format!("{} · terminée ({code:?})", tab.connection.label())
+            }
+            (TabState::Lost(_), _) => format!("{} · connexion perdue", tab.connection.label()),
+            (TabState::Failed(_), _) => format!("{} · erreur", tab.connection.label()),
+            _ => tab.connection.label(),
+        };
+        let sftp = Message::OpenSftp(tab.connection.host_id);
+        container(
+            row![
+                ui::status_dot(t, tab.status()),
+                iced::widget::text(tab.title.as_str())
+                    .size(t.text.md)
+                    .font(ui::SEMIBOLD)
+                    .color(c.text),
+                ui::caption(t, detail),
+                iced::widget::Space::new().width(Length::Fill),
+                ui::link_button(t, "Ouvrir SFTP", Some(sftp)),
+            ]
+            .spacing(t.spacing.x(1.25))
+            .align_y(Alignment::Center),
+        )
+        .height(t.layout.session_header_height)
+        .width(Length::Fill)
+        .padding([0.0, t.layout.terminal_padding])
+        .align_y(Alignment::Center)
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(c.terminal)),
+            border: iced::Border {
+                color: c.border,
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
     }
 
     /// Onglet SFTP, avec un bandeau « Reconnecter » si la connexion a échoué.
@@ -1425,57 +1555,47 @@ impl App {
         )
     }
 
+    /// Barre d'état : à gauche les détails de la session affichée (algorithmes, terminal,
+    /// taille), à droite le nombre de sessions et l'état du trousseau.
     fn status_bar(&self) -> Element<'_, Message> {
         let t = &self.theme;
-        let left: Element<'_, Message> = match self.active_tab() {
-            Some(tab) => {
-                let detail = match (&tab.state, tab.uptime()) {
-                    (_, Some(uptime)) => format_duration(uptime),
-                    (TabState::Connecting, _) => "connexion…".into(),
-                    (TabState::Exited(code), _) => format!("terminée ({code:?})"),
-                    (TabState::Lost(_), _) => "connexion perdue".into(),
-                    (TabState::Failed(_), _) => "erreur".into(),
-                    _ => String::new(),
-                };
-                let sftp = Message::OpenSftp(tab.connection.host_id);
-                row![
-                    ui::status_dot(t, tab.status()),
-                    ui::caption(t, tab.connection.label()),
-                    ui::caption(t, detail),
-                    ui::ghost_button(t, "Ouvrir SFTP", Some(sftp)),
-                ]
-                .spacing(t.spacing.x(1.0))
-                .align_y(Alignment::Center)
-                .into()
-            }
-            None if self.active_sftp().is_some() => {
-                let tab = self.active_sftp().expect("vérifié");
-                row![
-                    ui::status_dot(t, tab.status()),
-                    ui::caption(t, format!("SFTP · {}", tab.connection.label())),
-                ]
-                .spacing(t.spacing.x(1.0))
-                .align_y(Alignment::Center)
-                .into()
-            }
-            None => ui::caption(
+        let left: Element<'_, Message> = match self.current_page() {
+            Page::Terminal => match self.active_tab() {
+                Some(tab) => {
+                    let (cols, rows) = tab.engine.size();
+                    let mut parts = Vec::new();
+                    if let Some(algorithms) = &tab.algorithms {
+                        parts.push(algorithms.host_key.clone());
+                        parts.push(short_cipher(&algorithms.cipher).to_owned());
+                    }
+                    parts.extend(["UTF-8".into(), "xterm-256color".into()]);
+                    parts.push(format!("{cols}×{rows}"));
+                    ui::caption(t, parts.join(" · "))
+                }
+                None => ui::caption(t, ""),
+            },
+            Page::Sftp => match self.active_sftp() {
+                Some(tab) => ui::caption(t, format!("SFTP · {}", tab.connection.label())),
+                None => ui::caption(t, ""),
+            },
+            Page::Hosts => ui::caption(
                 t,
-                match self.tabs.len() {
-                    0 => "Aucune session ouverte".to_owned(),
-                    1 => "1 session ouverte".to_owned(),
-                    n => format!("{n} sessions ouvertes"),
-                },
+                "↑↓ choisir · Entrée se connecter · Suppr supprimer · clic droit : menu",
             ),
+            Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
         };
-        let shortcuts = if self.active.is_some() {
-            "Ctrl+Maj+T nouvel onglet · Ctrl+Maj+W fermer · Ctrl+Tab onglet suivant · Ctrl+Maj+L verrouiller"
-        } else {
-            "↑↓ choisir · Entrée se connecter · Suppr supprimer · Ctrl+Tab onglet suivant"
+        let sessions = match self.tabs.len() + self.sftp_tabs.len() {
+            0 => "aucune session".to_owned(),
+            1 => "1 session".to_owned(),
+            n => format!("{n} sessions"),
         };
-        let right = row![self.vault_status(), ui::caption(t, shortcuts)]
-            .spacing(t.spacing.x(2.0))
-            .align_y(Alignment::Center);
-        ui::status_bar(t, left, right.into())
+        let vault = match &self.vault {
+            VaultState::Absent => "pas de trousseau",
+            VaultState::Locked => "trousseau verrouillé",
+            VaultState::Unlocked(_) => "trousseau déverrouillé",
+        };
+        let right = ui::caption(t, format!("{sessions} · {vault}"));
+        ui::status_bar(t, left, right)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -1567,6 +1687,11 @@ pub(crate) fn terminal_grid(window: Size, theme: &Theme, metrics: &CellMetrics) 
     metrics.grid_size(area)
 }
 
+/// Nom court d'un chiffrement (`chacha20-poly1305@openssh.com` → `chacha20-poly1305`).
+fn short_cipher(name: &str) -> &str {
+    name.split('@').next().unwrap_or(name)
+}
+
 /// Onglet suivant (ou précédent) en incluant l'accueil (`None`) en tête de liste.
 fn cycle(active: Option<TabId>, ids: &[TabId], forward: bool) -> Option<TabId> {
     let order: Vec<Option<TabId>> = std::iter::once(None)
@@ -1649,6 +1774,15 @@ mod tests {
         assert!(!replace_confirmed("docker", "Docker"), "casse comprise");
         assert!(!replace_confirmed("Dock", "Docker"));
         assert!(!replace_confirmed("", ""), "jamais de nom vide");
+    }
+
+    #[test]
+    fn cipher_names_lose_their_domain() {
+        assert_eq!(
+            short_cipher("chacha20-poly1305@openssh.com"),
+            "chacha20-poly1305"
+        );
+        assert_eq!(short_cipher("aes256-ctr"), "aes256-ctr");
     }
 
     #[test]

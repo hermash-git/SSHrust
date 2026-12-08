@@ -64,6 +64,8 @@ pub struct Tab {
     pub screen: Screen,
     pub state: TabState,
     commands: Option<UnboundedSender<Command>>,
+    /// Algorithmes négociés de la connexion en cours.
+    pub algorithms: Option<sshrust_core::Algorithms>,
     /// Essai automatique programmé (connexion perdue).
     pub retry: Option<Retry>,
     /// Essais automatiques déjà faits depuis la dernière connexion réussie.
@@ -94,6 +96,7 @@ impl Tab {
             screen,
             state: TabState::Connecting,
             commands: None,
+            algorithms: None,
             retry: None,
             attempts: 0,
             reconnecting: false,
@@ -155,7 +158,8 @@ impl Tab {
 
     pub fn on_session(&mut self, event: SessionEvent) {
         match event {
-            SessionEvent::Ready(commands) => {
+            SessionEvent::Ready(commands, algorithms) => {
+                self.algorithms = algorithms;
                 if self.reconnecting {
                     self.notice("reconnecté");
                 }

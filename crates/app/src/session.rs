@@ -86,7 +86,8 @@ pub enum Command {
 /// Événements de la tâche de session vers l'interface.
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
-    Ready(UnboundedSender<Command>),
+    /// Session ouverte : canal d'ordres et algorithmes négociés (barre d'état).
+    Ready(UnboundedSender<Command>, Option<sshrust_core::Algorithms>),
     Output(Vec<u8>),
     /// Fin de session : code de sortie éventuel et raison (fin normale ou coupure).
     Closed(Option<u32>, CloseReason),
@@ -165,7 +166,10 @@ async fn run(
     let mut shell = session.open_shell(80, 24).await?;
 
     let (commands, mut orders) = unbounded_channel();
-    let _ = output.send((id, SessionEvent::Ready(commands))).await;
+    let algorithms = session.algorithms();
+    let _ = output
+        .send((id, SessionEvent::Ready(commands, algorithms)))
+        .await;
 
     loop {
         tokio::select! {
