@@ -24,7 +24,7 @@ jobs:
             formats: dmg
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - name: Dépendances système (Linux)
         if: runner.os == 'Linux'
@@ -34,7 +34,7 @@ jobs:
         run: cargo install cargo-packager --locked --version 0.11.8
       - name: Construction des paquets
         run: cargo packager --release -p sshrust-app --formats ${{ matrix.formats }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: sshrust-${{ runner.os }}
           path: |
