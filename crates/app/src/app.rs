@@ -112,6 +112,7 @@ pub enum Page {
     Hosts,
     Terminal,
     Sftp,
+    Keychain,
     Settings,
 }
 
@@ -176,6 +177,7 @@ pub enum Message {
     ShowHome,
     ShowPage(Page),
     OpenSettings,
+    OpenSettingsAt(crate::settings_view::Section),
     Settings(SettingsMsg),
     Select(TabId),
     Close(TabId),
@@ -348,13 +350,18 @@ impl App {
     }
 
     /// Page affichée par une entrée de la barre latérale.
-    fn show_page(&mut self, page: Page) -> Task<Message> {
+    pub(crate) fn show_page(&mut self, page: Page) -> Task<Message> {
         let last = match page {
             Page::Hosts => {
                 self.set_active(None);
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
+            Page::Keychain => {
+                self.active = None;
+                self.page = Page::Keychain;
+                return Task::none();
+            }
             Page::Terminal => self.tabs.last().map(|t| t.id),
             Page::Sftp => self.sftp_tabs.last().map(|t| t.id),
         };
@@ -860,6 +867,13 @@ impl App {
             Message::ShowHome => self.set_active(None),
             Message::ShowPage(page) => return self.show_page(page),
             Message::OpenSettings => return self.open_settings(),
+            Message::OpenSettingsAt(section) => {
+                let task = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = section;
+                }
+                return task;
+            }
             Message::Settings(message) => return self.settings_update(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
@@ -1334,6 +1348,7 @@ impl App {
                 column![self.tab_bar(TabKind::Sftp), content].into()
             }
             Page::Settings => self.settings_view(),
+            Page::Keychain => self.keychain_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -1645,6 +1660,7 @@ impl App {
                 "↑↓ choisir · Entrée se connecter · Suppr supprimer · clic droit : menu",
             ),
             Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
+            Page::Keychain => ui::caption(t, "Les secrets ne sont jamais affichés"),
         };
         let sessions = match self.tabs.len() + self.sftp_tabs.len() {
             0 => "aucune session".to_owned(),

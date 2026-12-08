@@ -14,8 +14,10 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Formulaire](docs/captures/02-formulaire.png) | ![Réglages](docs/captures/06-reglages.png) |
 | **Clé d'hôte inconnue** | **Clé d'hôte modifiée (bloquant)** |
 | ![Clé inconnue](docs/captures/05-cle-inconnue.png) | ![Clé modifiée](docs/captures/08-cle-modifiee.png) |
-| **Trousseau verrouillé** | **Thème clair** |
-| ![Verrouillage](docs/captures/07-verrouillage.png) | ![Accueil clair](docs/captures/09-accueil-clair.png) |
+| **Trousseau verrouillé** | **Trousseau** |
+| ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
+| **Thème clair** | |
+| ![Accueil clair](docs/captures/09-accueil-clair.png) | |
 
 ## Fonctionnalités
 
@@ -56,7 +58,7 @@ cargo run --release -p sshrust-app
 
 1. Page **Hôtes** : « + Nouvel hôte » (ou « Importer ~/.ssh/config »), puis « Tester la connexion » et « Faire confiance » à la clé du serveur.
 2. « Terminal » sur la carte (ou double-clic, ou Entrée) pour ouvrir une session ; le mot de passe est demandé à la connexion, ou pris dans le trousseau. « SFTP » ouvre les fichiers.
-3. Facultatif : **Trousseau** dans la barre latérale pour enregistrer mots de passe et passphrases, chiffrés.
+3. Facultatif : page **Trousseau** (barre latérale) pour créer, déverrouiller ou verrouiller le trousseau chiffré, voir quels hôtes y ont un secret et les oublier.
 
 ## Raccourcis
 

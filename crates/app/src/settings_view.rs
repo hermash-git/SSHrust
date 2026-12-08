@@ -593,9 +593,10 @@ impl App {
         ))
         .width(460);
         let master: Element<'a, Message> = match &self.vault {
-            VaultState::Absent => {
-                ui::caption(t, "Aucun trousseau : créez-en un depuis la barre latérale (Trousseau).")
-            }
+            VaultState::Absent => ui::caption(
+                t,
+                "Aucun trousseau : créez-en un depuis la barre latérale (Trousseau).",
+            ),
             VaultState::Locked => ui::caption(
                 t,
                 "Déverrouillez le trousseau pour changer son mot de passe maître.",

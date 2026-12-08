@@ -20,7 +20,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 10] = [
+pub const SCENES: [&str; 11] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -31,6 +31,7 @@ pub const SCENES: [&str; 10] = [
     "08-cle-modifiee",
     "09-accueil-clair",
     "10-terminal-clair",
+    "11-trousseau",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -313,6 +314,22 @@ impl App {
                         confirm: "web-0".into(),
                     });
                 }
+            }
+            "11-trousseau" => {
+                // Trousseau FICTIF dans le dossier temporaire de démonstration (~1 s de scrypt).
+                if let Some(paths) = &self.paths
+                    && let Ok(mut vault) = sshrust_vault::Vault::create(
+                        paths.vault_file.clone(),
+                        sshrust_vault::secrecy::SecretString::from("demo-fictif".to_owned()),
+                    )
+                {
+                    for id in [1, 3] {
+                        let _ = vault.set(id, sshrust_core::Zeroizing::new("fictif".into()));
+                    }
+                    self.vault = crate::locking::VaultState::Unlocked(vault);
+                }
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Keychain);
             }
             "06-reglages" => {
                 self.page = crate::app::Page::Settings;

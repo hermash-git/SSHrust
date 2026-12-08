@@ -4,7 +4,7 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::app::{App, Message, Page};
-use crate::locking::{VaultMessage, VaultState};
+use crate::locking::VaultState;
 use crate::ui::{self, Status};
 
 impl App {
@@ -41,22 +41,20 @@ impl App {
         ]
         .spacing(t.spacing.x(0.5));
 
-        // Trousseau : l'entrée déclenche l'action utile (créer, déverrouiller, verrouiller).
-        let action = match &self.vault {
-            VaultState::Absent => "créer",
-            VaultState::Locked => "ouvrir",
-            VaultState::Unlocked(_) => "verrouiller",
-        };
-        let mut security = column![ui::section_label(t, "Sécurité")].spacing(t.spacing.x(0.5));
-        if self.paths.is_some() {
-            security = security.push(ui::nav_item(
+        // Trousseau : une PAGE (état, secrets, verrouillage), jamais une action directe —
+        // sinon un clic verrouille le trousseau qu'on voulait consulter.
+        let secrets = self.vault.vault().map(|v| v.len()).and_then(count);
+        let security = column![
+            ui::section_label(t, "Sécurité"),
+            ui::nav_item(
                 t,
                 "Trousseau",
-                Some(action.to_owned()),
-                false,
-                Message::Vault(VaultMessage::StatusClicked),
-            ));
-        }
+                secrets,
+                page == Page::Keychain,
+                Message::ShowPage(Page::Keychain),
+            ),
+        ]
+        .spacing(t.spacing.x(0.5));
 
         let content = column![
             container(ui::logo(t, 30.0, true)).padding([t.spacing.x(0.5), t.spacing.x(0.75)]),

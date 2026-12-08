@@ -5,6 +5,7 @@ pub mod capture;
 pub mod fonts;
 pub mod form;
 pub mod home;
+pub mod keychain;
 pub mod locking;
 pub mod nav;
 pub mod session;
