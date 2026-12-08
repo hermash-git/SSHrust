@@ -34,6 +34,8 @@ pub struct Entry {
     pub size: u64,
     /// Dernière modification (secondes Unix), si connue.
     pub modified: Option<u64>,
+    /// Droits Unix (bits de mode), si connus.
+    pub permissions: Option<u32>,
 }
 
 impl Entry {
@@ -146,6 +148,7 @@ impl Sftp {
                     name: e.file_name(),
                     size: metadata.size.unwrap_or(0),
                     modified: metadata.mtime.map(u64::from),
+                    permissions: metadata.permissions,
                 }
             })
             .filter(|e| e.name != "." && e.name != "..")
@@ -282,6 +285,39 @@ pub fn part_path(local: &Path) -> PathBuf {
 }
 
 /// Contenu d'un dossier local, au même format que [`Sftp::list`].
+/// Droits Unix d'un fichier local (aucun sous Windows).
+fn local_mode(metadata: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(metadata.permissions().mode())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
+}
+
+/// Droits au format de `ls -l`, sans le type : `0o755` → `rwxr-xr-x`.
+pub fn permissions_string(mode: u32) -> String {
+    let flags = [
+        (0o400, 'r'),
+        (0o200, 'w'),
+        (0o100, 'x'),
+        (0o040, 'r'),
+        (0o020, 'w'),
+        (0o010, 'x'),
+        (0o004, 'r'),
+        (0o002, 'w'),
+        (0o001, 'x'),
+    ];
+    flags
+        .iter()
+        .map(|&(bit, c)| if mode & bit != 0 { c } else { '-' })
+        .collect()
+}
+
 pub fn list_local(path: &Path) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for entry in std::fs::read_dir(path).map_err(local_io(path))? {
@@ -307,6 +343,7 @@ pub fn list_local(path: &Path) -> Result<Vec<Entry>> {
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_secs()),
+            permissions: local_mode(&metadata),
         });
     }
     sort_entries(&mut entries);
@@ -341,7 +378,15 @@ mod tests {
             kind,
             size: 0,
             modified: None,
+            permissions: None,
         }
+    }
+
+    #[test]
+    fn permissions_read_like_ls() {
+        assert_eq!(permissions_string(0o755), "rwxr-xr-x");
+        assert_eq!(permissions_string(0o100600), "rw-------");
+        assert_eq!(permissions_string(0o644), "rw-r--r--");
     }
 
     #[test]

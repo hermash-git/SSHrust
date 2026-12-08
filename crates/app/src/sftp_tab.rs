@@ -3,7 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use iced::widget::{Space, column, container, mouse_area, progress_bar, row, scrollable, text};
+use iced::widget::{
+    Space, column, container, mouse_area, progress_bar, row, scrollable, text, text_input,
+};
 use iced::{Alignment, Background, Border, Element, Length};
 use sshrust_core::sftp::{list_local, remote_join, remote_parent};
 use sshrust_core::{CancelFlag, Entry, Progress};
@@ -11,9 +13,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session::{Connection, SecretSlot, TabId};
 use crate::sftp_session::{Direction, SftpCommand, SftpEvent};
-use crate::storage;
 use crate::theme::Theme;
 use crate::ui::{self, Status};
+use crate::{fonts, storage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -77,7 +79,21 @@ pub struct Transfer {
     pub progress: Progress,
     pub started: Instant,
     pub cancel: CancelFlag,
+    /// Dossier de destination (affiché dans le panneau des transferts).
+    pub destination: String,
 }
+
+/// Transfert terminé (panneau « Transferts »).
+pub struct Finished {
+    pub direction: Direction,
+    pub name: String,
+    pub destination: String,
+    /// Octets transférés, ou erreur.
+    pub result: Result<u64, String>,
+}
+
+/// Transferts terminés gardés à l'écran.
+const HISTORY: usize = 4;
 
 pub struct SftpTab {
     pub id: TabId,
@@ -91,6 +107,8 @@ pub struct SftpTab {
     pub transfer: Option<Transfer>,
     /// Résultat du dernier transfert (message, erreur ?).
     pub last_result: Option<(String, bool)>,
+    /// Derniers transferts terminés, le plus récent d'abord.
+    pub history: Vec<Finished>,
     /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
     pub demo: bool,
 }
@@ -114,6 +132,7 @@ impl SftpTab {
             remote: Pane::default(),
             transfer: None,
             last_result: None,
+            history: Vec::new(),
             demo: false,
         };
         tab.list_local(home.display().to_string());
@@ -198,8 +217,15 @@ impl SftpTab {
         }
         .unwrap_or_default();
         let cancel = CancelFlag::default();
+        let destination = match direction {
+            Direction::Upload => remote_parent(&remote),
+            Direction::Download => local
+                .parent()
+                .map_or_else(String::new, |p| p.display().to_string()),
+        };
         self.transfer = Some(Transfer {
             direction,
+            destination,
             name,
             progress: Progress { done: 0, total: 0 },
             started: Instant::now(),
@@ -317,6 +343,18 @@ impl SftpTab {
             SftpEvent::TransferDone(result) => {
                 let transfer = self.transfer.take();
                 let name = transfer.as_ref().map_or(String::new(), |t| t.name.clone());
+                if let Some(t) = &transfer {
+                    self.history.insert(
+                        0,
+                        Finished {
+                            direction: t.direction,
+                            name: name.clone(),
+                            destination: t.destination.clone(),
+                            result: result.clone(),
+                        },
+                    );
+                    self.history.truncate(HISTORY);
+                }
                 self.last_result = Some(match result {
                     Ok(bytes) => (
                         format!("« {name} » transféré ({})", human_size(bytes)),
@@ -350,187 +388,350 @@ impl SftpTab {
         let c = t.colors;
         let connected = self.is_connected();
         let busy = self.transfer.is_some();
-        let actions = column![
-            ui::primary_button(
-                t,
-                "Envoyer →",
-                (connected && !busy && self.local.selected_file().is_some())
-                    .then_some(SftpMsg::Upload)
-            ),
-            ui::primary_button(
-                t,
-                "← Télécharger",
-                (connected && !busy && self.remote.selected_file().is_some())
-                    .then_some(SftpMsg::Download)
-            ),
-        ]
-        .spacing(t.spacing.x(1.0))
-        .align_x(Alignment::Center);
 
-        let remote_title = match &self.state {
-            SftpState::Connecting => "Distant (connexion…)".to_owned(),
-            SftpState::Ready => format!("Distant · {}", self.connection.label()),
-            SftpState::Failed(_) => "Distant (déconnecté)".to_owned(),
-            SftpState::Closed => "Distant (fermé)".to_owned(),
+        let header = column![
+            text("Fichiers SFTP").size(t.text.h1).color(c.text),
+            text(
+                "Envoyez et téléchargez des fichiers entre cet ordinateur et le serveur ; \
+                 l'interface reste utilisable pendant un transfert."
+            )
+            .size(t.text.md)
+            .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(0.5));
+
+        let local_title: Element<'a, SftpMsg> =
+            text("Cet ordinateur").size(t.text.lg).color(c.text).into();
+        let (status, detail) = match &self.state {
+            SftpState::Connecting => (Status::Pending, "connexion…".to_owned()),
+            SftpState::Ready => (
+                Status::Ok,
+                format!("SFTP · {}", self.connection.target.host),
+            ),
+            SftpState::Failed(_) => (Status::Error, "déconnecté".to_owned()),
+            SftpState::Closed => (Status::Idle, "fermé".to_owned()),
         };
+        let host_name = self.title.strip_prefix("SFTP · ").unwrap_or(&self.title);
+        let remote_title: Element<'a, SftpMsg> = row![
+            ui::status_dot(t, status),
+            text(host_name).size(t.text.lg).color(c.text),
+            text(detail).size(t.text.sm).color(c.text_subtle),
+        ]
+        .spacing(t.spacing.x(1.25))
+        .align_y(Alignment::Center)
+        .into();
         let panes = row![
-            pane_view(t, "Local", &self.local, Side::Local, true),
-            container(actions).center_y(Length::Fill),
+            pane_view(t, local_title, &self.local, Side::Local, true),
             pane_view(t, remote_title, &self.remote, Side::Remote, connected),
         ]
-        .spacing(t.spacing.x(1.5))
+        .spacing(t.spacing.x(2.0))
         .height(Length::Fill);
 
-        container(column![panes, self.transfer_bar(t)].spacing(t.spacing.x(1.5)))
-            .padding(t.spacing.x(2.0))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .style(move |_| ui::surface(c.background, None))
-            .into()
+        let selection = |pane: &Pane| match pane.selected_file() {
+            Some(file) => format!("{} · {}", file.name, human_size(file.size)),
+            None => "Aucun fichier sélectionné".to_owned(),
+        };
+        let actions = row![
+            row![
+                ui::primary_button(
+                    t,
+                    "Envoyer →",
+                    (connected && !busy && self.local.selected_file().is_some())
+                        .then_some(SftpMsg::Upload)
+                ),
+                ui::caption(t, selection(&self.local)),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+            row![
+                ui::secondary_button(
+                    t,
+                    "← Télécharger",
+                    (connected && !busy && self.remote.selected_file().is_some())
+                        .then_some(SftpMsg::Download)
+                ),
+                ui::caption(t, selection(&self.remote)),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        ]
+        .spacing(t.spacing.x(2.0));
+
+        container(
+            column![header, panes, actions, self.transfers_panel(t)].spacing(t.spacing.x(2.5)),
+        )
+        .padding([t.spacing.x(3.0), t.spacing.x(4.0)])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| ui::surface(c.background, None))
+        .into()
     }
 
-    /// Barre du bas : transfert en cours (progression, débit, temps restant, Annuler) ou
-    /// résultat du dernier transfert.
-    fn transfer_bar<'a>(&'a self, t: &'a Theme) -> Element<'a, SftpMsg> {
+    /// Panneau « Transferts » : transfert en cours (progression, débit, temps restant,
+    /// Annuler) puis les derniers transferts terminés.
+    fn transfers_panel<'a>(&'a self, t: &'a Theme) -> Element<'a, SftpMsg> {
         let c = t.colors;
-        let content: Element<'a, SftpMsg> = match &self.transfer {
-            Some(transfer) => {
-                let Progress { done, total } = transfer.progress;
-                let ratio = if total == 0 {
-                    0.0
-                } else {
-                    done as f32 / total as f32
-                };
-                let elapsed = transfer.started.elapsed().as_secs_f64().max(0.001);
-                let speed = done as f64 / elapsed;
-                let eta = if speed > 0.0 && total > done {
-                    format!(" · reste {}", human_duration((total - done) as f64 / speed))
-                } else {
-                    String::new()
-                };
-                let arrow = match transfer.direction {
-                    Direction::Upload => "↑",
-                    Direction::Download => "↓",
-                };
-                row![
-                    text(format!("{arrow} {}", transfer.name))
-                        .size(t.text.md)
-                        .color(c.text),
-                    container(progress_bar(0.0..=1.0, ratio).girth(8)).width(Length::Fill),
-                    ui::caption(
-                        t,
-                        format!(
-                            "{:.0} % · {} / {} · {}/s{eta}",
-                            ratio * 100.0,
-                            human_size(done),
-                            human_size(total),
-                            human_size(speed as u64)
-                        )
-                    ),
-                    ui::ghost_button(t, "Annuler", Some(SftpMsg::Cancel)),
-                ]
-                .spacing(t.spacing.x(1.5))
-                .align_y(Alignment::Center)
-                .into()
-            }
-            None => match &self.last_result {
-                Some((message, is_error)) => text(message.as_str())
-                    .size(t.text.md)
-                    .color(if *is_error { c.error } else { c.success })
-                    .into(),
-                None => match &self.state {
-                    SftpState::Failed(error) => {
-                        text(error.as_str()).size(t.text.md).color(c.error).into()
-                    }
-                    _ => ui::caption(
-                        t,
-                        "Sélectionnez un fichier, puis « Envoyer → » ou « ← Télécharger ».",
-                    ),
-                },
-            },
-        };
-        let radius = t.radius.md;
-        container(content)
-            .padding([t.spacing.x(1.25), t.spacing.x(2.0)])
+        let done = self.history.iter().filter(|f| f.result.is_ok()).count();
+        let failed = self.history.len() - done;
+        let mut summary = Vec::new();
+        if self.transfer.is_some() {
+            summary.push("1 en cours".to_owned());
+        }
+        match done {
+            0 => {}
+            1 => summary.push("1 terminé".into()),
+            n => summary.push(format!("{n} terminés")),
+        }
+        match failed {
+            0 => {}
+            1 => summary.push("1 échec".into()),
+            n => summary.push(format!("{n} échecs")),
+        }
+        let mut title = row![
+            text("Transferts").size(t.text.lg).color(c.text),
+            ui::caption(t, summary.join(" · ")),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(t.spacing.x(2.0))
+        .align_y(Alignment::Center);
+        if self.transfer.is_some() {
+            title = title.push(ui::link_button(t, "Annuler", Some(SftpMsg::Cancel)));
+        }
+
+        let mut rows = column![].spacing(t.spacing.x(2.0));
+        if let Some(transfer) = &self.transfer {
+            let Progress { done, total } = transfer.progress;
+            let ratio = if total == 0 {
+                0.0
+            } else {
+                done as f32 / total as f32
+            };
+            let elapsed = transfer.started.elapsed().as_secs_f64().max(0.001);
+            let speed = done as f64 / elapsed;
+            let eta = if speed > 0.0 && total > done {
+                format!(
+                    " · {} restantes",
+                    human_duration((total - done) as f64 / speed)
+                )
+            } else {
+                String::new()
+            };
+            rows = rows.push(transfer_row(
+                t,
+                transfer.direction,
+                &transfer.name,
+                &transfer.destination,
+                ratio,
+                c.primary,
+                format!(
+                    "{:.0} % · {}/s{eta}",
+                    ratio * 100.0,
+                    human_size(speed as u64)
+                ),
+                c.text_muted,
+            ));
+        }
+        for finished in &self.history {
+            let (ratio, bar, label, color) = match &finished.result {
+                Ok(bytes) => (
+                    1.0,
+                    c.success,
+                    format!("Terminé · {}", human_size(*bytes)),
+                    c.success,
+                ),
+                Err(error) => (0.0, c.error, error.clone(), c.error),
+            };
+            rows = rows.push(transfer_row(
+                t,
+                finished.direction,
+                &finished.name,
+                &finished.destination,
+                ratio,
+                bar,
+                label,
+                color,
+            ));
+        }
+        if self.transfer.is_none() && self.history.is_empty() {
+            rows = rows.push(ui::caption(
+                t,
+                "Aucun transfert pour l'instant : sélectionnez un fichier, puis « Envoyer → » \
+                 ou « ← Télécharger ».",
+            ));
+        }
+        let rows = container(rows).padding(iced::Padding {
+            right: t.spacing.x(2.0),
+            ..iced::Padding::ZERO
+        });
+        container(column![title, scrollable(rows)].spacing(t.spacing.x(2.0)))
+            .padding([t.spacing.x(2.5), t.spacing.x(3.0)])
             .width(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(Background::Color(c.surface)),
-                border: Border {
-                    color: c.border,
-                    width: 1.0,
-                    radius: radius.into(),
-                },
-                ..container::Style::default()
-            })
+            .height(TRANSFERS_HEIGHT)
+            .style(move |_| ui::card(t))
             .into()
     }
 }
 
+/// Hauteur fixe du panneau des transferts (les volets prennent le reste).
+const TRANSFERS_HEIGHT: f32 = 220.0;
+
+/// Une ligne du panneau des transferts : nom → destination, barre, état.
+#[allow(clippy::too_many_arguments)]
+fn transfer_row<'a>(
+    t: &'a Theme,
+    direction: Direction,
+    name: &'a str,
+    destination: &'a str,
+    ratio: f32,
+    bar: iced::Color,
+    label: String,
+    label_color: iced::Color,
+) -> Element<'a, SftpMsg> {
+    let c = t.colors;
+    let arrow = match direction {
+        Direction::Upload => "→",
+        Direction::Download => "←",
+    };
+    column![
+        row![
+            text(name).size(t.text.base).color(c.text),
+            text(arrow).size(t.text.base).color(c.text_muted),
+            text(destination).size(t.text.base).color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(1.0)),
+        row![
+            container(progress_bar(0.0..=1.0, ratio).girth(6).style(move |_| {
+                progress_bar::Style {
+                    background: Background::Color(c.surface_2),
+                    bar: Background::Color(bar),
+                    border: Border {
+                        radius: 3.0.into(),
+                        ..Border::default()
+                    },
+                }
+            }))
+            .width(Length::FillPortion(3)),
+            text(label)
+                .size(t.text.sm)
+                .color(label_color)
+                .width(Length::FillPortion(1)),
+        ]
+        .spacing(t.spacing.x(2.5))
+        .align_y(Alignment::Center),
+    ]
+    .spacing(t.spacing.x(1.0))
+    .into()
+}
+
 fn pane_view<'a>(
     t: &'a Theme,
-    title: impl text::IntoFragment<'a>,
+    title: Element<'a, SftpMsg>,
     pane: &'a Pane,
     side: Side,
     enabled: bool,
 ) -> Element<'a, SftpMsg> {
     let c = t.colors;
     let header = row![
-        text(title).size(t.text.base).color(c.text),
+        title,
         Space::new().width(Length::Fill),
         ui::ghost_button(t, "↑ Parent", enabled.then_some(SftpMsg::Parent(side))),
         ui::ghost_button(t, "Actualiser", enabled.then_some(SftpMsg::Refresh(side))),
     ]
     .spacing(t.spacing.x(0.5))
     .align_y(Alignment::Center);
-    let path = ui::text_field(
-        t,
-        "Chemin",
-        &pane.path_input,
-        pane.error.is_some(),
-        move |v| SftpMsg::PathInput(side, v),
-    );
-    let path_row = row![
-        container(path).width(Length::Fill),
-        ui::ghost_button(t, "Aller", enabled.then_some(SftpMsg::PathSubmit(side))),
-    ]
-    .spacing(t.spacing.x(0.5))
-    .align_y(Alignment::Center);
+    let path = text_input("Chemin", &pane.path_input)
+        .on_input(move |v| SftpMsg::PathInput(side, v))
+        .on_submit_maybe(enabled.then_some(SftpMsg::PathSubmit(side)))
+        .font(fonts::MONO)
+        .size(t.text.sm)
+        .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+        .style(move |_, status| text_input::Style {
+            background: Background::Color(c.background),
+            border: Border {
+                color: match status {
+                    _ if pane.error.is_some() => c.error,
+                    text_input::Status::Focused { .. } => c.primary,
+                    _ => c.border,
+                },
+                width: 1.0,
+                radius: t.radius.md.into(),
+            },
+            icon: c.text_muted,
+            placeholder: c.text_subtle,
+            value: c.text,
+            selection: c.primary_tint,
+        });
 
-    let mut list = column![].spacing(t.spacing.x(0.25));
+    let column_header = |label: &'a str| text(label).size(t.text.xs).color(c.text_subtle);
+    let headers = row![
+        column_header("NOM").width(Length::Fill),
+        column_header("TAILLE").width(SIZE_WIDTH),
+        column_header("MODIFIÉ").width(DATE_WIDTH),
+        column_header("DROITS").width(MODE_WIDTH),
+    ]
+    .spacing(t.spacing.x(1.0))
+    .padding([0.0, t.spacing.x(1.25)]);
+
+    let mut list = column![].spacing(2);
     if let Some(error) = &pane.error {
         list = list.push(text(error.as_str()).size(t.text.sm).color(c.error));
     }
     for entry in &pane.entries {
         let selected = pane.selected.as_deref() == Some(entry.name.as_str());
         let radius = t.radius.sm;
-        let (icon, size) = if entry.is_dir() {
-            ("▸", String::new())
+        let (name, size, name_color) = if entry.is_dir() {
+            (format!("{}/", entry.name), "—".to_owned(), c.accent)
         } else {
-            (" ", human_size(entry.size))
+            (
+                entry.name.clone(),
+                human_size(entry.size),
+                if selected { c.primary } else { c.text },
+            )
         };
         let date = entry
             .modified
             .map(|m| storage::relative_time(storage::now_secs(), m))
             .unwrap_or_default();
+        let mode = entry
+            .permissions
+            .map(sshrust_core::sftp::permissions_string)
+            .unwrap_or_default();
+        // Fichier lisible ou modifiable par tous : droits en couleur d'alerte.
+        let mode_color = match entry.permissions {
+            Some(p) if !entry.is_dir() && p & 0o002 != 0 => c.warning,
+            _ => c.text_subtle,
+        };
         list = list.push(
             mouse_area(
                 container(
                     row![
-                        text(icon).size(t.text.md).color(c.primary).width(16),
-                        text(entry.name.as_str())
+                        text(name)
                             .size(t.text.md)
-                            .color(if entry.is_dir() { c.text } else { c.text_muted })
+                            .color(name_color)
                             .width(Length::Fill),
-                        text(size).size(t.text.sm).color(c.text_subtle).width(90),
-                        text(date).size(t.text.sm).color(c.text_subtle).width(110),
+                        text(size)
+                            .size(t.text.sm)
+                            .color(c.text_muted)
+                            .width(SIZE_WIDTH),
+                        text(date)
+                            .size(t.text.sm)
+                            .color(c.text_muted)
+                            .width(DATE_WIDTH),
+                        text(mode)
+                            .size(t.text.xs)
+                            .font(fonts::MONO)
+                            .color(mode_color)
+                            .width(MODE_WIDTH),
                     ]
                     .spacing(t.spacing.x(1.0))
                     .align_y(Alignment::Center),
                 )
-                .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
+                .padding([t.spacing.x(0.875), t.spacing.x(1.25)])
                 .width(Length::Fill)
                 .style(move |_| container::Style {
-                    background: selected.then_some(Background::Color(c.surface_2)),
+                    background: selected.then_some(Background::Color(c.primary_tint)),
                     border: Border {
                         radius: radius.into(),
                         ..Border::default()
@@ -543,24 +744,21 @@ fn pane_view<'a>(
         );
     }
 
-    let radius = t.radius.md;
     container(
-        column![header, path_row, scrollable(list).height(Length::Fill)].spacing(t.spacing.x(1.0)),
+        column![header, path, headers, scrollable(list).height(Length::Fill)]
+            .spacing(t.spacing.x(1.5)),
     )
-    .padding(t.spacing.x(1.5))
+    .padding([t.spacing.x(2.0), t.spacing.x(2.0)])
     .width(Length::Fill)
     .height(Length::Fill)
-    .style(move |_| container::Style {
-        background: Some(Background::Color(c.surface)),
-        border: Border {
-            color: c.border,
-            width: 1.0,
-            radius: radius.into(),
-        },
-        ..container::Style::default()
-    })
+    .style(move |_| ui::card(t))
     .into()
 }
+
+/// Largeurs des colonnes TAILLE, MODIFIÉ et DROITS.
+const SIZE_WIDTH: f32 = 72.0;
+const DATE_WIDTH: f32 = 96.0;
+const MODE_WIDTH: f32 = 84.0;
 
 /// « 12,3 Mo », « 512 o »…
 pub fn human_size(bytes: u64) -> String {
@@ -627,6 +825,7 @@ mod tests {
             kind: EntryKind::File,
             size: 10,
             modified: None,
+            permissions: None,
         }
     }
 
@@ -700,6 +899,10 @@ mod tests {
             t.last_result,
             Some(("« local.txt » : transfert annulé".into(), true))
         );
+        // Historique du panneau « Transferts » : destination = dossier distant.
+        assert_eq!(t.history.len(), 1);
+        assert_eq!(t.history[0].destination, "/tmp");
+        assert_eq!(t.history[0].result, Err("transfert annulé".into()));
         t.on_event(SftpEvent::Failed {
             message: "réseau".into(),
             retryable: true,

@@ -93,6 +93,7 @@ fn entry(name: &str, kind: EntryKind, size: u64, ago: u64) -> Entry {
         kind,
         size,
         modified: Some(now_secs().saturating_sub(ago)),
+        permissions: Some(if kind == EntryKind::Dir { 0o755 } else { 0o644 }),
     }
 }
 
@@ -236,6 +237,22 @@ impl App {
             };
             transfer.started = Instant::now() - Duration::from_millis(1_400);
         }
+        use crate::sftp_session::Direction;
+        use crate::sftp_tab::Finished;
+        sftp.history = vec![
+            Finished {
+                direction: Direction::Upload,
+                name: "deploy.sh".into(),
+                destination: "/home/deploy/releases".into(),
+                result: Ok(2_316),
+            },
+            Finished {
+                direction: Direction::Download,
+                name: "CHANGELOG.md".into(),
+                destination: "/home/demo/Projets/app".into(),
+                result: Ok(9_870),
+            },
+        ];
         app.sftp_tabs.push(sftp);
         app.next_id = 200;
         Some(app)
