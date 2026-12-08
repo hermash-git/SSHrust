@@ -46,7 +46,9 @@ Résultat dans `dist/` :
 - `sshrust_0.1.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
 - `PKGBUILD` + `sshrust_0.1.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
 
-La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`. Windows (NSIS / MSI) et macOS (DMG) sont pris en charge par cargo-packager mais n'ont pas été construits ni testés.
+La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`.
+
+Windows (installeur NSIS `.exe`) et macOS (`.dmg`, non signé : clic droit › Ouvrir au premier lancement) sont construits par GitHub Actions (workflow « Paquets », lancement manuel ou tag `v*`), avec l'AppImage et le `.deb` Linux.
 
 Ou directement depuis les sources :
 
