@@ -3,7 +3,7 @@
 Client SSH desktop 100 % Rust, inspiré de Termius : simple, moderne, thème sombre (puis clair).
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : étapes 0 à 6 terminées (préparation, cœur SSH, terminal, coque, hôtes et stockage, sécurité, fiabilité) ; étape 7 (SFTP) à venir. Sécurité : voir [docs/securite.md](docs/securite.md).
+> Statut : étapes 0 à 7 terminées (préparation, cœur SSH, terminal, coque, hôtes et stockage, sécurité, fiabilité, SFTP) ; étape 8 (finitions) à venir. Sécurité : voir [docs/securite.md](docs/securite.md).
 
 ## Lancer l'application
 
@@ -18,6 +18,8 @@ Pour le conteneur de test : adresse `127.0.0.1`, port `2222`, utilisateur `test`
 Sécurité : la clé du serveur est vérifiée à chaque connexion (confirmation la première fois, blocage si elle change) ; un coffre chiffré facultatif (bouton en bas à droite) garde mots de passe et passphrases derrière un mot de passe maître, avec verrouillage automatique après 15 minutes ; l'authentification par agent SSH (`SSH_AUTH_SOCK`) est disponible.
 
 Fiabilité : une coupure réseau est détectée en ~45 s (keepalive) ; un bandeau propose « Reconnecter », et la reconnexion est automatique (3 essais) quand aucun mot de passe n'est à redemander.
+
+SFTP : « Ouvrir SFTP » (menu de l'hôte ou barre du bas d'une session) ouvre deux volets, local et distant ; « Envoyer → » / « ← Télécharger » transfèrent le fichier sélectionné avec progression et annulation.
 
 Raccourcis : Ctrl+Maj+T nouvel onglet (accueil), Ctrl+Maj+W fermer l'onglet, Ctrl+Tab onglet suivant, Ctrl+Maj+L verrouiller ; sur l'accueil, ↑↓ pour choisir, Entrée pour se connecter, Suppr pour supprimer, clic droit pour le menu.
 
