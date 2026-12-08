@@ -91,6 +91,8 @@ pub struct SftpTab {
     pub transfer: Option<Transfer>,
     /// Résultat du dernier transfert (message, erreur ?).
     pub last_result: Option<(String, bool)>,
+    /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
+    pub demo: bool,
 }
 
 impl SftpTab {
@@ -112,6 +114,7 @@ impl SftpTab {
             remote: Pane::default(),
             transfer: None,
             last_result: None,
+            demo: false,
         };
         tab.list_local(home.display().to_string());
         tab

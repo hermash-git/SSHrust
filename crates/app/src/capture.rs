@@ -1,0 +1,299 @@
+//! Mode capture : `SSHRUST_SCREENSHOT=<dossier>` lance l'application sur des données de
+//! DÉMONSTRATION (hôtes fictifs aux adresses réservées à la documentation, terminal et SFTP
+//! sans réseau), capture sa propre fenêtre en PNG pour chaque scène, puis quitte.
+//!
+//! Aucun fichier réel n'est lu ni écrit : tout passe par un dossier temporaire vide.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use iced::{Task, window};
+use sshrust_core::{Entry, EntryKind, Host, HostAuth, HostKeyPolicy, HostStore, Target};
+
+use crate::app::{App, Message, Modal};
+use crate::form::{HostForm, Probe};
+use crate::session::{Connection, SecretSlot};
+use crate::settings::{Settings, ThemeChoice};
+use crate::settings_view::{Section, SettingsPage};
+use crate::sftp_tab::{SftpState, SftpTab};
+use crate::storage::{Paths, now_secs};
+use crate::tab::{Tab, TabState};
+
+/// Scènes capturées, dans l'ordre (nom du fichier PNG).
+pub const SCENES: [&str; 8] = [
+    "01-accueil",
+    "02-formulaire",
+    "03-terminal",
+    "04-sftp",
+    "05-cle-inconnue",
+    "06-reglages",
+    "07-accueil-clair",
+    "08-terminal-clair",
+];
+
+/// Dossier de sortie demandé, s'il y en a un.
+pub fn requested_dir() -> Option<PathBuf> {
+    std::env::var_os("SSHRUST_SCREENSHOT").map(PathBuf::from)
+}
+
+/// Clé publique fictive (Ed25519) pour la modale « clé inconnue ».
+const DEMO_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPkAnffpA+KhYd6Qd0ONW1c6iXpSnnjRK+KzSXf6szJW";
+
+fn demo_host(id: u64, name: &str, user: &str, address: &str, group: &str, ago: u64) -> Host {
+    Host {
+        id,
+        name: name.into(),
+        address: address.into(),
+        port: 22,
+        user: user.into(),
+        auth: HostAuth::Agent,
+        group: Some(group.into()),
+        tags: Vec::new(),
+        fingerprint: None,
+        last_connected: (ago > 0).then(|| now_secs().saturating_sub(ago)),
+    }
+}
+
+/// Contenu du terminal de démonstration (séquences ANSI, comme un vrai shell).
+const TERMINAL_DEMO: &str = "\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ ls -la --color\r\n\
+total 48\r\n\
+drwxr-xr-x  6 deploy deploy 4096 déc.  8 09:12 \x1b[1;34m.\x1b[0m\r\n\
+drwxr-xr-x 12 deploy deploy 4096 déc.  2 17:40 \x1b[1;34m..\x1b[0m\r\n\
+-rw-r--r--  1 deploy deploy  812 déc.  8 09:10 Cargo.toml\r\n\
+drwxr-xr-x  3 deploy deploy 4096 déc.  8 09:12 \x1b[1;34mconfig\x1b[0m\r\n\
+-rwxr-xr-x  1 deploy deploy 2316 déc.  6 11:05 \x1b[1;32mdeploy.sh\x1b[0m\r\n\
+drwxr-xr-x  2 deploy deploy 4096 déc.  8 08:59 \x1b[1;34mlogs\x1b[0m\r\n\
+-rw-r--r--  1 deploy deploy 1043 déc.  1 14:22 README.md\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ git log --oneline -4\r\n\
+\x1b[33m4f2a9c1\x1b[0m (\x1b[1;36mHEAD -> main\x1b[0m) feat: cache des réponses\r\n\
+\x1b[33m9b07e3d\x1b[0m fix: délai de connexion à la base\r\n\
+\x1b[33m1c88d20\x1b[0m docs: guide de déploiement\r\n\
+\x1b[33m7e51b6a\x1b[0m chore: mise à jour des dépendances\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ systemctl status app --no-pager | head -3\r\n\
+\x1b[1;32m●\x1b[0m app.service - Application web\r\n\
+\x20    Loaded: loaded (/etc/systemd/system/app.service; enabled)\r\n\
+\x20    Active: \x1b[1;32mactive (running)\x1b[0m since lun. 2026-12-07 18:02:11 CET\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ ";
+
+fn entry(name: &str, kind: EntryKind, size: u64, ago: u64) -> Entry {
+    Entry {
+        name: name.into(),
+        kind,
+        size,
+        modified: Some(now_secs().saturating_sub(ago)),
+    }
+}
+
+impl App {
+    /// Application de démonstration : dossier temporaire vide, hôtes fictifs, onglets sans
+    /// connexion. `None` si le dossier temporaire ne peut pas être créé.
+    pub fn demo() -> Option<Self> {
+        let root = std::env::temp_dir().join(format!("sshrust-demo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).ok()?;
+        let paths = Paths {
+            hosts_file: root.join("hosts.toml"),
+            home: root.join("home"),
+            ssh_config: root.join("ssh_config"),
+            known_hosts: root.join("known_hosts"),
+            ssh_known_hosts: root.join("openssh_known_hosts"),
+            vault_file: root.join("vault.age"),
+        };
+        let mut app = Self::with(Some(paths.clone()), Settings::default(), None);
+        let mut store = HostStore::load(&paths.hosts_file).ok()?;
+        for host in [
+            demo_host(1, "web-01", "deploy", "203.0.113.10", "Production", 420),
+            demo_host(2, "web-02", "deploy", "203.0.113.11", "Production", 86_400),
+            demo_host(
+                3,
+                "base-de-données",
+                "postgres",
+                "198.51.100.20",
+                "Production",
+                3 * 86_400,
+            ),
+            demo_host(4, "sauvegarde", "backup", "198.51.100.40", "Interne", 0),
+            demo_host(5, "intégration", "ci", "192.0.2.15", "Interne", 7_200),
+        ] {
+            store.upsert(host);
+        }
+        app.store = Ok(store);
+        app.selected = Some(1);
+
+        let connection = Connection {
+            host_id: 1,
+            target: Target {
+                host: "203.0.113.10".into(),
+                port: 22,
+                user: "deploy".into(),
+                host_key: HostKeyPolicy::Fingerprint("SHA256:démonstration".into()),
+            },
+            auth: HostAuth::Agent,
+        };
+        let grid = app.demo_grid();
+        let mut terminal = Tab::new(
+            100,
+            "web-01".into(),
+            connection.clone(),
+            SecretSlot::default(),
+            grid,
+            app.theme.terminal_palette(),
+        );
+        terminal.demo = true;
+        terminal.state = TabState::Connected {
+            since: Instant::now() - Duration::from_secs(754),
+        };
+        terminal.show(TERMINAL_DEMO.as_bytes());
+        app.tabs.push(terminal);
+
+        let mut sftp = SftpTab::new(
+            101,
+            "SFTP · web-01".into(),
+            connection,
+            SecretSlot::default(),
+            Path::new("/home/demo"),
+        );
+        sftp.demo = true;
+        sftp.state = SftpState::Ready;
+        sftp.local.error = None;
+        sftp.local.path = "/home/demo/Projets/app".into();
+        sftp.local.path_input = sftp.local.path.clone();
+        sftp.local.entries = vec![
+            entry("assets", EntryKind::Dir, 0, 3_600),
+            entry("config", EntryKind::Dir, 0, 86_400),
+            entry("app-1.4.2.tar.gz", EntryKind::File, 48_234_000, 600),
+            entry("deploy.sh", EntryKind::File, 2_316, 2 * 86_400),
+            entry("notes.md", EntryKind::File, 4_120, 5 * 86_400),
+        ];
+        sftp.local.selected = Some("app-1.4.2.tar.gz".into());
+        sftp.remote.path = "/home/deploy/releases".into();
+        sftp.remote.path_input = sftp.remote.path.clone();
+        sftp.remote.entries = vec![
+            entry("1.4.0", EntryKind::Dir, 0, 20 * 86_400),
+            entry("1.4.1", EntryKind::Dir, 0, 6 * 86_400),
+            entry("app-1.4.1.tar.gz", EntryKind::File, 47_901_000, 6 * 86_400),
+            entry("CHANGELOG.md", EntryKind::File, 9_870, 6 * 86_400),
+        ];
+        sftp.start_transfer(
+            crate::sftp_session::Direction::Upload,
+            "/home/demo/Projets/app/app-1.4.2.tar.gz".into(),
+            "/home/deploy/releases/app-1.4.2.tar.gz".into(),
+            false,
+        );
+        if let Some(transfer) = &mut sftp.transfer {
+            transfer.progress = sshrust_core::Progress {
+                done: 31_000_000,
+                total: 48_234_000,
+            };
+            transfer.started = Instant::now() - Duration::from_millis(1_400);
+        }
+        app.sftp_tabs.push(sftp);
+        app.next_id = 200;
+        Some(app)
+    }
+
+    fn demo_grid(&self) -> (usize, usize) {
+        let l = &self.theme.layout;
+        let area = iced::Size::new(
+            crate::app::WINDOW.width - 2.0 * l.terminal_padding,
+            crate::app::WINDOW.height
+                - l.tab_bar_height
+                - l.status_bar_height
+                - 2.0 * l.terminal_padding,
+        );
+        self.metrics.grid_size(area)
+    }
+
+    /// Met l'interface dans l'état de la scène `index`.
+    fn stage(&mut self, index: usize) {
+        self.modal = None;
+        self.form = None;
+        self.show_settings = false;
+        self.active = None;
+        match SCENES[index] {
+            "01-accueil" => {}
+            "02-formulaire" => {
+                if let (Some(host), Some(paths)) = (self.host(1).cloned(), self.paths.clone()) {
+                    let mut form = HostForm::edit(&host, paths.home.clone(), paths.known_hosts());
+                    form.probe = Probe::Verified;
+                    self.form = Some(form);
+                }
+            }
+            "03-terminal" | "08-terminal-clair" => self.active = Some(100),
+            "04-sftp" => self.active = Some(101),
+            "05-cle-inconnue" => {
+                if let Ok(key) = sshrust_core::PublicKey::from_openssh(DEMO_KEY) {
+                    self.modal = Some(Modal::HostKeyUnknown {
+                        host_id: 4,
+                        fingerprint: sshrust_core::known_hosts::fingerprint(&key),
+                        key_type: "ssh-ed25519".into(),
+                        other_types: false,
+                        key,
+                    });
+                }
+            }
+            "06-reglages" => {
+                self.show_settings = true;
+                let page = self.settings_page.get_or_insert_with(SettingsPage::default);
+                page.section = Section::Terminal;
+                page.system_fonts = Some(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);
+            }
+            "07-accueil-clair" => self.set_theme(ThemeChoice::Light),
+            _ => {}
+        }
+    }
+
+    /// Prépare la scène `index`, laisse l'interface se dessiner, puis capture la fenêtre.
+    pub(crate) fn capture_step(&mut self, index: usize) -> Task<Message> {
+        if index >= SCENES.len() {
+            return iced::exit();
+        }
+        self.stage(index);
+        Task::perform(tokio::time::sleep(Duration::from_millis(700)), |()| ())
+            .then(|()| window::latest())
+            .then(|id| match id {
+                Some(id) => window::screenshot(id).map(Some),
+                None => Task::done(None),
+            })
+            .map(move |shot| Message::Captured(index, shot))
+    }
+
+    /// Enregistre la capture de la scène `index` en PNG, puis passe à la suivante.
+    pub(crate) fn captured(
+        &mut self,
+        index: usize,
+        shot: Option<window::Screenshot>,
+        dir: &Path,
+    ) -> Task<Message> {
+        match shot {
+            Some(shot) => {
+                let path = dir.join(format!("{}.png", SCENES[index]));
+                match write_png(&path, &shot) {
+                    Ok(()) => println!("capture : {}", path.display()),
+                    Err(e) => eprintln!("capture {} impossible : {e}", path.display()),
+                }
+            }
+            None => eprintln!("fenêtre introuvable pour la capture {}", SCENES[index]),
+        }
+        self.capture_step(index + 1)
+    }
+}
+
+/// Écrit une capture RGBA en PNG.
+fn write_png(path: &Path, shot: &window::Screenshot) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut encoder = png::Encoder::new(file, shot.size.width, shot.size.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().map_err(std::io::Error::other)?;
+    writer
+        .write_image_data(&shot.rgba)
+        .map_err(std::io::Error::other)?;
+    writer.finish().map_err(std::io::Error::other)
+}

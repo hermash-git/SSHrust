@@ -117,7 +117,7 @@ pub struct App {
     opening: HashMap<u64, TabKind>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
-    next_id: TabId,
+    pub(crate) next_id: TabId,
     pub(crate) search: String,
     pub(crate) paths: Option<Paths>,
     /// Hôtes enregistrés, ou message d'erreur si le fichier est illisible (il n'est alors
@@ -200,6 +200,8 @@ pub enum Message {
     Sftp(TabId, SftpMsg),
     ConfirmOverwrite,
     RetryTick(Instant),
+    /// Mode capture : la scène `0` a été capturée (ou la fenêtre est introuvable).
+    Captured(usize, Option<window::Screenshot>),
 }
 
 impl App {
@@ -212,6 +214,16 @@ impl App {
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
+        Self::with(paths, settings, settings_path)
+    }
+
+    /// Construction à partir de chemins et de réglages donnés (application normale, ou
+    /// démonstration du mode capture, qui n'utilise aucun fichier réel).
+    pub(crate) fn with(
+        paths: Option<Paths>,
+        settings: Settings,
+        settings_path: Option<PathBuf>,
+    ) -> Self {
         let theme = Theme::from_choice(settings.theme);
         let metrics = fonts::terminal_metrics(f32::from(settings.terminal_font_size));
         let store = match &paths {
@@ -930,6 +942,11 @@ impl App {
             Message::Activity => self.last_activity = Instant::now(),
             Message::Reconnect(id) => return self.reconnect(id),
             Message::RetryTick(now) => self.retry_tick(now),
+            Message::Captured(index, shot) => {
+                if let Some(dir) = crate::capture::requested_dir() {
+                    return self.captured(index, shot, &dir);
+                }
+            }
             Message::LockTick(now) => {
                 if self.can_lock()
                     && let Some(after) = self.auto_lock_after
@@ -1194,6 +1211,13 @@ impl App {
 
     /// Démarrage : focus sur le mot de passe maître si l'écran de verrouillage est affiché.
     pub fn boot() -> (Self, Task<Message>) {
+        // Mode capture : démonstration sans aucun fichier réel, puis sortie.
+        if crate::capture::requested_dir().is_some()
+            && let Some(mut app) = Self::demo()
+        {
+            let task = app.capture_step(0);
+            return (app, task);
+        }
         let app = Self::new();
         let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
@@ -1458,6 +1482,8 @@ impl App {
         let mut subscriptions: Vec<_> = self
             .tabs
             .iter()
+            // Onglets de démonstration (mode capture) : aucune connexion.
+            .filter(|tab| !tab.demo)
             .map(|tab| {
                 session::subscription(tab.id, tab.connection.clone(), tab.secret.clone())
                     .map(Message::Session)
@@ -1493,7 +1519,7 @@ impl App {
                 }
             });
         }
-        for tab in &self.sftp_tabs {
+        for tab in self.sftp_tabs.iter().filter(|tab| !tab.demo) {
             subscriptions.push(
                 sftp_session::subscription(tab.id, tab.connection.clone(), tab.secret.clone())
                     .map(Message::SftpSession),

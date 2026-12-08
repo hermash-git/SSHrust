@@ -70,6 +70,8 @@ pub struct Tab {
     attempts: u8,
     /// La connexion en cours est une reconnexion (messages adaptés).
     reconnecting: bool,
+    /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
+    pub demo: bool,
 }
 
 impl Tab {
@@ -95,6 +97,7 @@ impl Tab {
             retry: None,
             attempts: 0,
             reconnecting: false,
+            demo: false,
         }
     }
 
@@ -125,6 +128,12 @@ impl Tab {
             // La tâche peut être terminée : on ignore l'erreur.
             let _ = commands.send(command);
         }
+    }
+
+    /// Affiche des octets comme s'ils venaient du serveur (démonstration).
+    pub fn show(&mut self, bytes: &[u8]) {
+        self.engine.feed(bytes);
+        self.refresh();
     }
 
     /// Nouvelle palette (changement de thème) : l'écran est recalculé avec ses couleurs.

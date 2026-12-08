@@ -1,6 +1,7 @@
 //! Application iced de SSHRUST.
 
 pub mod app;
+pub mod capture;
 pub mod fonts;
 pub mod form;
 pub mod home;

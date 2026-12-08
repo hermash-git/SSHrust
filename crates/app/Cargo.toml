@@ -20,6 +20,7 @@ serde.workspace = true
 toml.workspace = true
 rfd.workspace = true
 fontdb.workspace = true
+png.workspace = true
 
 [dev-dependencies]
 ttf-parser.workspace = true
