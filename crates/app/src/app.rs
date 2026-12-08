@@ -1181,7 +1181,7 @@ impl App {
             if self.can_lock() {
                 return self.lock();
             }
-            self.error("Créez d'abord un coffre (barre du bas) pour pouvoir verrouiller.");
+            self.error("Créez d'abord un trousseau (barre latérale) pour pouvoir verrouiller.");
             return Task::none();
         }
         if ctrl_shift && is("t") {

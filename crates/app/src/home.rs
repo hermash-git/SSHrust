@@ -550,7 +550,7 @@ impl App {
                     if self.vault.vault().is_some() {
                         Element::from(
                             checkbox(prompt.save_to_vault)
-                                .label("Enregistrer dans le coffre")
+                                .label("Enregistrer dans le trousseau")
                                 .on_toggle(Message::SecretSaveToVault)
                                 .size(t.text.base)
                                 .text_size(t.text.md),
@@ -558,7 +558,7 @@ impl App {
                     } else {
                         ui::caption(
                             t,
-                            "Créez ou déverrouillez le coffre (barre du bas) pour enregistrer \
+                            "Créez ou déverrouillez le trousseau (barre latérale) pour enregistrer \
                              ce secret.",
                         )
                     },

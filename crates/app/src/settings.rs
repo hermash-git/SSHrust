@@ -58,7 +58,8 @@ impl Default for Settings {
         Self {
             theme: ThemeChoice::Dark,
             terminal_font: DEFAULT_FONT.into(),
-            terminal_font_size: 14,
+            // 13 pt, comme le design (les réglages déjà enregistrés sont conservés).
+            terminal_font_size: 13,
             cursor: CursorChoice::Block,
             auto_lock_minutes: 15,
         }
@@ -160,7 +161,7 @@ mod tests {
         std::fs::write(&path, "theme = \"light\"\n").unwrap();
         let partial = Settings::load(&path);
         assert_eq!(partial.theme, ThemeChoice::Light);
-        assert_eq!(partial.terminal_font_size, 14);
+        assert_eq!(partial.terminal_font_size, 13);
     }
 
     #[test]

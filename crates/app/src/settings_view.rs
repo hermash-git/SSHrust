@@ -200,7 +200,7 @@ impl App {
                 page.master_new = Zeroizing::new(String::new());
                 page.master_confirm = Zeroizing::new(String::new());
                 page.master_message = Some((
-                    "Mot de passe maître changé (coffre rechiffré).".into(),
+                    "Mot de passe maître changé (trousseau rechiffré).".into(),
                     false,
                 ));
                 self.request_vault_save()
@@ -594,11 +594,11 @@ impl App {
         .width(460);
         let master: Element<'a, Message> = match &self.vault {
             VaultState::Absent => {
-                ui::caption(t, "Aucun coffre : créez-en un depuis la barre du bas.")
+                ui::caption(t, "Aucun trousseau : créez-en un depuis la barre latérale (Trousseau).")
             }
             VaultState::Locked => ui::caption(
                 t,
-                "Déverrouillez le coffre pour changer son mot de passe maître.",
+                "Déverrouillez le trousseau pour changer son mot de passe maître.",
             ),
             VaultState::Unlocked(_) => {
                 let submit = Message::Settings(SettingsMsg::ChangeMaster);
@@ -644,13 +644,13 @@ impl App {
         column![
             self.heading(
                 "Verrouillage automatique",
-                "Après cette durée sans clavier, clic ni molette, le coffre se verrouille."
+                "Après cette durée sans clavier, clic ni molette, le trousseau se verrouille."
             ),
             locks,
             Space::new().height(t.spacing.x(2.0)),
             self.heading(
                 "Mot de passe maître",
-                "Le coffre est rechiffré avec le nouveau mot de passe."
+                "Le trousseau est rechiffré avec le nouveau mot de passe."
             ),
             master,
         ]

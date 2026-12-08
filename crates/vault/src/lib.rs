@@ -27,17 +27,17 @@ const FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
-    #[error("un coffre existe déjà ({})", .0.display())]
+    #[error("un trousseau existe déjà ({})", .0.display())]
     AlreadyExists(PathBuf),
-    #[error("aucun coffre ({})", .0.display())]
+    #[error("aucun trousseau ({})", .0.display())]
     NotFound(PathBuf),
     #[error("mot de passe maître incorrect")]
     WrongPassword,
-    #[error("coffre endommagé ou modifié : {0}")]
+    #[error("trousseau endommagé ou modifié : {0}")]
     Corrupted(String),
-    #[error("format de coffre non pris en charge (version {0})")]
+    #[error("format de trousseau non pris en charge (version {0})")]
     UnsupportedVersion(u32),
-    #[error("lecture ou écriture du coffre {} impossible : {source}", path.display())]
+    #[error("lecture ou écriture du trousseau {} impossible : {source}", path.display())]
     Io {
         path: PathBuf,
         #[source]

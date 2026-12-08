@@ -381,7 +381,7 @@ impl App {
                     self.vault = VaultState::Unlocked(vault);
                     self.create_vault = None;
                     self.notice = Some((
-                        "Coffre créé. Cochez « Enregistrer dans le coffre » à la prochaine \
+                        "Trousseau créé. Cochez « Enregistrer dans le trousseau » à la prochaine \
                          connexion pour y garder un mot de passe."
                             .into(),
                         false,
@@ -401,7 +401,7 @@ impl App {
             }
             VaultMessage::Saved(result) => {
                 if let Err(error) = result {
-                    self.notice = Some((format!("Coffre non enregistré : {error}"), true));
+                    self.notice = Some((format!("Trousseau non enregistré : {error}"), true));
                 }
                 if self.save_queue.finished() {
                     return match self.vault.vault().map(Vault::save_job) {
@@ -438,9 +438,9 @@ impl App {
         let c = t.colors;
         let submit = (!create.busy).then_some(Message::Vault(VaultMessage::Create));
         let mut content = column![
-            text("Créer le coffre").size(t.text.h4).color(c.text),
+            text("Créer le trousseau").size(t.text.h4).color(c.text),
             text(format!(
-                "Le coffre chiffre vos mots de passe et passphrases avec un mot de passe maître \
+                "Le trousseau chiffre vos mots de passe et passphrases avec un mot de passe maître \
                  (au moins {MIN_MASTER_LEN} caractères). Il ne peut PAS être récupéré en cas \
                  d'oubli."
             ))
