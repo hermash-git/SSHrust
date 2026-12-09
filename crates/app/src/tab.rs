@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
 use sshrust_core::Zeroizing;
 use sshrust_terminal::{
-    Engine, MouseAction, Palette, Screen, TerminalEvent, encode_key, encode_mouse, encode_paste,
-    key_for_terminal,
+    Engine, MouseAction, Palette, Screen, SearchStatus, TerminalEvent, encode_key, encode_mouse,
+    encode_paste, key_for_terminal,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -75,6 +75,16 @@ pub struct Tab {
     reconnecting: bool,
     /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
     pub demo: bool,
+    /// Barre de recherche ouverte (Ctrl+Maj+F) : texte cherché et compteur.
+    pub search: Option<SearchBar>,
+}
+
+/// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
+/// (pas à chaque octet reçu : lister 10 000 lignes coûte quelques dizaines de ms).
+#[derive(Debug, Clone, Default)]
+pub struct SearchBar {
+    pub text: String,
+    pub status: SearchStatus,
 }
 
 impl Tab {
@@ -102,6 +112,7 @@ impl Tab {
             attempts: 0,
             reconnecting: false,
             demo: false,
+            search: None,
         }
     }
 
@@ -309,6 +320,37 @@ impl Tab {
         KeyOutcome::Handled
     }
 
+    /// Ouvre la barre de recherche (ou la garde ouverte avec son texte).
+    pub fn open_search(&mut self) {
+        if self.search.is_none() {
+            self.search = Some(SearchBar::default());
+        }
+    }
+
+    /// Nouveau texte cherché : la correspondance la plus récente devient la courante.
+    pub fn set_search_text(&mut self, text: String) {
+        let status = self.engine.search(&text);
+        self.search = Some(SearchBar { text, status });
+        self.refresh();
+    }
+
+    /// Correspondance suivante : `older` = vers le haut (plus ancienne).
+    pub fn search_step(&mut self, older: bool) {
+        if let Some(bar) = self.search.as_mut() {
+            bar.status = self.engine.search_step(older);
+            self.refresh();
+        }
+    }
+
+    /// Ferme la recherche et revient en bas (là où le shell écrit).
+    pub fn close_search(&mut self) {
+        if self.search.take().is_some() {
+            self.engine.clear_search();
+            self.engine.scroll_to_bottom();
+            self.refresh();
+        }
+    }
+
     fn scroll(&mut self, lines: i32) -> KeyOutcome {
         self.engine.scroll(lines);
         self.refresh();
@@ -416,6 +458,9 @@ mod tests {
             background: Default::default(),
             cursor: Default::default(),
             selection: Default::default(),
+            search_match: Default::default(),
+            search_focus: Default::default(),
+            search_focus_text: Default::default(),
             ansi: Default::default(),
         };
         Tab::new(
@@ -437,6 +482,29 @@ mod tests {
             message: "réseau".into(),
             retryable: true,
         }
+    }
+
+    #[test]
+    fn search_bar_counts_steps_and_returns_to_the_bottom() {
+        let mut t = tab();
+        let lines: String = (0..200).map(|i| format!("ligne {i}\r\n")).collect();
+        t.engine.feed(lines.as_bytes());
+        t.open_search();
+        t.set_search_text("ligne 1".into());
+        // « ligne 1 », « ligne 10 »…« ligne 19 », « ligne 100 »…« ligne 199 » : 111.
+        let bar = t.search.clone().unwrap();
+        assert_eq!((bar.status.current, bar.status.total), (Some(111), 111));
+        t.search_step(true);
+        assert_eq!(t.search.as_ref().unwrap().status.current, Some(110));
+        // Texte absent : aucun résultat.
+        t.set_search_text("ligne 1000".into());
+        assert_eq!(t.search.as_ref().unwrap().status.total, 0);
+        t.set_search_text("ligne 12".into());
+        t.search_step(true);
+        assert!(t.screen.display_offset > 0);
+        t.close_search();
+        assert!(t.search.is_none());
+        assert_eq!(t.screen.display_offset, 0);
     }
 
     #[test]

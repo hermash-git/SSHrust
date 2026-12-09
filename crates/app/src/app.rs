@@ -31,6 +31,7 @@ pub const WINDOW: Size = Size::new(1440.0, 900.0);
 
 /// Identifiant du champ de la modale de secret (pour lui donner le focus).
 pub(crate) const SECRET_INPUT: &str = "secret-input";
+const SEARCH_INPUT: &str = "terminal-search";
 
 /// Secret demandé à la connexion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +167,9 @@ pub struct App {
     pub(crate) auto_lock_after: Option<Duration>,
     pub(crate) settings: Settings,
     settings_path: Option<PathBuf>,
+    /// Modificateurs tenus (Maj+Entrée dans la barre de recherche, que le champ ne distingue
+    /// pas d'Entrée).
+    modifiers: keyboard::Modifiers,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +186,13 @@ pub enum Message {
     Settings(SettingsMsg),
     Select(TabId),
     Close(TabId),
+    /// Recherche dans l'historique d'un onglet de terminal.
+    SearchInput(TabId, String),
+    /// Entrée dans le champ : plus ancienne, ou plus récente avec Maj.
+    SearchSubmit(TabId),
+    /// Flèches de la barre : `true` = plus ancienne (vers le haut).
+    SearchStep(TabId, bool),
+    SearchClose(TabId),
     Tick,
     // Accueil
     Search(String),
@@ -299,6 +310,7 @@ impl App {
             auto_lock_after: locking::auto_lock_after(settings.auto_lock()),
             settings,
             settings_path,
+            modifiers: keyboard::Modifiers::default(),
         }
     }
 
@@ -859,7 +871,31 @@ impl App {
                 text,
                 ..
             }) => return self.key(&key, &modified_key, location, modifiers, text.as_deref()),
+            Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
+                self.modifiers = modifiers;
+            }
             Message::Key(_) => {}
+            Message::SearchInput(id, text) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.set_search_text(text);
+                }
+            }
+            Message::SearchSubmit(id) => {
+                let older = !self.modifiers.shift();
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.search_step(older);
+                }
+            }
+            Message::SearchStep(id, older) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.search_step(older);
+                }
+            }
+            Message::SearchClose(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.close_search();
+                }
+            }
             Message::Paste(id, Some(text)) => {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.paste(&text);
@@ -1229,6 +1265,19 @@ impl App {
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
+        // Recherche dans l'historique (Ctrl+Maj+F, libre dans bash, vim et tmux).
+        if ctrl_shift && is("f") {
+            tab.open_search();
+            return Task::batch([
+                iced::widget::operation::focus(SEARCH_INPUT),
+                iced::widget::operation::select_all(SEARCH_INPUT),
+            ]);
+        }
+        // Barre ouverte mais champ quitté (le champ garde Échap pour lui) : Échap la ferme.
+        if tab.search.is_some() && *key == Key::Named(Named::Escape) {
+            tab.close_search();
+            return Task::none();
+        }
         match tab.key(key, modified_key, location, modifiers, text) {
             KeyOutcome::Handled => Task::none(),
             KeyOutcome::Copy(text) => clipboard::write(text),
@@ -1477,12 +1526,76 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| ui::surface(t.colors.terminal, None));
-        let terminal: Element<'a, Message> = match self.connection_banner(tab) {
-            // Superposé : la grille du terminal (et sa taille côté serveur) ne bouge pas.
-            Some(banner) => iced::widget::stack![terminal, banner].into(),
-            None => terminal.into(),
-        };
+        // Superposés : la grille du terminal (et sa taille côté serveur) ne bouge pas.
+        let mut layers = iced::widget::Stack::new().push(terminal);
+        if let Some(bar) = self.search_bar(tab) {
+            layers = layers.push(bar);
+        }
+        if let Some(banner) = self.connection_banner(tab) {
+            layers = layers.push(banner);
+        }
+        let terminal: Element<'a, Message> = layers.into();
         column![self.session_header(tab), terminal].into()
+    }
+
+    /// Barre de recherche (Ctrl+Maj+F), en haut à droite du terminal : champ, compteur,
+    /// plus ancienne / plus récente, fermer.
+    fn search_bar<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
+        let bar = tab.search.as_ref()?;
+        let t = &self.theme;
+        let c = t.colors;
+        let id = tab.id;
+        let s = bar.status;
+        let count = match (s.current, s.total) {
+            _ if bar.text.is_empty() => String::new(),
+            (_, 0) => "Aucun résultat".to_owned(),
+            (Some(n), total) => format!("{n} / {total}{}", if s.truncated { "+" } else { "" }),
+            (None, total) => format!("{total}{}", if s.truncated { "+" } else { "" }),
+        };
+        let found = s.total > 0;
+        let radius = t.radius.md;
+        let panel = container(
+            row![
+                container(ui::submit_field(
+                    t,
+                    "Rechercher dans l'historique",
+                    &bar.text,
+                    SEARCH_INPUT,
+                    move |text| Message::SearchInput(id, text),
+                    Message::SearchSubmit(id),
+                ))
+                .width(240),
+                iced::widget::text(count)
+                    .size(t.text.sm)
+                    .color(if found || bar.text.is_empty() {
+                        c.text_muted
+                    } else {
+                        c.error
+                    }),
+                ui::ghost_button(t, "↑", found.then_some(Message::SearchStep(id, true))),
+                ui::ghost_button(t, "↓", found.then_some(Message::SearchStep(id, false))),
+                ui::ghost_button(t, "×", Some(Message::SearchClose(id))),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+        )
+        .padding(t.spacing.x(1.0))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(c.surface)),
+            border: iced::Border {
+                color: c.border_strong,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        Some(
+            container(panel)
+                .padding(t.spacing.x(1.5))
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .into(),
+        )
     }
 
     /// En-tête du volet de session : pastille, nom, adresse, accès SFTP.

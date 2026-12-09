@@ -12,6 +12,7 @@ use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
 
 use crate::input::InputMode;
+use crate::search::{self, Search, SearchStatus};
 
 /// Couleur RVB 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -41,6 +42,11 @@ pub struct Palette {
     pub cursor: Rgb,
     /// Fond des cellules sélectionnées.
     pub selection: Rgb,
+    /// Fond des correspondances de la recherche.
+    pub search_match: Rgb,
+    /// Fond (et texte) de la correspondance courante.
+    pub search_focus: Rgb,
+    pub search_focus_text: Rgb,
     /// 16 couleurs ANSI : 8 normales puis 8 vives.
     pub ansi: [Rgb; 16],
 }
@@ -166,6 +172,7 @@ pub struct Engine {
     /// Réponses à renvoyer au shell (position du curseur, attributs, couleurs…).
     replies: Vec<u8>,
     title: Option<String>,
+    search: Option<Search>,
 }
 
 impl Engine {
@@ -183,6 +190,7 @@ impl Engine {
             events,
             replies: Vec::new(),
             title: None,
+            search: None,
         }
     }
 
@@ -208,8 +216,61 @@ impl Engine {
 
     /// Analyse des octets reçus du shell.
     pub fn feed(&mut self, bytes: &[u8]) {
+        let history = self.term.history_size();
         self.parser.advance(&mut self.term, bytes);
         self.process_events();
+        if let Some(search) = self.search.as_mut() {
+            search.output_arrived(self.term.history_size().saturating_sub(history));
+        }
+    }
+
+    /// Cherche `text` dans l'historique et l'écran ; la correspondance la plus récente
+    /// devient la courante et la vue défile jusqu'à elle. Texte vide = recherche effacée.
+    pub fn search(&mut self, text: &str) -> SearchStatus {
+        self.search = Search::new(&self.term, text);
+        self.reveal_focus();
+        self.search_status()
+    }
+
+    /// Correspondance suivante : `older` = vers le haut (plus ancienne), sinon vers le bas.
+    pub fn search_step(&mut self, older: bool) -> SearchStatus {
+        if let Some(search) = self.search.as_mut() {
+            search.step(&self.term, older);
+        }
+        self.reveal_focus();
+        self.search_status()
+    }
+
+    pub fn search_status(&mut self) -> SearchStatus {
+        match self.search.as_mut() {
+            Some(search) => search.status(&self.term),
+            None => SearchStatus::default(),
+        }
+    }
+
+    /// Ferme la recherche (la vue reste où elle est).
+    pub fn clear_search(&mut self) {
+        self.search = None;
+    }
+
+    /// Fait défiler la vue pour que la correspondance courante soit visible (centrée si elle
+    /// était hors de la vue).
+    fn reveal_focus(&mut self) {
+        let Some(line) = self
+            .search
+            .as_ref()
+            .and_then(|s| s.focus())
+            .map(|m| m.start().line.0)
+        else {
+            return;
+        };
+        let rows = self.term.screen_lines() as i32;
+        let offset = self.term.grid().display_offset() as i32;
+        if (0..rows).contains(&(line + offset)) {
+            return;
+        }
+        let target = (rows / 2 - line).clamp(0, self.term.history_size() as i32);
+        self.term.scroll_display(Scroll::Delta(target - offset));
     }
 
     /// Octets que le terminal doit renvoyer au shell (à écrire sur le canal SSH).
@@ -272,6 +333,10 @@ impl Engine {
             cols: cols.max(1),
             rows: rows.max(1),
         });
+        // Les lignes ont pu être recoupées : on repart du bas.
+        if let Some(search) = self.search.as_mut() {
+            search.output_arrived(0);
+        }
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -355,6 +420,18 @@ impl Engine {
         };
         let selection = content.selection;
         let mut cells = vec![blank; cols * rows];
+        // Correspondances visibles (recalculées : justes même pendant un flot de sortie).
+        let first = Line(-(offset as i32));
+        let last = Line(rows as i32 - 1 - offset as i32);
+        let mut found = vec![None; cols * rows];
+        if let Some(s) = &self.search {
+            for m in s.visible(&self.term, first, last) {
+                let focused = s.focus() == Some(&m);
+                for (line, col) in search::cells(&m, cols, first, last) {
+                    found[(line.0 + offset as i32) as usize * cols + col] = Some(focused);
+                }
+            }
+        }
 
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + offset as i32;
@@ -374,6 +451,14 @@ impl Engine {
             }
             if flags.contains(Flags::HIDDEN) {
                 fg = bg;
+            }
+            match found[row as usize * cols + col] {
+                Some(true) => {
+                    bg = self.palette.search_focus;
+                    fg = self.palette.search_focus_text;
+                }
+                Some(false) => bg = self.palette.search_match,
+                None => {}
             }
             let selected = selection.is_some_and(|range| range.contains(indexed.point));
             if selected {
@@ -503,6 +588,9 @@ mod tests {
             background: Rgb::new(1, 2, 3),
             cursor: Rgb::new(9, 9, 9),
             selection: Rgb::new(50, 60, 70),
+            search_match: Rgb::new(70, 60, 10),
+            search_focus: Rgb::new(250, 190, 40),
+            search_focus_text: Rgb::new(1, 2, 3),
             ansi,
         }
     }
@@ -699,5 +787,78 @@ mod tests {
         assert_eq!(e.snapshot().row_text(0), "alt");
         e.feed(b"\x1b[?1049l");
         assert_eq!(e.snapshot().row_text(0), "main");
+    }
+
+    #[test]
+    fn search_finds_a_word_in_ten_thousand_lines() {
+        let mut e = Engine::new(80, 24, palette());
+        let mut text = String::new();
+        for i in 0..10_000 {
+            if i == 123 {
+                text.push_str("ligne 123 aiguille\r\n");
+            } else {
+                text.push_str(&format!("ligne {i} foin\r\n"));
+            }
+        }
+        e.feed(text.as_bytes());
+        assert!(e.snapshot().history_size >= 9_000);
+
+        let started = std::time::Instant::now();
+        let status = e.search("aiguille");
+        let elapsed = started.elapsed();
+        assert_eq!(status.total, 1);
+        assert_eq!(status.current, Some(1));
+        assert!(!status.truncated);
+        // La vue a remonté jusqu'à la correspondance, surlignée comme courante.
+        let screen = e.snapshot();
+        let row = (0..screen.rows)
+            .find(|&r| screen.row_text(r).contains("aiguille"))
+            .expect("correspondance visible");
+        let col = screen.row_text(row).find("aiguille").unwrap();
+        assert_eq!(screen.row(row)[col].bg, palette().search_focus);
+        assert_eq!(screen.row(row)[col].fg, palette().search_focus_text);
+        assert_ne!(screen.row(row)[col - 1].bg, palette().search_focus);
+        eprintln!("recherche dans 10 000 lignes : {elapsed:?}");
+        assert!(elapsed.as_millis() < 2_000, "{elapsed:?}");
+    }
+
+    #[test]
+    fn search_steps_through_matches_and_wraps() {
+        let mut e = engine(b"un mot\r\ndeux\r\ntrois mot\r\nMOT quatre");
+        // Minuscules seulement : la casse est ignorée.
+        let status = e.search("mot");
+        assert_eq!((status.current, status.total), (Some(3), 3));
+        // Vers le haut (plus ancienne), puis retour au début par le bas.
+        assert_eq!(e.search_step(true).current, Some(2));
+        assert_eq!(e.search_step(true).current, Some(1));
+        assert_eq!(e.search_step(true).current, Some(3));
+        assert_eq!(e.search_step(false).current, Some(1));
+        // Une majuscule rend la recherche sensible à la casse.
+        assert_eq!(e.search("MOT").total, 1);
+        // Texte littéral : le point n'est pas un joker.
+        assert_eq!(e.search("m.t").total, 0);
+        // Texte vide = plus de surlignage.
+        assert_eq!(e.search(""), SearchStatus::default());
+        let screen = e.snapshot();
+        assert!(screen.cells.iter().all(|c| c.bg != palette().search_match));
+    }
+
+    #[test]
+    fn other_matches_are_highlighted_and_follow_new_output() {
+        let mut e = engine(b"abc x abc\r\n");
+        e.search("abc");
+        let s = e.snapshot();
+        // La plus récente (à droite) est la courante, l'autre est simplement surlignée.
+        assert_eq!(s.row(0)[0].bg, palette().search_match);
+        assert_eq!(s.row(0)[6].bg, palette().search_focus);
+        // Nouvelle sortie : le compte et le surlignage suivent.
+        e.feed(b"encore abc\r\n");
+        assert_eq!(e.search_status().total, 3);
+        let s = e.snapshot();
+        assert_eq!(s.row(1)[7].bg, palette().search_match);
+        // La courante n'a pas changé.
+        assert_eq!(s.row(0)[6].bg, palette().search_focus);
+        e.clear_search();
+        assert_eq!(e.snapshot().row(0)[0].bg, palette().background);
     }
 }

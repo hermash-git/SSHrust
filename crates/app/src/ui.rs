@@ -251,6 +251,22 @@ pub fn secret_field<'a, M: Clone + 'a>(
     styled_input(t, input, false).into()
 }
 
+/// Champ visible avec identifiant (pour lui donner le focus) ; Entrée déclenche `on_submit`.
+pub fn submit_field<'a, M: Clone + 'a>(
+    t: &Theme,
+    placeholder: &str,
+    value: &str,
+    id: &'static str,
+    on_input: impl Fn(String) -> M + 'a,
+    on_submit: M,
+) -> Element<'a, M> {
+    let input = text_input(placeholder, value)
+        .id(id)
+        .on_input(on_input)
+        .on_submit(on_submit);
+    styled_input(t, input, false).into()
+}
+
 fn styled_input<'a, M: Clone + 'a>(
     t: &Theme,
     input: text_input::TextInput<'a, M>,

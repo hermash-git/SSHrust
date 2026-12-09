@@ -37,6 +37,9 @@ fn palette() -> Palette {
         background: Rgb::new(7, 10, 16),
         cursor: Rgb::new(45, 212, 191),
         selection: Rgb::new(18, 51, 47),
+        search_match: Rgb::new(58, 47, 18),
+        search_focus: Rgb::new(251, 191, 36),
+        search_focus_text: Rgb::new(7, 10, 16),
         ansi: [Rgb::new(128, 128, 128); 16],
     }
 }
@@ -282,4 +285,38 @@ async fn mouse_reaches_vim_tmux_and_htop() {
     t.wait_for("htop fermé", |s| !s.mouse_tracking).await;
     println!("{}", dump(&t.engine.snapshot()));
     session.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn search_finds_server_output_in_ten_thousand_lines() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    // 10 000 lignes, dont une seule contient le mot cherché (la commande tapée ne le
+    // contient pas : il est construit par le shell).
+    t.type_text("seq 1 10000 | sed 's/^4321$/aig''uille/'\r")
+        .await;
+    t.wait_for("fin de seq", |s| contains(s, "10000") && at_prompt(s))
+        .await;
+    assert!(t.engine.snapshot().history_size >= 9_000);
+    let status = t.engine.search("aiguille");
+    assert_eq!((status.current, status.total), (Some(1), 1), "{status:?}");
+    let screen = t.engine.snapshot();
+    assert!(screen.display_offset > 0, "la vue doit remonter");
+    assert!(contains(&screen, "aiguille"), "{}", dump(&screen));
+    assert!(contains(&screen, "4320"), "{}", dump(&screen));
+    // Un nombre présent plusieurs fois : 777, 1777, 2777… 7770…7779, 9777…
+    let status = t.engine.search("777");
+    assert!(status.total > 10, "{status:?}");
+    let first = status.current;
+    assert_ne!(t.engine.search_step(true).current, first);
 }

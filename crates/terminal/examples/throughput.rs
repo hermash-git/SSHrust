@@ -13,6 +13,9 @@ fn main() {
         background: Rgb::new(7, 10, 16),
         cursor: Rgb::new(45, 212, 191),
         selection: Rgb::new(18, 51, 47),
+        search_match: Rgb::new(58, 47, 18),
+        search_focus: Rgb::new(251, 191, 36),
+        search_focus_text: Rgb::new(7, 10, 16),
         ansi: [Rgb::new(128, 128, 128); 16],
     };
     let data = testdata::flood(64 * 1024 * 1024);
