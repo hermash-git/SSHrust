@@ -54,14 +54,19 @@ certificat d'hôte est vérifié par sa clé publique (aucune autorité gérée)
    `changed` → écran rouge **bloquant** sans bouton d'acceptation par défaut ; il indique le
    fichier et la commande standard `ssh-keygen -R "[hôte]:port" -f "<fichier>"` (les numéros
    de ligne de russh sont faux après une ligne de commentaire, on ne les affiche pas).
-   **Remplacement volontaire** (décision de l'utilisateur) : si l'ancienne clé est dans le
-   fichier de SSHRUST (ou est une empreinte de l'étape 4), un bouton rouge secondaire
+   **Remplacement volontaire** (décision de l'utilisateur) : un bouton rouge secondaire
    « Remplacer l'ancienne clé » apparaît ; il reste désactivé tant que le **nom exact de
    l'hôte** n'a pas été retapé (`replace_confirmed`). `KnownHosts::replace` retire alors les
    entrées en clair de cet hôte du fichier de SSHRUST (copie `<fichier>.old`, comme
    `ssh-keygen -R`) puis enregistre la nouvelle clé, et la clé est revérifiée. Si l'ancienne
-   clé est dans un fichier en lecture seule (`~/.ssh/known_hosts`), aucun bouton : seule la
-   commande est proposée, et la connexion reste bloquée tant qu'elle n'est pas retirée.
+   clé est dans un fichier en lecture seule (`~/.ssh/known_hosts`), le bouton est aussi
+   proposé (décision de l'utilisateur, v0.2) : ce fichier n'est pas modifié (la commande
+   `ssh-keygen -R` est affichée pour le nettoyer), mais une clé approuvée dans le fichier de
+   SSHRUST **fait foi** pour l'hôte : `check` lit d'abord ce fichier et répond « connue » sans
+   consulter les fichiers en lecture seule. Justification : cette clé n'a pu y être écrite que
+   par une décision explicite (confiance à la première connexion ou remplacement après avoir
+   retapé le nom). Une clé qui n'est connue QUE d'un fichier en lecture seule reste bloquée si
+   un autre fichier connaît une autre clé.
 3. La session revérifie la clé avec la politique `KnownHosts` : si elle a changé entre la
    lecture et la connexion, la connexion échoue (`UnknownHostKey` / `HostKeyChanged`).
 
@@ -200,11 +205,12 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
 - `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent),
   délai d'inactivité exact (et horloge qui recule), intervalle de vérification borné.
 
-- `known_hosts.rs` (9) : connue / inconnue / autres types, clé changée dans le fichier en
-  lecture seule, « changée » l'emporte sur « connue », noms hachés, écriture limitée au
+- `known_hosts.rs` (10) : connue / inconnue / autres types, clé changée dans le fichier en
+  lecture seule, « changée » l'emporte sur « connue » sauf approbation dans le fichier de
+  SSHRUST (qui fait foi), noms hachés, écriture limitée au
   fichier de SSHRUST, fichiers absents, entrée illisible = erreur, commande `ssh-keygen -R`,
   remplacement (autres hôtes conservés, sauvegarde `.old`, fichiers en lecture seule jamais
-  modifiés).
+  modifiés, clé remplacée acceptée malgré l'ancienne chez OpenSSH).
 - `app.rs` : confirmation du remplacement (nom exact, casse comprise, jamais vide).
 - `form.rs` : confiance explicite obligatoire, clé modifiée non acceptable, migration.
 - Docker (`crates/core/tests/docker.rs`) : `known_hosts_flow_unknown_then_known`,

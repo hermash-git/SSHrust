@@ -96,11 +96,12 @@ pub enum Modal {
         key_type: String,
         /// Empreinte et type de la clé enregistrée.
         recorded: (String, String),
-        /// Comment retirer l'ancienne clé si le changement est légitime.
+        /// Précision sur l'ancienne clé (fichier OpenSSH conservé, ancienne empreinte) ; vide si
+        /// rien à ajouter.
         removal: String,
-        /// Nouvelle clé, si l'ancienne est dans un fichier de SSHRUST (remplacement possible
-        /// après confirmation) ; `None` si elle est dans un fichier en lecture seule.
-        replacement: Option<PublicKey>,
+        /// Nouvelle clé, enregistrée dans le fichier de SSHRUST seulement après confirmation
+        /// (nom de l'hôte retapé). Elle y fait foi ensuite, même si l'ancienne reste ailleurs.
+        replacement: PublicKey,
         /// Nom de l'hôte retapé par l'utilisateur pour confirmer le remplacement.
         confirm: String,
     },
@@ -461,7 +462,9 @@ impl App {
             HostKeyStatus::Known => self.continue_connect(host_id),
             HostKeyStatus::Changed { file, recorded } => {
                 self.notice = None;
-                let replaceable = file.as_path() == known.own_file();
+                // L'ancienne clé peut être dans `~/.ssh/known_hosts`, que SSHRUST ne modifie
+                // jamais : le remplacement l'écrira dans SON fichier, qui fera foi.
+                let read_only = file.as_path() != known.own_file();
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
                     fingerprint,
@@ -470,12 +473,18 @@ impl App {
                         known_hosts::fingerprint(&recorded),
                         known_hosts::key_type(&recorded),
                     ),
-                    removal: format!(
-                        "Ancienne clé enregistrée dans {}. Pour la retirer :\n{}",
-                        file.display(),
-                        known_hosts::removal_command(&host.address, host.port, &file)
-                    ),
-                    replacement: replaceable.then_some(key),
+                    removal: if read_only {
+                        format!(
+                            "L'ancienne clé est dans {} : SSHRUST ne modifie pas ce fichier. \
+                             La nouvelle clé sera enregistrée dans SSHRUST et fera foi pour cet \
+                             hôte. Pour nettoyer aussi OpenSSH :\n{}",
+                            file.display(),
+                            known_hosts::removal_command(&host.address, host.port, &file)
+                        )
+                    } else {
+                        String::new()
+                    },
+                    replacement: key,
                     confirm: String::new(),
                 });
                 Task::none()
@@ -502,7 +511,7 @@ impl App {
                     removal: "L'empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) \
                               est différente."
                         .into(),
-                    replacement: Some(key),
+                    replacement: key,
                     confirm: String::new(),
                 });
                 Task::none()
@@ -521,12 +530,12 @@ impl App {
         }
     }
 
-    /// Remplacement VOLONTAIRE d'une clé modifiée : seulement si l'ancienne clé est dans un
-    /// fichier de SSHRUST et si le nom de l'hôte a été retapé exactement.
+    /// Remplacement VOLONTAIRE d'une clé modifiée : seulement si le nom de l'hôte a été retapé
+    /// exactement. La clé est écrite dans le fichier de SSHRUST (jamais dans celui d'OpenSSH).
     fn replace_host_key(&mut self) -> Task<Message> {
         let Some(Modal::HostKeyChanged {
             host_id,
-            replacement: Some(key),
+            replacement: key,
             confirm,
             ..
         }) = &self.modal
@@ -551,8 +560,8 @@ impl App {
             Ok(HostKeyStatus::Known) => self.continue_connect(host_id),
             Ok(_) => {
                 self.error(format!(
-                    "« {} » : une autre clé reste enregistrée (fichier en lecture seule) ; \
-                     connexion toujours bloquée.",
+                    "« {} » : la nouvelle clé n'a pas pu être enregistrée ; connexion \
+                     toujours bloquée.",
                     host.name
                 ));
                 Task::none()

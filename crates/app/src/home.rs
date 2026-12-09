@@ -692,7 +692,7 @@ impl App {
                 key_type,
                 recorded,
                 removal,
-                replacement,
+                replacement: _,
                 confirm,
             } => {
                 let host = self.host(*host_id);
@@ -760,47 +760,36 @@ impl App {
                     .color(c.warning),
                 ]
                 .spacing(t.spacing.x(2.0));
-                // Remplacement VOLONTAIRE : seulement si l'ancienne clé est dans un fichier de
-                // SSHRUST, et après avoir retapé le nom exact de l'hôte.
-                let trust: Element<'a, Message> = if replacement.is_some() {
-                    let confirmed = crate::app::replace_confirmed(confirm, name);
+                // Remplacement VOLONTAIRE, après avoir retapé le nom exact de l'hôte. Si
+                // l'ancienne clé est chez OpenSSH, `removal` explique qu'elle y reste.
+                if !removal.is_empty() {
                     content = content.push(
-                        column![
-                            text(format!(
-                                "Pour faire confiance à la nouvelle clé, retapez le nom de \
-                                 l'hôte « {name} » :"
-                            ))
-                            .size(t.text.sm)
+                        text(removal.as_str())
+                            .font(fonts::MONO)
+                            .size(t.text.xs)
                             .color(c.text_muted),
-                            ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
-                        ]
-                        .spacing(t.spacing.x(1.0)),
                     );
-                    container(ui::danger_button(
-                        t,
-                        "Faire confiance à la nouvelle clé",
-                        confirmed.then_some(Message::ReplaceHostKey),
-                    ))
-                    .width(Length::Fill)
-                    .into()
-                } else {
-                    content = content.push(
-                        column![
-                            text(
-                                "L'ancienne clé est dans un fichier que SSHRUST ne modifie \
-                                 jamais (OpenSSH). Si le changement est légitime :"
-                            )
-                            .size(t.text.sm)
-                            .color(c.text_muted),
-                            text(removal.as_str())
-                                .font(fonts::MONO)
-                                .size(t.text.xs)
-                                .color(c.text_muted),
-                        ]
-                        .spacing(t.spacing.x(1.0)),
-                    );
-                    Space::new().width(Length::Fill).into()
-                };
+                }
+                let confirmed = crate::app::replace_confirmed(confirm, name);
+                content = content.push(
+                    column![
+                        text(format!(
+                            "Pour faire confiance à la nouvelle clé, retapez le nom de \
+                             l'hôte « {name} » :"
+                        ))
+                        .size(t.text.sm)
+                        .color(c.text_muted),
+                        ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                );
+                let trust: Element<'a, Message> = container(ui::danger_button(
+                    t,
+                    "Faire confiance à la nouvelle clé",
+                    confirmed.then_some(Message::ReplaceHostKey),
+                ))
+                .width(Length::Fill)
+                .into();
                 content
                     .push(
                         row![

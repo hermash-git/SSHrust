@@ -310,7 +310,7 @@ impl App {
                             "ssh-ed25519".into(),
                         ),
                         removal: String::new(),
-                        replacement: Some(key),
+                        replacement: key,
                         confirm: "web-0".into(),
                     });
                 }

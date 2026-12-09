@@ -142,7 +142,7 @@ Liens cliquables, recherche, mode pavé applicatif (DECKPAM), défilement automa
 - Ne jamais journaliser (tracing, println, debug) un mot de passe, une passphrase, une clé privée ou un contenu de coffre.
 - Les secrets sont dans des types qui s'effacent (`Zeroizing`), jamais clonés inutilement.
 - Pas de cryptographie maison : uniquement des crates reconnues.
-- Empreintes d'hôtes : première connexion = confirmation ; empreinte modifiée = connexion BLOQUÉE (aucun bouton d'acceptation par défaut). Décision de l'utilisateur (étape 5) : remplacement possible seulement par une action secondaire volontaire (retaper le nom de l'hôte), et seulement si l'ancienne clé est dans un fichier de SSHRUST ; `~/.ssh/known_hosts` n'est jamais modifié. Pas de `NoCheckServerKey` hors tests.
+- Empreintes d'hôtes : première connexion = confirmation ; empreinte modifiée = connexion BLOQUÉE (aucun bouton d'acceptation par défaut). Décision de l'utilisateur (étape 5) : remplacement possible seulement par une action secondaire volontaire (retaper le nom de l'hôte) ; `~/.ssh/known_hosts` n'est jamais modifié. Décision v0.2 (2026-12-09) : le bouton existe aussi quand l'ancienne clé est dans `~/.ssh/known_hosts` ; la nouvelle clé va dans le fichier de SSHRUST, qui fait foi pour l'hôte (une clé approuvée par SSHRUST l'emporte sur une autre clé des fichiers en lecture seule). Pas de `NoCheckServerKey` hors tests.
 - Un fichier de coffre ouvert dans un éditeur de texte doit être illisible.
 - Tests uniquement sur le serveur Docker local, jamais sur un vrai serveur.
 - Les identifiants du conteneur de test sont jetables et ne servent nulle part ailleurs.
