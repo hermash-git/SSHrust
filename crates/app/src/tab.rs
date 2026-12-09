@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
 use sshrust_core::Zeroizing;
 use sshrust_terminal::{
-    Engine, Palette, Screen, TerminalEvent, encode_key, encode_paste, key_for_terminal,
+    Engine, MouseAction, Palette, Screen, TerminalEvent, encode_key, encode_mouse, encode_paste,
+    key_for_terminal,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -357,6 +358,36 @@ impl Tab {
                     }
                 } else {
                     self.scroll(lines);
+                }
+            }
+            TerminalEvent::Mouse {
+                action,
+                row,
+                col,
+                modifiers,
+            } => {
+                let protocol = self.engine.input_mode().mouse;
+                if let Some(bytes) = encode_mouse(action, col, row, modifiers, protocol) {
+                    // L'application gère la souris : la sélection locale n'a plus de sens.
+                    self.engine.clear_selection();
+                    self.refresh();
+                    self.send(Command::Write(bytes));
+                }
+            }
+            TerminalEvent::MouseWheel {
+                lines,
+                row,
+                col,
+                modifiers,
+            } => {
+                let protocol = self.engine.input_mode().mouse;
+                let action = if lines > 0 {
+                    MouseAction::WheelUp
+                } else {
+                    MouseAction::WheelDown
+                };
+                if let Some(bytes) = encode_mouse(action, col, row, modifiers, protocol) {
+                    self.send(Command::Write(bytes.repeat(lines.unsigned_abs() as usize)));
                 }
             }
         }

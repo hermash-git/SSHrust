@@ -101,6 +101,8 @@ pub struct Screen {
     /// Nombre de lignes d'historique au-dessus de la vue (0 = en bas).
     pub display_offset: usize,
     pub history_size: usize,
+    /// L'application demande la souris : clics et molette lui sont envoyés.
+    pub mouse_tracking: bool,
     /// Fond par défaut (utile pour ne dessiner que les fonds différents).
     pub background: Rgb,
     pub cursor_color: Rgb,
@@ -227,6 +229,7 @@ impl Engine {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             alt_screen: mode.contains(TermMode::ALT_SCREEN),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            mouse: mouse_protocol(*mode),
         }
     }
 
@@ -413,6 +416,7 @@ impl Engine {
             cursor,
             display_offset: offset,
             history_size: self.term.history_size(),
+            mouse_tracking: self.term.mode().intersects(TermMode::MOUSE_MODE),
             background: self.palette.background,
             cursor_color: self.palette.cursor,
         }
@@ -463,6 +467,28 @@ fn indexed_color(i: u8, palette: &Palette) -> Rgb {
     }
 }
 
+/// Souris demandée par l'application, d'après les modes DECSET du terminal.
+fn mouse_protocol(mode: TermMode) -> crate::mouse::MouseProtocol {
+    use crate::mouse::{MouseEncoding, MouseTracking};
+    let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+        MouseTracking::Motion
+    } else if mode.contains(TermMode::MOUSE_DRAG) {
+        MouseTracking::Drag
+    } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+        MouseTracking::Click
+    } else {
+        MouseTracking::Off
+    };
+    let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+        MouseEncoding::Sgr
+    } else if mode.contains(TermMode::UTF8_MOUSE) {
+        MouseEncoding::Utf8
+    } else {
+        MouseEncoding::X10
+    };
+    crate::mouse::MouseProtocol { tracking, encoding }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,6 +511,22 @@ mod tests {
         let mut e = Engine::new(20, 5, palette());
         e.feed(bytes);
         e
+    }
+
+    #[test]
+    fn mouse_modes_follow_decset() {
+        use crate::mouse::{MouseEncoding, MouseTracking};
+        let mut engine = Engine::new(10, 3, palette());
+        assert_eq!(engine.input_mode().mouse.tracking, MouseTracking::Off);
+        assert!(!engine.snapshot().mouse_tracking);
+        // Ce qu'envoie vim avec `:set mouse=a` (ttymouse=sgr) : 1002 puis 1006.
+        engine.feed(b"\x1b[?1002h\x1b[?1006h");
+        let mouse = engine.input_mode().mouse;
+        assert_eq!(mouse.tracking, MouseTracking::Drag);
+        assert_eq!(mouse.encoding, MouseEncoding::Sgr);
+        assert!(engine.snapshot().mouse_tracking);
+        engine.feed(b"\x1b[?1002l\x1b[?1006l");
+        assert_eq!(engine.input_mode().mouse.tracking, MouseTracking::Off);
     }
 
     #[test]
@@ -601,7 +643,8 @@ mod tests {
             InputMode {
                 app_cursor: true,
                 alt_screen: false,
-                bracketed_paste: true
+                bracketed_paste: true,
+                mouse: Default::default(),
             }
         );
         assert_eq!(e.title(), Some("vim"));

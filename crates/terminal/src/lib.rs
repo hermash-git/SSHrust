@@ -2,9 +2,13 @@
 
 pub mod engine;
 pub mod input;
+pub mod mouse;
 pub mod widget;
 
 pub use engine::{Cursor, CursorShape, Engine, Palette, Rgb, Screen, ScreenCell, SelectionKind};
 pub use input::{InputMode, encode_key, encode_paste, key_for_terminal};
+pub use mouse::{
+    MouseAction, MouseButton, MouseEncoding, MouseProtocol, MouseTracking, encode_mouse,
+};
 pub use widget::{CellMetrics, TerminalEvent, TerminalView};
 pub mod testdata;

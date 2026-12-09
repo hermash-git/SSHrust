@@ -15,6 +15,8 @@ pub struct InputMode {
     pub alt_screen: bool,
     /// Collage encadré par `ESC [ 200 ~` … `ESC [ 201 ~`.
     pub bracketed_paste: bool,
+    /// Souris demandée par l'application (vim, tmux, htop…).
+    pub mouse: crate::mouse::MouseProtocol,
 }
 
 const ESC: u8 = 0x1b;
@@ -210,11 +212,19 @@ mod tests {
         app_cursor: false,
         alt_screen: false,
         bracketed_paste: false,
+        mouse: crate::mouse::MouseProtocol {
+            tracking: crate::mouse::MouseTracking::Off,
+            encoding: crate::mouse::MouseEncoding::X10,
+        },
     };
     const APP: InputMode = InputMode {
         app_cursor: true,
         alt_screen: false,
         bracketed_paste: false,
+        mouse: crate::mouse::MouseProtocol {
+            tracking: crate::mouse::MouseTracking::Off,
+            encoding: crate::mouse::MouseEncoding::X10,
+        },
     };
 
     fn named(n: Named, m: Modifiers, mode: InputMode) -> Vec<u8> {

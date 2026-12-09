@@ -9,7 +9,10 @@ use std::time::Duration;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use sshrust_core::{Auth, HostKeyPolicy, Session, Shell, ShellEvent, Target, Zeroizing};
-use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key, encode_paste};
+use sshrust_terminal::{
+    Engine, MouseAction, MouseButton, MouseTracking, Palette, Rgb, Screen, encode_key,
+    encode_mouse, encode_paste,
+};
 
 const COLS: usize = 90;
 const ROWS: usize = 26;
@@ -201,6 +204,82 @@ async fn bracketed_paste_round_trip() {
         (0..s.rows).any(|r| s.row_text(r) == "A42[201~")
     })
     .await;
+    println!("{}", dump(&t.engine.snapshot()));
+    session.disconnect().await.unwrap();
+}
+
+/// Le curseur est sur une invite du shell (ligne terminée par `$`) : on peut taper.
+fn at_prompt(screen: &Screen) -> bool {
+    screen
+        .cursor
+        .is_some_and(|c| screen.row_text(c.row).trim_end().ends_with('$'))
+}
+
+impl Term {
+    /// Clic gauche (appui + relâchement) sur la cellule (`row`, `col`), encodé comme le fait
+    /// l'application à partir du protocole demandé par le programme distant.
+    async fn click(&mut self, row: usize, col: usize) {
+        let protocol = self.engine.input_mode().mouse;
+        for action in [
+            MouseAction::Press(MouseButton::Left),
+            MouseAction::Release(MouseButton::Left),
+        ] {
+            let bytes = encode_mouse(action, col, row, Modifiers::empty(), protocol)
+                .expect("la souris doit être demandée par le programme");
+            self.shell.write(&bytes).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn mouse_reaches_vim_tmux_and_htop() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+
+    // vim avec la souris : un clic sur la 4e ligne, 3e colonne, puis `x` doit y supprimer
+    // le caractère — preuve que le rapport souris est compris par vim.
+    t.type_text("printf 'aaaa\\nbbbb\\ncccc\\ndXdd\\n' > /tmp/souris.txt\r")
+        .await;
+    t.type_text("vim -N -u NONE -c 'set mouse=a ttymouse=sgr' /tmp/souris.txt\r")
+        .await;
+    t.wait_for("vim", |s| s.row_text(3) == "dXdd").await;
+    t.wait_for("souris demandée par vim", |s| s.mouse_tracking)
+        .await;
+    assert_ne!(t.engine.input_mode().mouse.tracking, MouseTracking::Off);
+    t.click(3, 1).await;
+    t.type_text("x").await;
+    t.wait_for("clic + x dans vim", |s| s.row_text(3) == "ddd")
+        .await;
+    t.type_text(":q!\r").await;
+    t.wait_for("retour au shell", |s| !s.mouse_tracking && at_prompt(s))
+        .await;
+
+    // tmux et htop activent eux aussi le suivi de la souris.
+    t.type_text("printf 'set -g mouse on\\n' > /tmp/tmux-souris.conf\r")
+        .await;
+    t.type_text("tmux -f /tmp/tmux-souris.conf new -s souris\r")
+        .await;
+    t.wait_for("souris demandée par tmux", |s| s.mouse_tracking)
+        .await;
+    t.type_text("tmux kill-server\r").await;
+    t.wait_for("tmux fermé", |s| !s.mouse_tracking && at_prompt(s))
+        .await;
+
+    t.type_text("htop\r").await;
+    t.wait_for("souris demandée par htop", |s| s.mouse_tracking)
+        .await;
+    t.type_text("q").await;
+    t.wait_for("htop fermé", |s| !s.mouse_tracking).await;
     println!("{}", dump(&t.engine.snapshot()));
     session.disconnect().await.unwrap();
 }
