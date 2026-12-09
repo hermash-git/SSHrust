@@ -73,7 +73,14 @@ Interdits : Tauri, webview, JavaScript, xterm.js, libssh2 / crate `ssh2`. L'inte
 - **6 · Fiabilité (M)** : reconnexion automatique, détection de coupure (tester vraiment le keepalive), messages d'erreur clairs.
 - **7 · SFTP basique (M)** : deux volets, envoi et téléchargement de 100 Mo sans bloquer l'interface.
 - **8 · Finitions (M)** : réglages, thème clair/sombre, installeurs, README avec captures.
-- Hors v1, ne PAS implémenter sans demande : tunnels, snippets multi-hôtes, bastion en chaîne, MFA, synchronisation, équipe, enregistrement de sessions, monitoring, palette de commandes, mobile, web.
+## v0.2 (décidée le 2026-12-09 : les quatre familles, une étape à la fois, « étape validée » entre chaque)
+
+- **10 · Terminal avancé (M)** : 10a souris (mouse reporting X10/SGR : clic, molette, glisser ; Maj maintenue = sélection locale comme avant), 10b recherche dans l'historique (Ctrl+Maj+F, `RegexSearch` d'alacritty, surlignage, suivant / précédent), 10c liens cliquables (OSC 8 et URL détectées, Ctrl+clic ouvre le navigateur). Fini quand vim (`:set mouse=a`), tmux (`set -g mouse on`) et htop répondent à la souris, qu'une recherche trouve un mot dans 10 000 lignes et que Ctrl+clic ouvre un lien.
+- **11 · Tunnels (M), sécurité à relire** : redirection locale (-L : écoute locale + canal `direct-tcpip`) et distante (-R : `tcpip_forward` + `server_channel_open_forwarded_tcpip`), écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement par choix explicite et signalé), tunnels enregistrés par hôte, page Tunnels (cadre 228 de la maquette), état et débit par tunnel. Fini quand un test Docker fait passer du trafic dans un tunnel -L et un tunnel -R.
+- **12 · Bastion / ProxyJump (M), sécurité à relire** : connexion à travers un ou plusieurs rebonds (`connect_stream` sur un canal `direct-tcpip`), clé d'hôte vérifiée à CHAQUE saut (mêmes règles : confirmation, blocage si changée), secret propre à chaque saut, champ « Rebond » dans le formulaire (hôtes existants), import de `ProxyJump` depuis `~/.ssh/config`. Fini quand une session et un SFTP passent par un rebond Docker et qu'une clé de rebond modifiée bloque la connexion.
+- **13 · Snippets et palette de commandes (M)** : snippets enregistrés (nom, commande), envoyés dans la session active ou dans plusieurs sessions choisies (confirmation avant un envoi multiple) ; palette Ctrl+K (hôtes, onglets, pages, snippets, actions) avec recherche approximative ; cadres 224 et 229 de la maquette. Fini quand un snippet part dans deux sessions et que tout s'ouvre au clavier depuis la palette.
+- Puis v0.2.0 : CHANGELOG, PR `dev` → `main`, tag.
+- Toujours hors périmètre, ne PAS implémenter sans demande : MFA, synchronisation, équipe, enregistrement de sessions, monitoring, mobile, web.
 
 # Enseignements déjà vérifiés (ne pas les redécouvrir, mais revérifier la version installée)
 
