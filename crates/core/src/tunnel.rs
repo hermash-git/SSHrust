@@ -40,6 +40,9 @@ pub enum TunnelKind {
 /// Réglage d'un tunnel (enregistrable : aucun secret).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TunnelSpec {
+    /// Nom affiché (facultatif ; sinon le résumé).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub kind: TunnelKind,
     /// Adresse d'écoute (`127.0.0.1` par défaut).
     #[serde(default = "default_bind")]
@@ -57,6 +60,7 @@ impl TunnelSpec {
     /// Tunnel qui écoute sur `127.0.0.1`.
     pub fn new(kind: TunnelKind, bind_port: u16, dest_host: &str, dest_port: u16) -> Self {
         Self {
+            name: String::new(),
             kind,
             bind_address: default_bind(),
             bind_port,
@@ -86,6 +90,9 @@ impl TunnelSpec {
             return invalid("l'adresse d'écoute doit être une adresse IP (ex. 127.0.0.1)");
         }
         // Port 0 = choisi par le système (local) ou par le serveur (distant).
+        if self.name.chars().any(char::is_control) || self.name.chars().count() > 80 {
+            return invalid("le nom est trop long ou contient des caractères de contrôle");
+        }
         if self.dest_port == 0 {
             return invalid("le port de destination doit être compris entre 1 et 65535");
         }
@@ -97,6 +104,23 @@ impl TunnelSpec {
             return invalid("l'hôte de destination est vide ou contient des espaces");
         }
         Ok(())
+    }
+
+    /// Nom affiché : le nom donné, sinon le résumé.
+    pub fn title(&self) -> String {
+        if self.name.trim().is_empty() {
+            self.summary()
+        } else {
+            self.name.trim().to_owned()
+        }
+    }
+
+    /// Adresses du tunnel sans le sens : `127.0.0.1:8080 → db:5432`.
+    pub fn route(&self) -> String {
+        format!(
+            "{}:{} → {}:{}",
+            self.bind_address, self.bind_port, self.dest_host, self.dest_port
+        )
     }
 
     /// Résumé lisible : `L 127.0.0.1:8080 → db:5432`.

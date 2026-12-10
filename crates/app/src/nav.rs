@@ -38,6 +38,19 @@ impl App {
                 page == Page::Sftp,
                 Message::ShowPage(Page::Sftp),
             ),
+            ui::nav_item(
+                t,
+                "Tunnels",
+                count(
+                    self.tunnels
+                        .runs
+                        .keys()
+                        .filter(|key| self.tunnels.is_on(**key))
+                        .count()
+                ),
+                page == Page::Tunnels,
+                Message::ShowPage(Page::Tunnels),
+            ),
         ]
         .spacing(t.spacing.x(0.5));
 

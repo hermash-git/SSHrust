@@ -192,6 +192,26 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
   confie la cible à l'ouvreur du système, qui lancerait aussi un fichier ou un exécutable.
   Le filtre est revérifié juste avant l'appel, qui se fait hors du fil d'interface.
 
+## Tunnels (11) — à relire
+
+- **Écoute** : `127.0.0.1` par défaut. Écouter sur une autre adresse (`0.0.0.0`) est une case
+  à cocher explicite du formulaire, avec avertissement ; le tunnel porte ensuite une pastille
+  rouge « réseau » et l'aperçu le rappelle (`TunnelSpec::is_exposed`, testé). L'adresse
+  d'écoute doit être une IP littérale (ou `localhost`) : pas de nom DNS qui viserait une
+  interface inattendue.
+- **Tunnel distant (-R)** : le serveur ne peut ouvrir un canal `forwarded-tcpip` QUE pour un
+  tunnel demandé par cette session (adresse et port exacts) ; tout autre canal est refusé
+  (« administratively prohibited ») sans connexion locale. Avec `GatewayPorts no` (cas
+  courant), le serveur n'écoute que sur sa boucle locale.
+- **Connexion** : une connexion SSH dédiée par hôte, ouverte par le parcours normal (clé
+  d'hôte lue puis confirmée ou bloquée, secret du trousseau ou invite) et fermée quand le
+  dernier tunnel de l'hôte s'arrête ; abandonner la connexion arrête tous ses tunnels.
+- **Fichier** : les tunnels sont dans `hosts.toml` (`[[hosts.tunnel]]`), sans aucun secret.
+- **Limite connue** : un tunnel local accepte toute connexion qui atteint son port (comme
+  `ssh -L`) ; sur `127.0.0.1`, cela inclut les autres comptes de la même machine.
+- **Serveur de test** : `docker/Dockerfile` ajoute `cont-init/50-tunnels`
+  (`AllowTcpForwarding yes`, `GatewayPorts` inchangé à `no`).
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
@@ -212,6 +232,8 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
   journalisées.
 
 ## Tests
+
+- Tunnels : validation (adresse IP, ports, nom), exposition, format TOML ; Docker (`tunnel_docker.rs`) : trafic dans les deux sens par -L (bannière du sshd), retour du trafic du serveur par -R (port attribué par le serveur), port local déjà pris ; tâche de l'application (`task_starts_reports_and_stops_a_tunnel`).
 
 - `links.rs` / `engine.rs` : schémas autorisés et refusés (dont `file://` en OSC 8), ponctuation finale retirée, adresses repliées, liens OSC 8 ; Docker : `links_sent_by_the_server_are_found`.
 

@@ -199,6 +199,17 @@ impl Session {
         crate::Sftp::new(channel.into_stream()).await
     }
 
+    /// Vrai si la connexion est terminée (coupure, keepalive sans réponse, déconnexion du
+    /// serveur) ; [`Session::end_reason`] dit pourquoi.
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+
+    /// Raison de la fin de connexion, si elle est connue.
+    pub fn end_reason(&self) -> Option<CloseReason> {
+        self.slots.end.lock().ok().and_then(|end| end.clone())
+    }
+
     /// Ferme proprement la connexion.
     pub async fn disconnect(&self) -> Result<()> {
         self.handle

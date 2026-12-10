@@ -115,6 +115,7 @@ pub enum Page {
     Terminal,
     Sftp,
     Keychain,
+    Tunnels,
     Settings,
 }
 
@@ -155,7 +156,7 @@ pub struct App {
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
-    probing: HashSet<u64>,
+    pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
     pub(crate) lock_screen: Option<LockScreen>,
     pub(crate) create_vault: Option<CreateVault>,
@@ -170,6 +171,10 @@ pub struct App {
     /// Modificateurs tenus (Maj+Entrée dans la barre de recherche, que le champ ne distingue
     /// pas d'Entrée).
     modifiers: keyboard::Modifiers,
+    /// Tunnels : connexions dédiées par hôte, états, formulaire.
+    pub(crate) tunnels: crate::tunnels::TunnelsState,
+    /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
+    tunnel_opening: HashSet<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -195,6 +200,7 @@ pub enum Message {
     SearchClose(TabId),
     /// Le navigateur n'a pas pu être lancé.
     LinkFailed(String),
+    Tunnels(crate::tunnels::TunnelMsg),
     Tick,
     // Accueil
     Search(String),
@@ -313,6 +319,8 @@ impl App {
             settings,
             settings_path,
             modifiers: keyboard::Modifiers::default(),
+            tunnels: Default::default(),
+            tunnel_opening: HashSet::new(),
         }
     }
 
@@ -331,6 +339,13 @@ impl App {
     fn active_sftp(&self) -> Option<&SftpTab> {
         self.active
             .and_then(|id| self.sftp_tabs.iter().find(|t| t.id == id))
+    }
+
+    /// Lance le parcours de connexion (clé d'hôte, secret) pour la connexion des tunnels.
+    pub(crate) fn connect_for_tunnels(&mut self, host_id: u64) -> Task<Message> {
+        self.opening.remove(&host_id);
+        self.tunnel_opening.insert(host_id);
+        self.connect(host_id)
     }
 
     /// Ouvre un onglet du type demandé au terme du parcours de connexion.
@@ -372,9 +387,9 @@ impl App {
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
-            Page::Keychain => {
+            Page::Keychain | Page::Tunnels => {
                 self.active = None;
-                self.page = Page::Keychain;
+                self.page = page;
                 return Task::none();
             }
             Page::Terminal => self.tabs.last().map(|t| t.id),
@@ -417,7 +432,7 @@ impl App {
     }
 
     /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
-    fn save_store(&mut self) -> Result<(), String> {
+    pub(crate) fn save_store(&mut self) -> Result<(), String> {
         match &self.store {
             Ok(store) => store.save().map_err(|e| e.to_string()),
             Err(e) => Err(e.clone()),
@@ -655,6 +670,10 @@ impl App {
             target,
             auth: host.auth.clone(),
         };
+        if self.tunnel_opening.remove(&host.id) {
+            self.open_tunnel_link(host, secret);
+            return;
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.notice = None;
@@ -867,6 +886,7 @@ impl App {
                 }
             }
             Message::LinkFailed(why) => self.error(why),
+            Message::Tunnels(message) => return self.tunnels_update(message),
             Message::Key(keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -1263,6 +1283,14 @@ impl App {
             return Task::none();
         }
 
+        // Page Tunnels : Échap ferme le formulaire ; aucune autre touche n'agit sur la liste
+        // d'hôtes cachée (Entrée y lancerait une connexion).
+        if self.current_page() == Page::Tunnels {
+            if *key == Key::Named(Named::Escape) {
+                self.tunnels.form = None;
+            }
+            return Task::none();
+        }
         let Some(id) = self.active else {
             return self.home_key(key);
         };
@@ -1411,6 +1439,7 @@ impl App {
             }
             Page::Settings => self.settings_view(),
             Page::Keychain => self.keychain_view(),
+            Page::Tunnels => self.tunnels_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -1787,6 +1816,22 @@ impl App {
             ),
             Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
             Page::Keychain => ui::caption(t, "Les secrets ne sont jamais affichés"),
+            Page::Tunnels => {
+                let running = self
+                    .tunnels
+                    .runs
+                    .keys()
+                    .filter(|key| self.tunnels.is_on(**key))
+                    .count();
+                ui::caption(
+                    t,
+                    match running {
+                        0 => "Aucun tunnel actif".to_owned(),
+                        1 => "1 tunnel actif".to_owned(),
+                        n => format!("{n} tunnels actifs"),
+                    },
+                )
+            }
         };
         let sessions = match self.tabs.len() + self.sftp_tabs.len() {
             0 => "aucune session".to_owned(),
@@ -1848,6 +1893,19 @@ impl App {
                 sftp_session::subscription(tab.id, tab.connection.clone(), tab.secret.clone())
                     .map(Message::SftpSession),
             );
+        }
+        // Connexions dédiées aux tunnels (une par hôte qui en a en marche).
+        for (host_id, link) in &self.tunnels.links {
+            if let Some((connection, secret)) = &link.session {
+                subscriptions.push(
+                    crate::tunnel_session::subscription(
+                        *host_id,
+                        connection.clone(),
+                        secret.clone(),
+                    )
+                    .map(tunnel_event),
+                );
+            }
         }
         // Compte à rebours des reconnexions et délai des déconnexions propres.
         if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
@@ -1927,7 +1985,12 @@ pub(crate) fn replace_confirmed(typed: &str, host_name: &str) -> bool {
 }
 
 /// `mm:ss`, ou `h:mm:ss` au-delà d'une heure.
-fn format_duration(d: Duration) -> String {
+/// Événement d'une connexion de tunnels (fonction sans capture pour `Subscription::map`).
+fn tunnel_event(event: (u64, crate::tunnel_session::TunnelEvent)) -> Message {
+    Message::Tunnels(crate::tunnels::TunnelMsg::Event(event))
+}
+
+pub(crate) fn format_duration(d: Duration) -> String {
     let s = d.as_secs();
     let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
     if h > 0 {

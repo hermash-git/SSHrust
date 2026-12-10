@@ -18,6 +18,8 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
 | **Thème clair** | |
 | ![Accueil clair](docs/captures/09-accueil-clair.png) | |
+| **Tunnels** | |
+| ![Tunnels](docs/captures/12-tunnels.png) | |
 
 ## Fonctionnalités
 
@@ -26,6 +28,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
 - **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
+- **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur marche / arrêt, état, débit et connexions en direct, aperçu du trajet ; écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement sur choix explicite, signalé en rouge) ; une connexion SSH dédiée par hôte, ouverte avec les mêmes vérifications (clé d'hôte, trousseau).
 - **SFTP** : deux volets local / distant (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 

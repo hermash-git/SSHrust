@@ -16,4 +16,6 @@ pub mod sftp_tab;
 pub mod storage;
 pub mod tab;
 pub mod theme;
+pub mod tunnel_session;
+pub mod tunnels;
 pub mod ui;

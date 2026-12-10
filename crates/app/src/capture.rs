@@ -20,7 +20,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 11] = [
+pub const SCENES: [&str; 12] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -32,6 +32,7 @@ pub const SCENES: [&str; 11] = [
     "09-accueil-clair",
     "10-terminal-clair",
     "11-trousseau",
+    "12-tunnels",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -337,6 +338,62 @@ impl App {
                 let page = self.settings_page.get_or_insert_with(SettingsPage::default);
                 page.section = Section::Terminal;
                 page.system_fonts = Some(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);
+            }
+            "12-tunnels" => {
+                use crate::tunnels::{Run, RunState};
+                use sshrust_core::{TunnelKind, TunnelSpec};
+                let named = |name: &str, spec: TunnelSpec| TunnelSpec {
+                    name: name.into(),
+                    ..spec
+                };
+                let demo = [
+                    (
+                        3,
+                        named(
+                            "Base de données",
+                            TunnelSpec::new(TunnelKind::Local, 5432, "localhost", 5432),
+                        ),
+                    ),
+                    (
+                        1,
+                        named(
+                            "Webhook de test",
+                            TunnelSpec::new(TunnelKind::Remote, 9000, "localhost", 3000),
+                        ),
+                    ),
+                    (
+                        5,
+                        named(
+                            "Grafana",
+                            TunnelSpec::new(TunnelKind::Local, 3000, "monitoring", 3000),
+                        ),
+                    ),
+                ];
+                if let Ok(store) = &mut self.store {
+                    for (host_id, spec) in demo {
+                        if let Some(mut host) = store.get(host_id).cloned() {
+                            host.tunnels.push(spec);
+                            store.upsert(host);
+                        }
+                    }
+                }
+                let mut running = Run::new(RunState::Running {
+                    since: std::time::Instant::now() - std::time::Duration::from_secs(7_300),
+                    bound: "127.0.0.1:5432".parse().expect("adresse fixe"),
+                });
+                running.counters.active = 2;
+                running.counters.total = 14;
+                running.rate = (3 * 1024, 12 * 1024);
+                self.tunnels.runs.insert((3, 0), running);
+                self.tunnels.runs.insert(
+                    (5, 0),
+                    Run::new(RunState::Failed(
+                        "écoute sur 127.0.0.1:3000 impossible : adresse déjà utilisée".into(),
+                    )),
+                );
+                self.tunnels.selected = Some((3, 0));
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Tunnels);
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}
