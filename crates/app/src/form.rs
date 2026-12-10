@@ -110,6 +110,8 @@ pub struct HostForm {
     /// Adresse, port et empreinte de départ (édition).
     original: Option<(String, u16, Option<String>)>,
     last_connected: Option<u64>,
+    /// Tunnels de l'hôte, gardés tels quels (ils se règlent dans la page Tunnels).
+    tunnels: Vec<sshrust_core::TunnelSpec>,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -132,6 +134,7 @@ impl HostForm {
             fingerprint: None,
             original: None,
             last_connected: None,
+            tunnels: Vec::new(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -159,6 +162,7 @@ impl HostForm {
             fingerprint: host.fingerprint.clone(),
             original: Some((host.address.clone(), host.port, host.fingerprint.clone())),
             last_connected: host.last_connected,
+            tunnels: host.tunnels.clone(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -248,6 +252,7 @@ impl HostForm {
             tags,
             fingerprint: self.fingerprint.clone(),
             last_connected: self.last_connected,
+            tunnels: self.tunnels.clone(),
         })
     }
 

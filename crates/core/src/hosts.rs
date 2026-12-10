@@ -41,6 +41,9 @@ pub struct Host {
     /// Dernière connexion réussie (secondes depuis l'époque Unix).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_connected: Option<u64>,
+    /// Tunnels enregistrés pour cet hôte (`[[hosts.tunnel]]` dans le fichier ; aucun secret).
+    #[serde(default, rename = "tunnel", skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<crate::TunnelSpec>,
 }
 
 fn default_port() -> u16 {
@@ -290,6 +293,7 @@ pub fn import_ssh_config(
             tags: Vec::new(),
             fingerprint: None,
             last_connected: None,
+            tunnels: Vec::new(),
             name: alias,
         });
     }
@@ -335,6 +339,7 @@ pub(crate) mod tests {
             tags: vec!["test".into()],
             fingerprint: Some("SHA256:abc".into()),
             last_connected: None,
+            tunnels: Vec::new(),
         }
     }
 
@@ -382,6 +387,28 @@ pub(crate) mod tests {
         assert!(text.contains("version = 1"), "{text}");
         assert!(text.contains("name = \"docker\""), "{text}");
         assert!(text.contains("method = \"password\""), "{text}");
+    }
+
+    #[test]
+    fn tunnels_are_saved_with_their_host() {
+        use crate::{TunnelKind, TunnelSpec};
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let mut h = host("docker");
+        h.tunnels = vec![
+            TunnelSpec::new(TunnelKind::Local, 8080, "db", 5432),
+            TunnelSpec {
+                bind_address: "0.0.0.0".into(),
+                ..TunnelSpec::new(TunnelKind::Remote, 9000, "localhost", 3000)
+            },
+        ];
+        let id = store.upsert(h.clone());
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[hosts.tunnel]]"), "{text}");
+        assert!(text.contains("kind = \"remote\""), "{text}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(id).unwrap().tunnels, h.tunnels);
     }
 
     #[test]

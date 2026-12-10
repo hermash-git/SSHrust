@@ -63,6 +63,7 @@ fn demo_host(
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         fingerprint: None,
         last_connected: (ago > 0).then(|| now_secs().saturating_sub(ago)),
+        tunnels: Vec::new(),
     }
 }
 
