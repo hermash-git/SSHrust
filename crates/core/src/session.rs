@@ -86,7 +86,8 @@ impl fmt::Debug for Auth {
 
 /// Session SSH authentifiée.
 pub struct Session {
-    handle: client::Handle<Client>,
+    /// Partagé avec les tâches des tunnels.
+    handle: Arc<client::Handle<Client>>,
     slots: Slots,
 }
 
@@ -105,9 +106,30 @@ struct Slots {
     /// Raison de fin de la connexion, lue par le shell quand son canal se termine.
     end: EndSlot,
     algorithms: Arc<Mutex<Option<Algorithms>>>,
+    /// Tunnels distants demandés (seuls leurs canaux sont acceptés).
+    forwards: crate::tunnel::RemoteForwards,
 }
 
 impl Session {
+    fn new(handle: client::Handle<Client>, slots: Slots) -> Self {
+        Self {
+            handle: Arc::new(handle),
+            slots,
+        }
+    }
+
+    /// Ouvre un tunnel (`-L` ou `-R`) sur cette connexion. Il vit tant que la valeur
+    /// renvoyée n'est pas arrêtée ou abandonnée, et au plus aussi longtemps que la session.
+    pub async fn open_tunnel(&self, spec: crate::TunnelSpec) -> Result<crate::Tunnel> {
+        match spec.kind {
+            crate::TunnelKind::Local => crate::tunnel::open_local(self.handle.clone(), spec).await,
+            crate::TunnelKind::Remote => {
+                crate::tunnel::open_remote(self.handle.clone(), self.slots.forwards.clone(), spec)
+                    .await
+            }
+        }
+    }
+
     /// Se connecte, vérifie l'empreinte d'hôte puis s'authentifie.
     ///
     /// La clé privée éventuelle est chargée AVANT toute connexion : une mauvaise passphrase
@@ -131,7 +153,7 @@ impl Session {
                     .authenticate_password(target.user.as_str(), password.as_str())
                     .await?;
                 ensure_success(result.success(), target, "mot de passe")?;
-                Ok(Self { handle, slots })
+                Ok(Self::new(handle, slots))
             }
             Auth::Key { path, passphrase } => {
                 let key = load_key(path, passphrase.as_ref().map(|p| p.as_str()))?;
@@ -141,7 +163,7 @@ impl Session {
                     .authenticate_publickey(target.user.as_str(), key)
                     .await?;
                 ensure_success(result.success(), target, "clé publique")?;
-                Ok(Self { handle, slots })
+                Ok(Self::new(handle, slots))
             }
             Auth::Agent { socket } => {
                 authenticate_with_agent(target, socket.as_deref(), options).await
@@ -288,7 +310,7 @@ async fn authenticate_with_agent(
             .await
             .map_err(|e| Error::Agent(e.to_string()))?;
         if result.success() {
-            return Ok(Session { handle, slots });
+            return Ok(Session::new(handle, slots));
         }
     }
     Err(Error::AuthRejected {
@@ -429,8 +451,9 @@ enum Check {
     Probe(Arc<Mutex<Option<PublicKey>>>),
 }
 
-/// Gestionnaire russh : ne sert qu'à vérifier la clé d'hôte.
-struct Client {
+/// Gestionnaire russh : vérifie la clé d'hôte, note la fin de connexion et trie les canaux
+/// de tunnels distants.
+pub(crate) struct Client {
     host: String,
     port: u16,
     check: Check,
@@ -483,6 +506,28 @@ impl client::Handler for Client {
                 cipher: names.client_cipher.as_ref().to_owned(),
             });
         }
+        Ok(())
+    }
+
+    /// Canal d'un tunnel distant : accepté seulement s'il correspond à un tunnel demandé.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<()> {
+        crate::tunnel::on_forwarded_channel(
+            &self.slots.forwards,
+            channel,
+            connected_address,
+            connected_port,
+            reply,
+        )
+        .await;
         Ok(())
     }
 

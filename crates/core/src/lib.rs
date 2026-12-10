@@ -6,6 +6,7 @@ pub mod known_hosts;
 mod session;
 pub mod sftp;
 mod shell;
+pub mod tunnel;
 
 pub use error::{Error, Result};
 pub use hosts::{Host, HostAuth, HostStore, ImportError, StoreError, import_ssh_config};
@@ -17,4 +18,5 @@ pub use session::{
 };
 pub use sftp::{CancelFlag, Entry, EntryKind, Progress, Sftp};
 pub use shell::{CloseReason, Shell, ShellEvent};
+pub use tunnel::{Tunnel, TunnelKind, TunnelSpec, TunnelStats};
 pub use zeroize::Zeroizing;

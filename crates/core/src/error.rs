@@ -76,6 +76,22 @@ pub enum Error {
         source: russh::keys::Error,
     },
 
+    /// Le port local d'un tunnel n'a pas pu être ouvert (déjà pris, adresse absente…).
+    #[error("écoute sur {addr} impossible : {source}")]
+    TunnelBind {
+        addr: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    /// Le serveur refuse la redirection (souvent `AllowTcpForwarding no`).
+    #[error("le serveur refuse {what}")]
+    TunnelRefused { what: String },
+
+    /// Réglage de tunnel invalide (message déjà lisible).
+    #[error("tunnel invalide : {0}")]
+    InvalidTunnel(String),
+
     /// Erreur SFTP (message déjà traduit).
     #[error("SFTP : {0}")]
     Sftp(String),
