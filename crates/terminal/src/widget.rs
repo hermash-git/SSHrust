@@ -103,6 +103,12 @@ pub enum TerminalEvent {
         col: usize,
         modifiers: keyboard::Modifiers,
     },
+    /// Ctrl (Cmd sur macOS) tenu au-dessus de la cellule : chercher un lien à souligner.
+    LinkHover { row: usize, col: usize },
+    /// Ctrl relâché ou pointeur sorti : plus de lien souligné.
+    LinkLeave,
+    /// Ctrl+clic sur le lien souligné : l'ouvrir.
+    OpenLink,
 }
 
 /// État interne du widget (géré par iced entre deux images).
@@ -118,6 +124,8 @@ pub struct ViewState {
     modifiers: keyboard::Modifiers,
     /// Bouton tenu pendant un rapport souris (glisser).
     held: Option<MouseButton>,
+    /// Cellule survolée avec Ctrl (`LinkHover` déjà envoyé pour elle).
+    link_cell: Option<(usize, usize)>,
 }
 
 /// Programme canvas qui dessine un instantané d'écran.
@@ -151,6 +159,31 @@ impl<'a, Message> TerminalView<'a, Message> {
     }
 
     /// Interaction souris à rapporter à l'application, s'il y en a une.
+    /// Suivi du survol avec Ctrl : `LinkHover` à chaque nouvelle cellule, `LinkLeave` quand
+    /// Ctrl est relâché ou que le pointeur sort.
+    fn link_hover(
+        &self,
+        state: &mut ViewState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<TerminalEvent> {
+        let cell = cursor
+            .position_in(bounds)
+            .filter(|_| state.modifiers.command())
+            .map(|position| {
+                let (row, col, _) = self.cell_at(position);
+                (row, col)
+            });
+        if cell == state.link_cell {
+            return None;
+        }
+        state.link_cell = cell;
+        Some(match cell {
+            Some((row, col)) => TerminalEvent::LinkHover { row, col },
+            None => TerminalEvent::LinkLeave,
+        })
+    }
+
     fn mouse_report(
         &self,
         state: &mut ViewState,
@@ -404,12 +437,32 @@ impl<Message> canvas::Program<Message> for TerminalView<'_, Message> {
         let event = match event {
             Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.modifiers = *modifiers;
-                return None;
+                // Non capturé : l'application suit aussi les modificateurs.
+                return self
+                    .link_hover(state, bounds, cursor)
+                    .map(|e| Action::publish(on_event(e)));
             }
             Event::Mouse(event) => event,
             _ => return None,
         };
         let publish = |e: TerminalEvent| Some(Action::publish(on_event(e)).and_capture());
+        // Liens : Ctrl+clic sur le lien souligné l'ouvre, avant tout autre usage du clic
+        // (sélection ou rapport à vim / tmux).
+        if matches!(event, mouse::Event::ButtonPressed(mouse::Button::Left))
+            && state.modifiers.command()
+            && self.screen.link_hovered
+            && cursor.is_over(bounds)
+        {
+            return publish(TerminalEvent::OpenLink);
+        }
+        if matches!(
+            event,
+            mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft
+        ) && !state.dragging
+            && let Some(e) = self.link_hover(state, bounds, cursor)
+        {
+            return Some(Action::publish(on_event(e)));
+        }
         // Rapport à l'application : demandé par elle, vue en bas (pas dans l'historique),
         // et Maj non tenue (Maj = sélection locale, comme dans les terminaux courants).
         let report = self.screen.mouse_tracking
@@ -498,7 +551,9 @@ impl<Message> canvas::Program<Message> for TerminalView<'_, Message> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.on_event.is_some() && cursor.is_over(bounds) {
+        if self.on_event.is_some() && cursor.is_over(bounds) && self.screen.link_hovered {
+            mouse::Interaction::Pointer
+        } else if self.on_event.is_some() && cursor.is_over(bounds) {
             // Souris captée par l'application (vim, htop…) : flèche ; sinon sélection.
             if self.screen.mouse_tracking && self.screen.display_offset == 0 {
                 mouse::Interaction::Idle

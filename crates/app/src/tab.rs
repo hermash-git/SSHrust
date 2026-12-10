@@ -364,8 +364,29 @@ impl Tab {
         self.send(Command::Write(bytes));
     }
 
-    pub fn terminal_event(&mut self, event: TerminalEvent) {
+    /// Applique un événement du widget. Renvoie le lien à ouvrir (Ctrl+clic), déjà filtré
+    /// par `is_openable` : seulement `http(s)://` et `mailto:`.
+    pub fn terminal_event(&mut self, event: TerminalEvent) -> Option<String> {
         match event {
+            TerminalEvent::LinkHover { row, col } => {
+                let before = self.engine.hovered_link().map(str::to_owned);
+                if self.engine.hover_link(row, col).map(str::to_owned) != before {
+                    self.refresh();
+                }
+            }
+            TerminalEvent::LinkLeave => {
+                if self.engine.hovered_link().is_some() {
+                    self.engine.clear_link_hover();
+                    self.refresh();
+                }
+            }
+            TerminalEvent::OpenLink => {
+                return self
+                    .engine
+                    .hovered_link()
+                    .filter(|uri| sshrust_terminal::is_openable(uri))
+                    .map(str::to_owned);
+            }
             TerminalEvent::SelectionStart {
                 row,
                 col,
@@ -433,6 +454,7 @@ impl Tab {
                 }
             }
         }
+        None
     }
 }
 

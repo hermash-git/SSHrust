@@ -23,6 +23,8 @@ directories = "6"
 rfd = "0.18"
 fontdb = "0.23"
 png = "0.18"
+# Ouverture des liens (Ctrl+clic) dans le navigateur par défaut.
+webbrowser = "1.2"
 age = { version = "0.13", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.2"

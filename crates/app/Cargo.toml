@@ -22,6 +22,7 @@ toml.workspace = true
 rfd.workspace = true
 fontdb.workspace = true
 png.workspace = true
+webbrowser.workspace = true
 
 [dev-dependencies]
 ttf-parser.workspace = true

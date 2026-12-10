@@ -22,7 +22,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 ## Fonctionnalités
 
 - **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
-- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
 - **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
@@ -72,6 +72,7 @@ cargo run --release -p sshrust-app
 | Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
 | Sélectionner quand l'application capte la souris (vim, tmux, htop) | Maj + glisser |
 | Rechercher dans l'historique (Entrée : plus ancien, Maj+Entrée : plus récent, Échap : fermer) | Ctrl+Maj+F |
+| Ouvrir un lien dans le navigateur (souligné quand Ctrl est tenu ; Cmd sur macOS) | Ctrl + clic |
 | Historique du terminal | molette, Maj+PageHaut / Maj+PageBas |
 | Hôtes : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
 

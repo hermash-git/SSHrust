@@ -320,3 +320,49 @@ async fn search_finds_server_output_in_ten_thousand_lines() {
     let first = status.current;
     assert_ne!(t.engine.search_step(true).current, first);
 }
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn links_sent_by_the_server_are_found() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    t.type_text("clear\r").await;
+    t.wait_for("écran vide", |s| {
+        at_prompt(s) && s.cursor.is_some_and(|c| c.row == 0)
+    })
+    .await;
+    // Lien OSC 8 (texte « documentation »), adresse en clair, puis lien file:// refusé.
+    t.type_text(
+        "printf '\\033]8;;https://example.org/osc8\\033\\\\documentation\\033]8;;\\033\\\\\\n\
+         voir https://example.org/clair.\\n\
+         \\033]8;;file:///etc/passwd\\033\\\\local\\033]8;;\\033\\\\\\n'\r",
+    )
+    .await;
+    t.wait_for("liens affichés", |s| contains(s, "local") && at_prompt(s))
+        .await;
+    let screen = t.engine.snapshot();
+    let row_of = |needle: &str| {
+        (0..screen.rows)
+            .find(|&r| screen.row_text(r).starts_with(needle))
+            .unwrap_or_else(|| panic!("{needle} absent :\n{}", dump(&screen)))
+    };
+    let (osc, plain, local) = (row_of("documentation"), row_of("voir "), row_of("local"));
+    assert_eq!(
+        t.engine.hover_link(osc, 3),
+        Some("https://example.org/osc8")
+    );
+    assert_eq!(
+        t.engine.hover_link(plain, 10),
+        Some("https://example.org/clair")
+    );
+    assert_eq!(t.engine.hover_link(local, 2), None);
+}

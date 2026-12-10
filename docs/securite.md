@@ -178,6 +178,20 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
   `MaxAuthTries` du serveur, comme avec OpenSSH.
 - La transmission de l'agent au serveur (*agent forwarding*) n'est **pas** activée.
 
+## Liens cliquables (10c)
+
+Le texte du terminal vient du serveur : un lien affiché (adresse en clair ou lien OSC 8 dont le
+texte visible peut être différent de l'adresse) n'est pas digne de confiance.
+
+- Ouverture seulement par un geste volontaire : Ctrl+clic (Cmd+clic sur macOS) sur le lien
+  souligné pendant le survol avec Ctrl. Jamais d'ouverture automatique.
+- Schémas autorisés : `http://`, `https://`, `mailto:` (`links::is_openable`, testé). Refusés :
+  `file://`, chemins locaux, `javascript:`, `smb://`, tout autre schéma ; adresses de plus de
+  2 048 octets, avec espace ou caractère de contrôle. Un lien refusé n'est même pas souligné.
+- Ouverture par la crate `webbrowser` (navigateur par défaut) plutôt que `open` : `open`
+  confie la cible à l'ouvreur du système, qui lancerait aussi un fichier ou un exécutable.
+  Le filtre est revérifié juste avant l'appel, qui se fait hors du fil d'interface.
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
@@ -198,6 +212,8 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
   journalisées.
 
 ## Tests
+
+- `links.rs` / `engine.rs` : schémas autorisés et refusés (dont `file://` en OSC 8), ponctuation finale retirée, adresses repliées, liens OSC 8 ; Docker : `links_sent_by_the_server_are_found`.
 
 - `crates/vault` (9) : aller-retour, suppression persistée, mauvais mot de passe, fichier
   illisible et en 0600, falsification détectée (en-tête et contenu), changement de mot de

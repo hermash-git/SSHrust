@@ -193,6 +193,8 @@ pub enum Message {
     /// Flèches de la barre : `true` = plus ancienne (vers le haut).
     SearchStep(TabId, bool),
     SearchClose(TabId),
+    /// Le navigateur n'a pas pu être lancé.
+    LinkFailed(String),
     Tick,
     // Accueil
     Search(String),
@@ -859,10 +861,12 @@ impl App {
         match message {
             Message::Session((id, event)) => self.on_session(id, event),
             Message::Terminal(id, event) => {
-                if let Some(tab) = self.tab_mut(id) {
-                    tab.terminal_event(event);
+                let link = self.tab_mut(id).and_then(|tab| tab.terminal_event(event));
+                if let Some(uri) = link {
+                    return open_link(uri);
                 }
             }
+            Message::LinkFailed(why) => self.error(why),
             Message::Key(keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -1931,6 +1935,24 @@ fn format_duration(d: Duration) -> String {
     } else {
         format!("{m:02}:{s:02}")
     }
+}
+
+/// Ouvre un lien dans le navigateur par défaut, hors du fil de l'interface (lancer le
+/// navigateur peut prendre un moment). Le lien a déjà été filtré (`is_openable`) ; on le
+/// revérifie ici, juste avant l'appel.
+fn open_link(uri: String) -> Task<Message> {
+    if !sshrust_terminal::is_openable(&uri) {
+        return Task::none();
+    }
+    Task::future(async move {
+        let result = tokio::task::spawn_blocking(move || webbrowser::open(&uri)).await;
+        match result {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(format!("Impossible d'ouvrir le navigateur : {e}")),
+            Err(_) => Some("Impossible d'ouvrir le navigateur.".to_owned()),
+        }
+    })
+    .and_then(|why| Task::done(Message::LinkFailed(why)))
 }
 
 #[cfg(test)]

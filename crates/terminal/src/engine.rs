@@ -12,7 +12,9 @@ use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
 
 use crate::input::InputMode;
+use crate::links;
 use crate::search::{self, Search, SearchStatus};
+use alacritty_terminal::term::search::RegexSearch;
 
 /// Couleur RVB 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -109,6 +111,8 @@ pub struct Screen {
     pub history_size: usize,
     /// L'application demande la souris : clics et molette lui sont envoyés.
     pub mouse_tracking: bool,
+    /// Un lien ouvrable est survolé avec Ctrl (souligné ; Ctrl+clic l'ouvre).
+    pub link_hovered: bool,
     /// Fond par défaut (utile pour ne dessiner que les fonds différents).
     pub background: Rgb,
     pub cursor_color: Rgb,
@@ -173,6 +177,10 @@ pub struct Engine {
     replies: Vec<u8>,
     title: Option<String>,
     search: Option<Search>,
+    /// Expression des adresses, construite au premier survol.
+    url_regex: Option<RegexSearch>,
+    /// Lien survolé avec Ctrl : début, fin (grille) et adresse ouvrable.
+    hovered: Option<(Point, Point, String)>,
 }
 
 impl Engine {
@@ -191,6 +199,8 @@ impl Engine {
             replies: Vec::new(),
             title: None,
             search: None,
+            url_regex: None,
+            hovered: None,
         }
     }
 
@@ -217,6 +227,8 @@ impl Engine {
     /// Analyse des octets reçus du shell.
     pub fn feed(&mut self, bytes: &[u8]) {
         let history = self.term.history_size();
+        // Le contenu change : le lien survolé sera recherché au prochain mouvement.
+        self.hovered = None;
         self.parser.advance(&mut self.term, bytes);
         self.process_events();
         if let Some(search) = self.search.as_mut() {
@@ -246,6 +258,29 @@ impl Engine {
             Some(search) => search.status(&self.term),
             None => SearchStatus::default(),
         }
+    }
+
+    /// Lien ouvrable sous la cellule `row`, `col` de la vue (OSC 8 ou adresse du texte) :
+    /// il devient le lien survolé (souligné). `None` si aucun lien ouvrable (voir
+    /// [`links::is_openable`]).
+    pub fn hover_link(&mut self, row: usize, col: usize) -> Option<&str> {
+        let (point, _) = self.grid_point(row, col, false);
+        if self.url_regex.is_none() {
+            self.url_regex = links::url_regex();
+        }
+        let regex = self.url_regex.as_mut()?;
+        self.hovered = links::link_at(&self.term, regex, point)
+            .filter(|(uri, _, _)| links::is_openable(uri))
+            .map(|(uri, start, end)| (start, end, uri));
+        self.hovered_link()
+    }
+
+    pub fn hovered_link(&self) -> Option<&str> {
+        self.hovered.as_ref().map(|(_, _, uri)| uri.as_str())
+    }
+
+    pub fn clear_link_hover(&mut self) {
+        self.hovered = None;
     }
 
     /// Ferme la recherche (la vue reste où elle est).
@@ -333,6 +368,7 @@ impl Engine {
             cols: cols.max(1),
             rows: rows.max(1),
         });
+        self.hovered = None;
         // Les lignes ont pu être recoupées : on repart du bas.
         if let Some(search) = self.search.as_mut() {
             search.output_arrived(0);
@@ -420,6 +456,11 @@ impl Engine {
         };
         let selection = content.selection;
         let mut cells = vec![blank; cols * rows];
+        let hovered = self.hovered.as_ref().map(|(start, end, _)| (start, end));
+        let first_line = Line(-(offset as i32));
+        let last_line = Line(rows as i32 - 1 - offset as i32);
+        let link_hovered =
+            hovered.is_some_and(|(start, end)| start.line <= last_line && end.line >= first_line);
         // Correspondances visibles (recalculées : justes même pendant un flot de sortie).
         let first = Line(-(offset as i32));
         let last = Line(rows as i32 - 1 - offset as i32);
@@ -470,7 +511,10 @@ impl Engine {
                 bg,
                 bold: flags.contains(Flags::BOLD),
                 italic: flags.contains(Flags::ITALIC),
-                underline: flags.intersects(Flags::ALL_UNDERLINES),
+                underline: flags.intersects(Flags::ALL_UNDERLINES)
+                    || hovered.is_some_and(|(start, end)| {
+                        *start <= indexed.point && indexed.point <= *end
+                    }),
                 wide: flags.contains(Flags::WIDE_CHAR),
                 spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
                 selected,
@@ -502,6 +546,7 @@ impl Engine {
             display_offset: offset,
             history_size: self.term.history_size(),
             mouse_tracking: self.term.mode().intersects(TermMode::MOUSE_MODE),
+            link_hovered,
             background: self.palette.background,
             cursor_color: self.palette.cursor,
         }
@@ -860,5 +905,46 @@ mod tests {
         assert_eq!(s.row(0)[6].bg, palette().search_focus);
         e.clear_search();
         assert_eq!(e.snapshot().row(0)[0].bg, palette().background);
+    }
+
+    #[test]
+    fn plain_urls_are_found_trimmed_and_underlined() {
+        let mut e = Engine::new(60, 5, palette());
+        e.feed(b"voir https://example.org/doc. fin");
+        assert_eq!(e.hover_link(0, 4), None, "sur l'espace");
+        assert_eq!(e.hover_link(0, 10), Some("https://example.org/doc"));
+        let s = e.snapshot();
+        assert!(s.link_hovered);
+        assert!(s.row(0)[5].underline && s.row(0)[27].underline);
+        // Le point final n'en fait pas partie.
+        assert!(!s.row(0)[28].underline);
+        assert_eq!(e.hover_link(0, 28), None);
+        // Nouvelle sortie : le survol est oublié.
+        e.hover_link(0, 10);
+        e.feed(b"!");
+        assert!(!e.snapshot().link_hovered);
+    }
+
+    #[test]
+    fn wrapped_urls_and_osc8_links() {
+        // 20 colonnes : l'adresse passe à la ligne suivante.
+        let mut e = engine(b"xx https://example.org/longue");
+        assert_eq!(e.hover_link(1, 2), Some("https://example.org/longue"));
+        // Lien OSC 8 : le texte affiché n'est pas l'adresse.
+        let mut e = engine(b"\x1b]8;;https://example.org/osc\x1b\\cliquez\x1b]8;;\x1b\\ ici");
+        assert_eq!(e.hover_link(0, 3), Some("https://example.org/osc"));
+        let s = e.snapshot();
+        assert!((0..7).all(|c| s.row(0)[c].underline));
+        assert!(!s.row(0)[7].underline);
+        assert_eq!(e.hover_link(0, 9), None);
+    }
+
+    #[test]
+    fn dangerous_links_are_never_offered() {
+        let mut e = engine(b"\x1b]8;;file:///etc/passwd\x1b\\doc\x1b]8;;\x1b\\");
+        assert_eq!(e.hover_link(0, 1), None);
+        assert!(!e.snapshot().link_hovered);
+        let mut e = engine(b"javascript:alert(1)");
+        assert_eq!(e.hover_link(0, 3), None);
     }
 }
