@@ -220,6 +220,37 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 - **Serveur de test** : `docker/Dockerfile` ajoute `cont-init/50-tunnels`
   (`AllowTcpForwarding yes`, `GatewayPorts` inchangé à `no`).
 
+## Rebonds / ProxyJump (12) — à relire
+
+- **Clé vérifiée à CHAQUE saut** : chaque rebond, puis la cible, passent par le parcours d'un
+  hôte direct, dans l'ordre : clé lue (`Session::probe_host_key` à travers les sauts déjà
+  franchis, sans rien accepter), confirmée si inconnue, connexion BLOQUÉE si changée ; secret
+  propre au saut (trousseau, mémorisé ou invite). Rien n'est envoyé à la cible avant que tous
+  les sauts aient été vérifiés. La session revérifie ensuite chaque clé (`known_hosts`), comme
+  en direct (tests `changed_jump_key_blocks_before_anything_else`,
+  `changed_key_behind_the_jump_blocks`).
+- **Jamais en direct** : un hôte qui passe par un rebond n'est jamais joint en direct, même si
+  le parcours a été interrompu (`a_host_behind_a_jump_never_connects_directly`). Un rebond
+  supprimé ou une boucle arrêtent la connexion avant toute lecture de clé (`JumpError`).
+  Pendant un parcours, une autre connexion est refusée (une clé lue en retard ne peut pas
+  ouvrir une session vers le rebond).
+- **Ce que voit un rebond** : seulement du trafic chiffré de bout en bout (canal
+  `direct-tcpip` puis `connect_stream`) ; aucun transfert d'agent (`ForwardAgent`) n'est
+  demandé. Le rebond connaît l'adresse et le port de la cible.
+- **Erreurs** : `Error::Jump` nomme le rebond fautif (« rebond « bastion » : … ») et garde la
+  nature de sa cause (une clé changée n'est jamais réessayée automatiquement).
+- **Reconnexion** : automatique seulement si le secret de la cible ET de chaque rebond est
+  disponible sans invite ; sinon la session se rouvre depuis la page Hôtes.
+- **Formulaire** : la liste « Rebond » ne propose que des hôtes qui ne créent pas de boucle ;
+  l'enregistrement le revérifie. Supprimer un hôte utilisé comme rebond affiche lesquels en
+  dépendent. « Tester » ne lit pas la clé d'un hôte derrière un rebond (elle l'est à la
+  première connexion, à travers le rebond).
+- **Import** : `ProxyJump` d'un seul nom d'hôte déjà connu est repris ; les chaînes
+  (`a,b`), les formes `user@hôte:port` et `none` ne le sont pas (signalées après l'import).
+- **Limites connues** : tests sur un seul serveur qui se rejoint lui-même (pas deux clés
+  d'hôte distinctes) ; secrets des sauts copiés le temps de la lecture de clé du saut
+  suivant (`Zeroizing`, effacés ensuite).
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
