@@ -337,6 +337,22 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_chain_keeps_the_hand() {
+        let mut app = app();
+        let _ = app.connect(3);
+        assert!(app.probing.contains(&1), "clé du premier rebond en lecture");
+        // Une autre connexion pendant le parcours est refusée, le parcours reste intact.
+        let _ = app.connect(4);
+        assert!(!app.probing.contains(&4));
+        assert_eq!(app.chain.as_ref().map(|c| c.target), Some(3));
+        // Parcours abandonné (plus rien en attente) : une nouvelle connexion repart à zéro.
+        app.probing.clear();
+        let _ = app.connect(4);
+        assert!(app.probing.contains(&4));
+        assert!(app.chain.is_none());
+    }
+
+    #[test]
     fn a_host_behind_a_jump_never_connects_directly() {
         let mut app = app();
         // Aucun parcours en cours (par exemple après une annulation) : refus.

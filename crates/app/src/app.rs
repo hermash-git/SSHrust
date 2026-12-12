@@ -446,8 +446,16 @@ impl App {
     /// Ouvre une session vers un hôte : vérifie l'empreinte approuvée, puis demande le secret
     /// si nécessaire (sauf s'il a été mémorisé pour cette session). Avec des rebonds, chaque
     /// saut passe par ce même parcours, dans l'ordre (`chain.rs`).
-    fn connect(&mut self, host_id: u64) -> Task<Message> {
+    pub(crate) fn connect(&mut self, host_id: u64) -> Task<Message> {
         if self.host(host_id).is_none() || self.probing.contains(&host_id) {
+            return Task::none();
+        }
+        // Un parcours par rebonds en cours garde la main : un nouveau départ effacerait ses
+        // étapes et une clé lue en retard ouvrirait une session vers le rebond lui-même.
+        if let Some(chain) = &self.chain
+            && self.chain_pending(chain.target)
+        {
+            self.info("Une connexion par rebond est déjà en cours.");
             return Task::none();
         }
         // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
