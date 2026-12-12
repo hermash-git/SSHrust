@@ -245,6 +245,9 @@ impl Drop for Tunnel {
     }
 }
 
+/// Pause après une erreur d'acceptation d'un tunnel local.
+const ACCEPT_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Ouvre un tunnel local : écoute sur ce poste, chaque connexion part vers la destination.
 pub(crate) async fn open_local(
     handle: Arc<client::Handle<crate::session::Client>>,
@@ -273,6 +276,9 @@ pub(crate) async fn open_local(
                 accepted = listener.accept() => accepted,
             };
             let Ok((tcp, peer)) = accepted else {
+                // Erreur d'acceptation (trop de fichiers ouverts…) : sans pause, la boucle
+                // réessaierait aussitôt et occuperait le processeur à 100 %.
+                tokio::time::sleep(ACCEPT_RETRY).await;
                 continue;
             };
             let (handle, stats, stop, host) = (
