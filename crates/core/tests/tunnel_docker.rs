@@ -140,6 +140,52 @@ async fn remote_tunnel_brings_server_traffic_back() {
 
 #[tokio::test]
 #[ignore = "nécessite le conteneur Docker"]
+async fn remote_tunnel_on_a_fixed_port_works_and_is_released() {
+    // Port demandé explicitement : la réponse du serveur ne contient alors PAS de port.
+    const PORT: u16 = 47123;
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut tcp, _)) = service.accept().await {
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let _ = tcp.read_to_end(&mut data).await;
+                let _ = tcp.write_all(&data.to_ascii_uppercase()).await;
+            });
+        }
+    });
+    let spec = TunnelSpec::new(TunnelKind::Remote, PORT, "127.0.0.1", service_port);
+
+    let session = connect().await;
+    let tunnel = session.open_tunnel(spec.clone()).await.expect("tunnel -R");
+    assert_eq!(tunnel.bound().port(), PORT, "port demandé");
+
+    let mut shell = session.open_shell(120, 30).await.expect("shell");
+    let command = format!("printf 'port fixe' | nc -N 127.0.0.1 {PORT}; echo ' FIN'\r");
+    shell.write(command.as_bytes()).await.unwrap();
+    let mut output = String::new();
+    let found = timeout(Duration::from_secs(10), async {
+        while let Some(event) = shell.next_event().await {
+            if let ShellEvent::Output(bytes) = event {
+                output.push_str(&String::from_utf8_lossy(&bytes));
+                if output.contains("PORT FIXE FIN") {
+                    return true;
+                }
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(found, Ok(true), "sortie du serveur :\n{output}");
+
+    // L'arrêt libère le port côté serveur : le même tunnel se rouvre aussitôt.
+    tunnel.stop().await;
+    let again = session.open_tunnel(spec).await.expect("port libéré");
+    again.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
 async fn busy_local_port_is_a_clear_error() {
     let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = taken.local_addr().unwrap().port();

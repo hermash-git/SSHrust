@@ -327,7 +327,12 @@ pub(crate) async fn open_remote(
             },
             other => Error::Ssh(other),
         })?;
-    let port = u16::try_from(port).unwrap_or(spec.bind_port);
+    // Port demandé explicitement : la réponse n'en contient pas et russh 0.66 renvoie 0.
+    // Seul un port 0 demandé est remplacé par celui que le serveur a choisi.
+    let port = match u16::try_from(port) {
+        Ok(assigned) if spec.bind_port == 0 => assigned,
+        _ => spec.bind_port,
+    };
     let (queue, mut channels) = mpsc::unbounded_channel();
     if let Ok(mut map) = forwards.lock() {
         map.insert((address.clone(), u32::from(port)), queue);
