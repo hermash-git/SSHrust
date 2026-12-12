@@ -14,7 +14,7 @@ use iced::widget::{
     Space, checkbox, column, container, mouse_area, opaque, pick_list, row, scrollable, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Task};
-use sshrust_core::{Host, TunnelKind, TunnelSpec, Zeroizing};
+use sshrust_core::{Host, TunnelKind, TunnelSpec};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::{App, Message};
@@ -258,6 +258,7 @@ impl App {
             .get(&host_id)
             .is_some_and(|link| link.session.is_none())
             && !self.probing.contains(&host_id)
+            && !self.chain_pending(host_id)
             && self.modal.is_none()
     }
 
@@ -361,22 +362,19 @@ impl App {
 
     /// Fin du parcours de connexion pour les tunnels : la connexion dédiée démarre
     /// (abonnement `tunnel_session`).
-    pub(crate) fn open_tunnel_link(&mut self, host: &Host, secret: Option<Zeroizing<String>>) {
-        let Some(paths) = &self.paths else {
-            return;
-        };
-        let connection = Connection {
-            host_id: host.id,
-            target: host.target(sshrust_core::HostKeyPolicy::KnownHosts(paths.known_hosts())),
-            auth: host.auth.clone(),
-        };
+    pub(crate) fn open_tunnel_link(
+        &mut self,
+        host: &Host,
+        connection: Connection,
+        secret: SecretSlot,
+    ) {
         self.notice = None;
         let link = self.tunnels.links.entry(host.id).or_insert(Link {
             session: None,
             commands: None,
             pending: Vec::new(),
         });
-        link.session = Some((connection, SecretSlot::new(secret)));
+        link.session = Some((connection, secret));
     }
 
     /// Plus aucun tunnel en marche pour cet hôte : sa connexion dédiée est fermée (l'abandon
@@ -891,21 +889,7 @@ impl App {
             .text_size(t.text.base)
             .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
             .width(Length::Fill)
-            .style(move |_, status| pick_list::Style {
-                text_color: c.text,
-                placeholder_color: c.text_subtle,
-                handle_color: c.text_muted,
-                background: Background::Color(c.background),
-                border: Border {
-                    color: match status {
-                        pick_list::Status::Opened { .. } => c.primary,
-                        pick_list::Status::Hovered => c.border_strong,
-                        pick_list::Status::Active => c.border,
-                    },
-                    width: 1.0,
-                    radius: t.radius.md.into(),
-                },
-            });
+            .style(ui::pick_list_style(t));
         let (listen_label, dest_label) = match form.kind {
             TunnelKind::Local => (
                 "Port d'écoute sur ce poste",

@@ -26,6 +26,18 @@ pub struct Connection {
     pub target: Target,
     /// Méthode d'authentification (sans secret).
     pub auth: HostAuth,
+    /// Rebonds à traverser, du premier (joint en direct) au dernier ; vide = direct.
+    pub jumps: Vec<Hop>,
+}
+
+/// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Hop {
+    pub host_id: u64,
+    /// Nom de l'hôte enregistré (messages d'erreur).
+    pub name: String,
+    pub target: Target,
+    pub auth: HostAuth,
 }
 
 /// Emplacement à usage unique pour le secret d'une session (mot de passe ou passphrase).
@@ -34,15 +46,37 @@ pub struct Connection {
 /// de l'authentification. L'identité de l'emplacement (pointeur) sert de clé d'abonnement :
 /// aucun secret n'entre jamais dans le hachage.
 #[derive(Clone, Default)]
-pub struct SecretSlot(Arc<Mutex<Option<Zeroizing<String>>>>);
+pub struct SecretSlot(Arc<Mutex<Secrets>>);
+
+/// Secret de la cible et, dans l'ordre, celui de chaque rebond.
+#[derive(Default)]
+struct Secrets {
+    target: Option<Zeroizing<String>>,
+    jumps: Vec<Option<Zeroizing<String>>>,
+}
 
 impl SecretSlot {
     pub fn new(secret: Option<Zeroizing<String>>) -> Self {
-        Self(Arc::new(Mutex::new(secret)))
+        Self::with_jumps(secret, Vec::new())
     }
 
-    fn take(&self) -> Option<Zeroizing<String>> {
-        self.0.lock().ok().and_then(|mut slot| slot.take())
+    /// Secret de la cible et secrets des rebonds (même ordre que `Connection::jumps`).
+    pub fn with_jumps(
+        secret: Option<Zeroizing<String>>,
+        jumps: Vec<Option<Zeroizing<String>>>,
+    ) -> Self {
+        Self(Arc::new(Mutex::new(Secrets {
+            target: secret,
+            jumps,
+        })))
+    }
+
+    /// Vide l'emplacement : (secret de la cible, secrets des rebonds).
+    pub(crate) fn take_all(&self) -> (Option<Zeroizing<String>>, Vec<Option<Zeroizing<String>>>) {
+        self.0
+            .lock()
+            .map(|mut slot| (slot.target.take(), std::mem::take(&mut slot.jumps)))
+            .unwrap_or_default()
     }
 }
 
@@ -138,10 +172,9 @@ pub(crate) fn connect_options() -> ConnectOptions {
     options
 }
 
-/// Authentification à partir du secret saisi (pris dans l'emplacement, qui se vide).
-pub(crate) fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
-    let secret = secret.take();
-    match &connection.auth {
+/// Authentification à partir du secret saisi.
+fn auth(method: &HostAuth, secret: Option<Zeroizing<String>>) -> Auth {
+    match method {
         HostAuth::Password => Auth::Password(secret.unwrap_or_default()),
         HostAuth::Key { path } => Auth::Key {
             path: path.clone(),
@@ -149,6 +182,38 @@ pub(crate) fn auth(connection: &Connection, secret: &SecretSlot) -> Auth {
         },
         // Aucun secret : l'agent (variable SSH_AUTH_SOCK) signe à notre place.
         HostAuth::Agent => Auth::Agent { socket: None },
+    }
+}
+
+/// Ouvre la session SSH de `connection` : en direct, ou de rebond en rebond (clé vérifiée et
+/// authentification à CHAQUE saut). Les secrets sont pris dans l'emplacement, qui se vide.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn open(
+    connection: &Connection,
+    secret: &SecretSlot,
+) -> sshrust_core::Result<Session> {
+    let (secret, mut jump_secrets) = secret.take_all();
+    jump_secrets.resize_with(connection.jumps.len(), || None);
+    let options = connect_options();
+    let mut route: Option<Session> = None;
+    for (hop, secret) in connection.jumps.iter().zip(jump_secrets) {
+        let auth = auth(&hop.auth, secret);
+        let session = match route.take() {
+            None => Session::connect_with(&hop.target, &auth, options).await,
+            Some(via) => via.connect_through(&hop.target, &auth, options).await,
+        };
+        route = Some(session.map_err(|e| sshrust_core::Error::Jump {
+            jump: hop.name.clone(),
+            source: Box::new(e),
+        })?);
+    }
+    let auth = auth(&connection.auth, secret);
+    match route {
+        None => Session::connect_with(&connection.target, &auth, options).await,
+        Some(via) => {
+            via.connect_through(&connection.target, &auth, options)
+                .await
+        }
     }
 }
 
@@ -161,10 +226,7 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(TabId, SessionEvent)>,
 ) -> sshrust_core::Result<()> {
-    let session = {
-        let auth = auth(connection, secret);
-        Session::connect_with(&connection.target, &auth, connect_options()).await?
-    };
+    let session = open(connection, secret).await?;
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
     let mut shell = session.open_shell(80, 24).await?;
 
@@ -215,9 +277,10 @@ mod tests {
     fn secret_slot_is_emptied_when_read() {
         let slot = SecretSlot::new(Some(Zeroizing::new("hunter2".into())));
         let clone = slot.clone();
-        assert_eq!(slot.take().as_deref().map(String::as_str), Some("hunter2"));
+        let (secret, _) = slot.take_all();
+        assert_eq!(secret.as_deref().map(String::as_str), Some("hunter2"));
         assert!(
-            clone.take().is_none(),
+            clone.take_all().0.is_none(),
             "les clones partagent le même emplacement"
         );
     }
@@ -229,5 +292,53 @@ mod tests {
         assert_eq!(a, a.clone());
         assert_ne!(a, b, "deux sessions = deux emplacements distincts");
         assert!(!format!("{a:?}").contains("hunter2"));
+    }
+
+    fn docker_target(fingerprint: &str) -> Target {
+        Target {
+            host: "127.0.0.1".into(),
+            port: 2222,
+            user: "test".into(),
+            host_key: sshrust_core::HostKeyPolicy::Fingerprint(fingerprint.into()),
+        }
+    }
+
+    /// Connexion de l'application à travers un rebond (le serveur se rejoint lui-même) ;
+    /// une clé de rebond fausse bloque et nomme le rebond.
+    #[tokio::test]
+    #[ignore = "nécessite le conteneur Docker"]
+    async fn open_goes_through_jumps_and_names_a_blocked_one() {
+        let fp = std::env::var("SSHRUST_TEST_FP").expect("SSHRUST_TEST_FP");
+        let connection = |jump_fp: &str| Connection {
+            host_id: 2,
+            target: docker_target(&fp),
+            auth: HostAuth::Password,
+            jumps: vec![Hop {
+                host_id: 1,
+                name: "bastion".into(),
+                target: docker_target(jump_fp),
+                auth: HostAuth::Password,
+            }],
+        };
+        let secrets = || {
+            SecretSlot::with_jumps(
+                Some(Zeroizing::new("sshrust-test".into())),
+                vec![Some(Zeroizing::new("sshrust-test".into()))],
+            )
+        };
+        let session = open(&connection(&fp), &secrets())
+            .await
+            .expect("par le rebond");
+        let sftp = session.open_sftp().await.expect("SFTP par le rebond");
+        assert!(!sftp.home().await.unwrap().is_empty());
+        session.disconnect().await.unwrap();
+
+        let wrong = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let error = open(&connection(wrong), &secrets()).await.err().unwrap();
+        assert!(
+            matches!(&error, sshrust_core::Error::Jump { jump, .. } if jump == "bastion"),
+            "{error}"
+        );
+        assert!(!error.is_retryable());
     }
 }

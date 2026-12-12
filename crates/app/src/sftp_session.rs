@@ -11,7 +11,7 @@ use std::time::Duration;
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{CancelFlag, Entry, Progress, Session};
+use sshrust_core::{CancelFlag, Entry, Progress};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::session::{self, Connection, SecretSlot, TabId};
@@ -98,10 +98,7 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(TabId, SftpEvent)>,
 ) -> sshrust_core::Result<()> {
-    let session = {
-        let auth = session::auth(connection, secret);
-        Session::connect_with(&connection.target, &auth, session::connect_options()).await?
-    };
+    let session = session::open(connection, secret).await?;
     let sftp = session.open_sftp().await?;
     let home = sftp.home().await?;
 

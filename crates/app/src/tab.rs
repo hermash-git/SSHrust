@@ -3,7 +3,6 @@
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
-use sshrust_core::Zeroizing;
 use sshrust_terminal::{
     Engine, MouseAction, Palette, Screen, SearchStatus, TerminalEvent, encode_key, encode_mouse,
     encode_paste, key_for_terminal,
@@ -256,7 +255,7 @@ impl Tab {
 
     /// Relance la session dans le même onglet (le terminal garde son contenu).
     /// `automatic` : compte comme un essai automatique.
-    pub fn restart(&mut self, secret: Option<Zeroizing<String>>, automatic: bool) {
+    pub fn restart(&mut self, secret: SecretSlot, automatic: bool) {
         if automatic {
             self.attempts += 1;
         } else {
@@ -268,7 +267,7 @@ impl Tab {
         self.state = TabState::Connecting;
         // Nouvel emplacement de secret = nouvelle identité d'abonnement : iced lance une
         // nouvelle tâche de session.
-        self.secret = SecretSlot::new(secret);
+        self.secret = secret;
         self.engine
             .feed(b"\r\n\x1b[0m\xe2\x94\x80\xe2\x94\x80 reconnexion \xe2\x94\x80\xe2\x94\x80\r\n");
         self.refresh();
@@ -474,6 +473,7 @@ mod tests {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:x".into()),
             },
             auth: HostAuth::Password,
+            jumps: Vec::new(),
         };
         let palette = Palette {
             foreground: Default::default(),
@@ -537,7 +537,7 @@ mod tests {
         // Échec réseau à la PREMIÈRE connexion : bandeau, pas de boucle automatique.
         assert!(!t.wants_auto_reconnect(&network_failure()));
         // Pendant une reconnexion : un échec passager relance, un refus non.
-        t.restart(None, true);
+        t.restart(SecretSlot::new(None), true);
         assert!(t.wants_auto_reconnect(&network_failure()));
         let refused = SessionEvent::Failed {
             message: "clé d'hôte modifiée".into(),
@@ -561,7 +561,7 @@ mod tests {
                     at: now + Duration::from_secs(delay)
                 })
             );
-            t.restart(None, true);
+            t.restart(SecretSlot::new(None), true);
             assert_eq!(t.state, TabState::Connecting);
             t.on_session(network_failure());
         }
@@ -575,9 +575,9 @@ mod tests {
     #[test]
     fn manual_restart_resets_the_attempt_counter() {
         let mut t = tab();
-        t.restart(None, true);
-        t.restart(None, true);
-        t.restart(None, false);
+        t.restart(SecretSlot::new(None), true);
+        t.restart(SecretSlot::new(None), true);
+        t.restart(SecretSlot::new(None), false);
         assert!(t.schedule_retry(Instant::now()));
         assert_eq!(t.retry.map(|r| r.attempt), Some(1));
     }

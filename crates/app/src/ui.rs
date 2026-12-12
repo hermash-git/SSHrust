@@ -1,6 +1,6 @@
 //! Composants réutilisables. Toutes les couleurs et tailles viennent de [`Theme`].
 
-use iced::widget::{Space, button, column, container, row, text, text_input, toggler};
+use iced::widget::{Space, button, column, container, pick_list, row, text, text_input, toggler};
 use iced::{Alignment, Background, Border, Color, Element, Font, Length, font};
 
 use crate::fonts;
@@ -232,6 +232,28 @@ pub fn text_field<'a, M: Clone + 'a>(
         invalid,
     )
     .into()
+}
+
+/// Style des listes déroulantes (même cadre que les champs de saisie).
+pub fn pick_list_style(
+    t: &Theme,
+) -> impl Fn(&iced::Theme, pick_list::Status) -> pick_list::Style + 'static {
+    let (c, radius) = (t.colors, t.radius.md);
+    move |_, status| pick_list::Style {
+        text_color: c.text,
+        placeholder_color: c.text_subtle,
+        handle_color: c.text_muted,
+        background: Background::Color(c.background),
+        border: Border {
+            color: match status {
+                pick_list::Status::Opened { .. } => c.primary,
+                pick_list::Status::Hovered => c.border_strong,
+                pick_list::Status::Active => c.border,
+            },
+            width: 1.0,
+            radius: radius.into(),
+        },
+    }
 }
 
 /// Champ masqué (mot de passe, passphrase) ; Entrée déclenche `on_submit`.

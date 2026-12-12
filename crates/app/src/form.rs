@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
 use sshrust_core::{Host, HostAuth, KnownHosts, PublicKey};
 
 use crate::theme::Theme;
+use crate::tunnels::HostChoice;
 use crate::{fonts, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +62,8 @@ pub enum FormMessage {
     Browsed(Option<PathBuf>),
     Group(String),
     Tags(String),
+    /// Rebond choisi (identifiant 0 = connexion directe).
+    Jump(HostChoice),
     Section(FormSection),
     Test,
     /// Adresse, port testés et clé lue.
@@ -114,6 +117,8 @@ pub struct HostForm {
     tunnels: Vec<sshrust_core::TunnelSpec>,
     /// Rebond (`ProxyJump`) : identifiant d'un autre hôte enregistré.
     pub jump: Option<u64>,
+    /// Rebonds possibles (hôtes enregistrés qui ne créent pas de boucle), remplis par l'app.
+    pub jump_choices: Vec<HostChoice>,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -138,6 +143,7 @@ impl HostForm {
             last_connected: None,
             tunnels: Vec::new(),
             jump: None,
+            jump_choices: Vec::new(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -167,6 +173,7 @@ impl HostForm {
             last_connected: host.last_connected,
             tunnels: host.tunnels.clone(),
             jump: host.jump,
+            jump_choices: Vec::new(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -348,10 +355,23 @@ impl HostForm {
             FormMessage::Browsed(None) => {}
             FormMessage::Group(v) => self.group = v,
             FormMessage::Tags(v) => self.tags = v,
+            FormMessage::Jump(choice) => {
+                self.jump = (choice.id != 0).then_some(choice.id);
+                self.probe = Probe::Idle;
+            }
             FormMessage::Section(section) => self.section = section,
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
+                if self.jump.is_some() {
+                    // Hôte souvent injoignable en direct : sa clé est lue À TRAVERS le rebond
+                    // et confirmée à la première connexion, comme celle de chaque saut.
+                    self.probe = Probe::Failed(
+                        "Avec un rebond, la clé est lue et confirmée à la première connexion."
+                            .into(),
+                    );
+                    return FormAction::None;
+                }
                 let (Some(port), Some(address)) = (
                     self.port_value(),
                     Some(self.address.trim().to_owned()).filter(|a| !a.is_empty()),
@@ -628,7 +648,7 @@ impl HostForm {
                 ]
                 .spacing(t.spacing.x(1.0))
                 .width(Length::Fill),
-                Space::new().width(Length::Fill),
+                self.jump_view(t),
             ]
             .spacing(gap),
             text(
@@ -639,6 +659,32 @@ impl HostForm {
             .color(c.text_subtle),
         ]
         .spacing(t.spacing.x(2.5))
+        .into()
+    }
+
+    /// Liste « Rebond » : connexion directe ou à travers un autre hôte enregistré.
+    fn jump_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let mut choices = vec![HostChoice {
+            id: 0,
+            name: "Aucun (connexion directe)".into(),
+        }];
+        choices.extend(self.jump_choices.iter().cloned());
+        let selected = choices
+            .iter()
+            .find(|c| c.id == self.jump.unwrap_or(0))
+            .cloned();
+        column![
+            text("Rebond (ProxyJump)")
+                .size(t.text.md)
+                .color(t.colors.text_muted),
+            pick_list(choices, selected, FormMessage::Jump)
+                .text_size(t.text.base)
+                .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+                .width(Length::Fill)
+                .style(ui::pick_list_style(t)),
+        ]
+        .spacing(t.spacing.x(0.75))
+        .width(Length::Fill)
         .into()
     }
 

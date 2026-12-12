@@ -159,8 +159,8 @@ impl SftpTab {
     }
 
     /// Relance la connexion (nouvel emplacement de secret = nouvel abonnement).
-    pub fn restart(&mut self, secret: Option<sshrust_core::Zeroizing<String>>) {
-        self.secret = SecretSlot::new(secret);
+    pub fn restart(&mut self, secret: SecretSlot) {
+        self.secret = secret;
         self.state = SftpState::Connecting;
         self.commands = None;
         self.transfer = None;
@@ -815,6 +815,7 @@ mod tests {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:x".into()),
             },
             auth: HostAuth::Password,
+            jumps: Vec::new(),
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }

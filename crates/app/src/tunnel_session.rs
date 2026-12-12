@@ -13,7 +13,7 @@ use std::time::Duration;
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{CloseReason, Session, Tunnel, TunnelSpec};
+use sshrust_core::{CloseReason, Tunnel, TunnelSpec};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::session::{self, Connection, SecretSlot};
@@ -83,10 +83,7 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(u64, TunnelEvent)>,
 ) -> sshrust_core::Result<()> {
-    let session = {
-        let auth = session::auth(connection, secret);
-        Session::connect_with(&connection.target, &auth, session::connect_options()).await?
-    };
+    let session = session::open(connection, secret).await?;
     let (commands, mut orders) = unbounded_channel();
     let _ = output.send((host_id, TunnelEvent::Ready(commands))).await;
 
@@ -183,6 +180,7 @@ mod tests {
                 host_key: HostKeyPolicy::Fingerprint(fingerprint),
             },
             auth: HostAuth::Password,
+            jumps: Vec::new(),
         };
         let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
         let (sender, mut events) = iced::futures::channel::mpsc::channel(64);

@@ -574,6 +574,24 @@ impl App {
             }
             Modal::ConfirmDelete(id) => {
                 let name = self.host(*id).map_or("cet hôte", |h| h.name.as_str());
+                let users: Vec<String> = self.store.as_ref().map_or(Vec::new(), |s| {
+                    s.used_as_jump_by(*id)
+                        .iter()
+                        .map(|h| format!("« {} »", h.name))
+                        .collect()
+                });
+                let mut warning = column![];
+                if !users.is_empty() {
+                    warning = warning.push(
+                        text(format!(
+                            "Cet hôte sert de rebond à {} : ils ne pourront plus se connecter \
+                             tant qu'un autre rebond n'est pas choisi.",
+                            users.join(", ")
+                        ))
+                        .size(t.text.md)
+                        .color(c.warning),
+                    );
+                }
                 column![
                     text(format!("Supprimer « {name} » ?"))
                         .size(t.text.h4)
@@ -581,6 +599,7 @@ impl App {
                     text("L'hôte sera retiré de la liste. Cette action est définitive.")
                         .size(t.text.md)
                         .color(c.text_muted),
+                    warning,
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),

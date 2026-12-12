@@ -9,9 +9,10 @@ use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, PublicKey, Zeroizing};
+use sshrust_core::{Host, HostAuth, HostStore, PublicKey, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
+use crate::chain::{Chain, Step};
 use crate::form::{FormAction, FormMessage, HostForm};
 use crate::locking::{
     self, CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState,
@@ -175,6 +176,8 @@ pub struct App {
     pub(crate) tunnels: crate::tunnels::TunnelsState,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
     tunnel_opening: HashSet<u64>,
+    /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
+    pub(crate) chain: Option<Chain>,
 }
 
 #[derive(Debug, Clone)]
@@ -321,6 +324,7 @@ impl App {
             modifiers: keyboard::Modifiers::default(),
             tunnels: Default::default(),
             tunnel_opening: HashSet::new(),
+            chain: None,
         }
     }
 
@@ -423,7 +427,7 @@ impl App {
             .any(|t| t.connection.host_id == id && t.is_connected())
     }
 
-    fn info(&mut self, text: impl Into<String>) {
+    pub(crate) fn info(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), false));
     }
 
@@ -440,29 +444,21 @@ impl App {
     }
 
     /// Ouvre une session vers un hôte : vérifie l'empreinte approuvée, puis demande le secret
-    /// si nécessaire (sauf s'il a été mémorisé pour cette session).
+    /// si nécessaire (sauf s'il a été mémorisé pour cette session). Avec des rebonds, chaque
+    /// saut passe par ce même parcours, dans l'ordre (`chain.rs`).
     fn connect(&mut self, host_id: u64) -> Task<Message> {
-        let Some(host) = self.host(host_id).cloned() else {
-            return Task::none();
-        };
-        // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
-        // sans que le secret soit demandé ni envoyé. La session revérifie ensuite la clé.
-        if !self.probing.insert(host_id) {
+        if self.host(host_id).is_none() || self.probing.contains(&host_id) {
             return Task::none();
         }
-        self.info(format!(
-            "Vérification de la clé d'hôte de « {} »…",
-            host.name
-        ));
-        let (address, port) = (host.address.clone(), host.port);
-        Task::perform(
-            async move {
-                sshrust_core::probe_host_key(&address, port)
-                    .await
-                    .map_err(|e| e.to_string())
-            },
-            move |result| Message::HostKeyProbed(host_id, result),
-        )
+        // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
+        // sans que le secret soit demandé ni envoyé. La session revérifie ensuite la clé.
+        match self.start_chain(host_id) {
+            Ok(first) => self.probe(first),
+            Err(e) => {
+                self.error(e);
+                Task::none()
+            }
+        }
     }
 
     /// Décide quoi faire de la clé lue : continuer, demander confirmation ou bloquer.
@@ -639,11 +635,11 @@ impl App {
             None => self.open_tab(&host, None),
             Some(_) if self.vault_contains(host_id) => {
                 let secret = self.vault_secret(host_id);
-                self.open_tab(&host, secret);
+                self.open_tab(&host, secret)
             }
             Some(_) if self.remembered.contains_key(&host_id) => {
                 let secret = self.remembered.get(&host_id).cloned();
-                self.open_tab(&host, secret);
+                self.open_tab(&host, secret)
             }
             Some(kind) => {
                 self.modal = Some(Modal::Secret(SecretPrompt {
@@ -654,26 +650,29 @@ impl App {
                     save_to_vault: false,
                     reconnect_tab: None,
                 }));
-                return iced::widget::operation::focus(SECRET_INPUT);
+                iced::widget::operation::focus(SECRET_INPUT)
             }
         }
-        Task::none()
     }
 
-    fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) {
-        let Some(paths) = &self.paths else {
-            return;
-        };
-        let target = host.target(HostKeyPolicy::KnownHosts(paths.known_hosts()));
-        let connection = Connection {
-            host_id: host.id,
-            target,
-            auth: host.auth.clone(),
+    /// Fin du parcours d'un hôte (clé reconnue, secret obtenu) : saut suivant d'un rebond,
+    /// ou ouverture de l'onglet (ou de la connexion des tunnels).
+    fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
+        let (connection, secret) = match self.chain_step(host, secret) {
+            Step::Next(task) => return task,
+            Step::Open(connection, secret) => (connection, secret),
+            Step::Blocked(message) => {
+                self.error(message);
+                return Task::none();
+            }
         };
         if self.tunnel_opening.remove(&host.id) {
-            self.open_tunnel_link(host, secret);
-            return;
+            self.open_tunnel_link(host, connection, secret);
+            return Task::none();
         }
+        let Some(paths) = &self.paths else {
+            return Task::none();
+        };
         let id = self.next_id;
         self.next_id += 1;
         self.notice = None;
@@ -683,17 +682,17 @@ impl App {
                 id,
                 format!("SFTP · {}", host.name),
                 connection,
-                SecretSlot::new(secret),
+                secret,
                 &home,
             ));
             self.set_active(Some(id));
-            return;
+            return Task::none();
         }
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
             connection,
-            SecretSlot::new(secret),
+            secret,
             self.grid(),
             self.theme.terminal_palette(),
         ));
@@ -701,6 +700,7 @@ impl App {
             tab.set_cursor(self.settings.cursor.shape());
         }
         self.set_active(Some(id));
+        Task::none()
     }
 
     fn close(&mut self, id: TabId) {
@@ -743,7 +743,7 @@ impl App {
 
     /// Secret utilisable SANS rien demander (coffre ouvert, mémorisé pour la session, clé non
     /// chiffrée, agent) : `Some(secret)` ; `None` s'il faudrait demander à l'utilisateur.
-    fn secret_without_prompt(&self, host_id: u64) -> Option<Option<Zeroizing<String>>> {
+    pub(crate) fn secret_without_prompt(&self, host_id: u64) -> Option<Option<Zeroizing<String>>> {
         let host = self.host(host_id)?;
         let stored = || {
             self.vault_secret(host_id)
@@ -799,6 +799,27 @@ impl App {
 
     /// Relance sur place un onglet de session ou SFTP.
     fn restart_tab(&mut self, id: TabId, secret: Option<Zeroizing<String>>) {
+        let connection = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.connection.clone())
+            .or_else(|| {
+                self.sftp_tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.connection.clone())
+            });
+        let Some(connection) = connection else {
+            return;
+        };
+        let secret = match self.restart_secrets(&connection, secret) {
+            Ok(secret) => secret,
+            Err(e) => {
+                self.error(e);
+                return;
+            }
+        };
         if let Some(tab) = self.tab_mut(id) {
             tab.restart(secret, false);
         } else if let Some(tab) = self.sftp_tab_mut(id) {
@@ -809,14 +830,17 @@ impl App {
     /// Essais automatiques arrivés à échéance, et déconnexions propres trop longues.
     fn retry_tick(&mut self, now: Instant) {
         self.closing.retain(|c| c.deadline > now);
-        let due: Vec<(TabId, u64)> = self
+        let due: Vec<(TabId, Connection)> = self
             .tabs
             .iter()
             .filter(|t| t.retry.is_some_and(|r| r.at <= now))
-            .map(|t| (t.id, t.connection.host_id))
+            .map(|t| (t.id, t.connection.clone()))
             .collect();
-        for (id, host_id) in due {
-            let secret = self.secret_without_prompt(host_id);
+        for (id, connection) in due {
+            // Rebonds compris : tous les secrets doivent être disponibles sans invite.
+            let secret = self
+                .secret_without_prompt(connection.host_id)
+                .and_then(|secret| self.restart_secrets(&connection, secret).ok());
             if let Some(tab) = self.tab_mut(id) {
                 match secret {
                     Some(secret) => tab.restart(secret, true),
@@ -999,21 +1023,21 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::NewHost => {
                 if let Some(paths) = &self.paths {
-                    self.form = Some(HostForm::new(
+                    let mut form = HostForm::new(
                         paths.home.clone(),
                         &storage::default_user(),
                         paths.known_hosts(),
-                    ));
+                    );
+                    form.jump_choices = self.jump_choices(0);
+                    self.form = Some(form);
                 }
                 self.menu = None;
             }
             Message::EditHost(id) => {
                 if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
-                    self.form = Some(HostForm::edit(
-                        host,
-                        paths.home.clone(),
-                        paths.known_hosts(),
-                    ));
+                    let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
+                    form.jump_choices = self.jump_choices(id);
+                    self.form = Some(form);
                 }
                 self.menu = None;
             }
@@ -1090,7 +1114,8 @@ impl App {
                         Some(id) => self.restart_tab(id, Some(value)),
                         None => {
                             if let Some(host) = self.host(host_id).cloned() {
-                                self.open_tab(&host, Some(value));
+                                let next = self.open_tab(&host, Some(value));
+                                return Task::batch([saved, next]);
                             }
                         }
                     }
@@ -1158,6 +1183,17 @@ impl App {
                 let Ok(store) = &mut self.store else {
                     return Task::none();
                 };
+                // Revérifié ici : la liste ne propose déjà que des rebonds sans boucle.
+                if host
+                    .jump
+                    .is_some_and(|jump| store.would_loop(host.id, jump))
+                {
+                    if let Some(form) = &mut self.form {
+                        form.save_error =
+                            Some("Ce rebond passe déjà par cet hôte (boucle).".into());
+                    }
+                    return Task::none();
+                }
                 let name = host.name.clone();
                 let id = store.upsert(*host);
                 match self.save_store() {

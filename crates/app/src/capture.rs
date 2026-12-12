@@ -182,6 +182,7 @@ impl App {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:démonstration".into()),
             },
             auth: HostAuth::Agent,
+            jumps: Vec::new(),
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(

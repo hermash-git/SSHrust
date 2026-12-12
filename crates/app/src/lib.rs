@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod capture;
+pub mod chain;
 pub mod fonts;
 pub mod form;
 pub mod home;
