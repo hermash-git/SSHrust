@@ -158,3 +158,20 @@ async fn unreachable_server_behind_the_jump_is_a_clear_error() {
         Ok(_) => panic!("connexion inattendue"),
     }
 }
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn host_key_can_be_read_through_a_jump() {
+    let jump = jump().await;
+    let key = jump
+        .probe_host_key("127.0.0.1", 2222)
+        .await
+        .expect("clé lue à travers le rebond");
+    assert_eq!(
+        key.fingerprint(Default::default()).to_string(),
+        fingerprint()
+    );
+    // La sonde n'a rien accepté : le rebond reste utilisable.
+    assert!(run(&jump, "echo ok").await.contains("ok"));
+    jump.disconnect().await.unwrap();
+}

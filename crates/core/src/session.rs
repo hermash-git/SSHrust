@@ -177,6 +177,21 @@ impl Session {
         Ok(session)
     }
 
+    /// Lit la clé d'hôte de `host:port` À TRAVERS cette session (rebond), sans l'accepter ni
+    /// s'authentifier : la confirmation de chaque saut se fait comme en direct
+    /// ([`probe_host_key`]).
+    pub async fn probe_host_key(&self, host: &str, port: u16) -> Result<PublicKey> {
+        let seen = Arc::new(Mutex::new(None));
+        let check = Check::Probe(seen.clone());
+        let result = transport_via(self, host, port, check, ConnectOptions::default()).await;
+        let key = seen.lock().ok().and_then(|mut k| k.take());
+        match (result, key) {
+            (_, Some(key)) => Ok(key),
+            (Err(error), None) => Err(error),
+            (Ok(_), None) => unreachable!("une sonde refuse toujours la clé"),
+        }
+    }
+
     async fn open(
         target: &Target,
         auth: &Auth,

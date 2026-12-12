@@ -120,6 +120,14 @@ pub enum Error {
     #[error("délai dépassé en se connectant à {addr}")]
     Timeout { addr: String },
 
+    /// Échec sur un rebond nommé (clé, authentification, réseau) : le message dit lequel.
+    #[error("rebond « {jump} » : {source}")]
+    Jump {
+        jump: String,
+        #[source]
+        source: Box<Error>,
+    },
+
     /// Un rebond (`ProxyJump`) n'a pas ouvert la route vers le serveur suivant.
     #[error("le rebond {jump} n'a pas pu joindre {target} : {reason}")]
     JumpRefused {
@@ -138,6 +146,9 @@ impl Error {
     /// automatique. Jamais pour une clé d'hôte inconnue ou modifiée, une authentification
     /// refusée ou un problème de clé : ceux-là demandent l'utilisateur.
     pub fn is_retryable(&self) -> bool {
+        if let Self::Jump { source, .. } = self {
+            return source.is_retryable();
+        }
         matches!(
             self,
             Self::Connect { .. }
@@ -201,5 +212,17 @@ mod tests {
             .is_retryable()
         );
         assert!(!Error::ChannelRefused("le shell").is_retryable());
+        // Une erreur de rebond garde la nature de sa cause.
+        let on_jump = |source| Error::Jump {
+            jump: "bastion".into(),
+            source: Box::new(source),
+        };
+        assert!(
+            on_jump(Error::Timeout {
+                addr: "b:22".into()
+            })
+            .is_retryable()
+        );
+        assert!(!on_jump(Error::ChannelRefused("le shell")).is_retryable());
     }
 }
