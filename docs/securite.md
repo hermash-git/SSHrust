@@ -192,7 +192,15 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
   confie la cible à l'ouvreur du système, qui lancerait aussi un fichier ou un exécutable.
   Le filtre est revérifié juste avant l'appel, qui se fait hors du fil d'interface.
 
-## Tunnels (11) — à relire
+## Tunnels (11) — relue le 2026-12-12
+
+- **Corrigé à la relecture** : un tunnel -R sur un port FIXE était enregistré sous le port 0
+  (russh 0.66 renvoie 0 quand la réponse du serveur ne contient pas de port) : canaux tous
+  refusés et `stop()` annulait le mauvais port, l'écoute restait ouverte côté serveur
+  (test `remote_tunnel_on_a_fixed_port_works_and_is_released`). Le formulaire ne réécrit
+  plus en `0.0.0.0` une adresse d'écoute choisie à la main (ex. `192.168.1.10`), et la case
+  affiche l'adresse réelle. Une erreur d'acceptation répétée ne fait plus tourner la boucle
+  d'écoute à vide (pause de 100 ms).
 
 - **Écoute** : `127.0.0.1` par défaut. Écouter sur une autre adresse (`0.0.0.0`) est une case
   à cocher explicite du formulaire, avec avertissement ; le tunnel porte ensuite une pastille
