@@ -114,6 +114,10 @@ pub struct TunnelForm {
     pub kind: TunnelKind,
     /// Écoute sur toutes les interfaces (`0.0.0.0`) : choix explicite, signalé.
     pub exposed: bool,
+    /// Adresse d'écoute du tunnel modifié (vide = nouveau) : gardée tant que la case
+    /// « réseau » ne change pas, pour ne jamais élargir en silence une adresse choisie à la
+    /// main dans `hosts.toml` (ex. `192.168.1.10` → `0.0.0.0`).
+    pub bind_address: String,
     pub bind_port: String,
     pub dest_host: String,
     pub dest_port: String,
@@ -128,6 +132,7 @@ impl TunnelForm {
             name: String::new(),
             kind: TunnelKind::Local,
             exposed: false,
+            bind_address: String::new(),
             bind_port: String::new(),
             dest_host: "localhost".into(),
             dest_port: String::new(),
@@ -142,6 +147,7 @@ impl TunnelForm {
             name: spec.name.clone(),
             kind: spec.kind,
             exposed: spec.is_exposed(),
+            bind_address: spec.bind_address.trim().to_owned(),
             bind_port: spec.bind_port.to_string(),
             dest_host: spec.dest_host.clone(),
             dest_port: spec.dest_port.to_string(),
@@ -166,13 +172,29 @@ impl TunnelForm {
         let spec = TunnelSpec {
             name: self.name.trim().to_owned(),
             kind: self.kind,
-            bind_address: if self.exposed { "0.0.0.0" } else { "127.0.0.1" }.into(),
+            bind_address: self.listen_address(),
             bind_port: port(&self.bind_port, "port d'écoute", true)?,
             dest_host: self.dest_host.trim().to_owned(),
             dest_port: port(&self.dest_port, "port de destination", false)?,
         };
         spec.validate().map_err(|e| e.to_string())?;
         Ok((host.id, spec))
+    }
+
+    /// Adresse d'écoute : celle d'origine si elle correspond encore à la case « réseau »,
+    /// sinon `0.0.0.0` (case cochée) ou `127.0.0.1`.
+    pub fn listen_address(&self) -> String {
+        let original = TunnelSpec {
+            bind_address: self.bind_address.clone(),
+            ..TunnelSpec::new(self.kind, 0, "localhost", 1)
+        };
+        if !self.bind_address.is_empty() && original.is_exposed() == self.exposed {
+            self.bind_address.clone()
+        } else if self.exposed {
+            "0.0.0.0".into()
+        } else {
+            "127.0.0.1".into()
+        }
     }
 }
 
@@ -940,7 +962,14 @@ impl App {
             ]
             .spacing(t.spacing.x(0.75)),
             checkbox(form.exposed)
-                .label("Accessible depuis le réseau (écoute sur 0.0.0.0)")
+                .label(if form.exposed {
+                    format!(
+                        "Accessible depuis le réseau (écoute sur {})",
+                        form.listen_address()
+                    )
+                } else {
+                    "Accessible depuis le réseau (écoute sur 0.0.0.0)".to_owned()
+                })
                 .on_toggle(move |v| f(FormMsg::Exposed(v)))
                 .size(t.text.base)
                 .text_size(t.text.md),
@@ -1014,6 +1043,30 @@ mod tests {
         let (_, spec) = f.to_spec().unwrap();
         assert_eq!(spec.bind_address, "0.0.0.0");
         assert!(spec.is_exposed());
+    }
+
+    #[test]
+    fn editing_keeps_a_hand_chosen_listen_address() {
+        let choice = HostChoice {
+            id: 7,
+            name: "docker".into(),
+        };
+        let mut spec = TunnelSpec::new(TunnelKind::Local, 8080, "db", 5432);
+        // Adresse précise du réseau : jamais élargie à 0.0.0.0 en enregistrant.
+        spec.bind_address = "192.168.1.10".into();
+        let f = TunnelForm::from_spec(None, choice.clone(), &spec);
+        assert_eq!(f.to_spec().unwrap().1.bind_address, "192.168.1.10");
+        // Case décochée : retour à la boucle locale.
+        let mut f = TunnelForm::from_spec(None, choice.clone(), &spec);
+        f.exposed = false;
+        assert_eq!(f.to_spec().unwrap().1.bind_address, "127.0.0.1");
+        // Boucle locale choisie à la main (::1) : gardée ; cocher passe à 0.0.0.0.
+        spec.bind_address = "::1".into();
+        let f = TunnelForm::from_spec(None, choice.clone(), &spec);
+        assert_eq!(f.to_spec().unwrap().1.bind_address, "::1");
+        let mut f = TunnelForm::from_spec(None, choice, &spec);
+        f.exposed = true;
+        assert_eq!(f.to_spec().unwrap().1.bind_address, "0.0.0.0");
     }
 
     #[test]
