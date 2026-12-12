@@ -74,7 +74,7 @@ pub enum FormMessage {
 pub enum FormAction {
     None,
     Run(Task<FormMessage>),
-    Save(Host),
+    Save(Box<Host>),
     Cancel,
 }
 
@@ -112,6 +112,8 @@ pub struct HostForm {
     last_connected: Option<u64>,
     /// Tunnels de l'hôte, gardés tels quels (ils se règlent dans la page Tunnels).
     tunnels: Vec<sshrust_core::TunnelSpec>,
+    /// Rebond (`ProxyJump`) : identifiant d'un autre hôte enregistré.
+    pub jump: Option<u64>,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -135,6 +137,7 @@ impl HostForm {
             original: None,
             last_connected: None,
             tunnels: Vec::new(),
+            jump: None,
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -163,6 +166,7 @@ impl HostForm {
             original: Some((host.address.clone(), host.port, host.fingerprint.clone())),
             last_connected: host.last_connected,
             tunnels: host.tunnels.clone(),
+            jump: host.jump,
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -253,6 +257,8 @@ impl HostForm {
             fingerprint: self.fingerprint.clone(),
             last_connected: self.last_connected,
             tunnels: self.tunnels.clone(),
+            jump: self.jump,
+            import_jump: None,
         })
     }
 
@@ -380,7 +386,7 @@ impl HostForm {
             }
             FormMessage::Save => {
                 if let Some(host) = self.to_host() {
-                    return FormAction::Save(host);
+                    return FormAction::Save(Box::new(host));
                 }
             }
             FormMessage::Cancel => return FormAction::Cancel,

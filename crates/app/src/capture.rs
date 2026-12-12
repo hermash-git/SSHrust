@@ -65,6 +65,8 @@ fn demo_host(
         fingerprint: None,
         last_connected: (ago > 0).then(|| now_secs().saturating_sub(ago)),
         tunnels: Vec::new(),
+        jump: None,
+        import_jump: None,
     }
 }
 

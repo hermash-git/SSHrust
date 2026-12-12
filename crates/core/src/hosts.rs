@@ -44,10 +44,40 @@ pub struct Host {
     /// Tunnels enregistrés pour cet hôte (`[[hosts.tunnel]]` dans le fichier ; aucun secret).
     #[serde(default, rename = "tunnel", skip_serializing_if = "Vec::is_empty")]
     pub tunnels: Vec<crate::TunnelSpec>,
+    /// Rebond (`ProxyJump`) : identifiant d'un AUTRE hôte enregistré, qui peut lui-même
+    /// avoir un rebond (chaîne de rebonds, voir [`HostStore::jump_chain`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<u64>,
+    /// `ProxyJump` lu dans `~/.ssh/config`, résolu par [`HostStore::import`] ; jamais écrit.
+    #[serde(skip)]
+    pub import_jump: Option<String>,
 }
 
 fn default_port() -> u16 {
     22
+}
+
+/// Nombre maximal de rebonds avant la cible (garde-fou contre une chaîne absurde).
+pub const MAX_JUMPS: usize = 8;
+
+/// Chaîne de rebonds inutilisable.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum JumpError {
+    #[error("le rebond de « {host} » n'existe plus (hôte supprimé) : choisissez-en un autre")]
+    Missing { host: String },
+    #[error("les rebonds de « {host} » forment une boucle")]
+    Loop { host: String },
+    #[error("plus de {MAX_JUMPS} rebonds pour « {host} »")]
+    TooLong { host: String },
+}
+
+/// Résultat d'un import de `~/.ssh/config`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    pub added: usize,
+    /// Hôtes ajoutés dont le `ProxyJump` n'a pas été repris (forme `user@hôte:port`, liste
+    /// de rebonds, hôte inconnu) : à régler à la main.
+    pub unresolved_jumps: Vec<String>,
 }
 
 impl Host {
@@ -213,16 +243,88 @@ impl HostStore {
         }
     }
 
-    /// Ajoute les hôtes dont le nom n'existe pas encore ; renvoie le nombre d'ajouts.
-    pub fn import(&mut self, hosts: Vec<Host>) -> usize {
-        let mut added = 0;
+    /// Ajoute les hôtes dont le nom n'existe pas encore. Leur `ProxyJump` devient un rebond
+    /// s'il nomme UN hôte connu (déjà enregistré ou importé) ; sinon il est signalé.
+    pub fn import(&mut self, hosts: Vec<Host>) -> ImportReport {
+        let mut report = ImportReport::default();
+        let mut pending = Vec::new();
         for host in hosts {
             if !self.hosts.iter().any(|h| h.name == host.name) {
-                self.upsert(Host { id: 0, ..host });
-                added += 1;
+                let jump = host.import_jump.clone();
+                let id = self.upsert(Host {
+                    id: 0,
+                    jump: None,
+                    import_jump: None,
+                    ..host
+                });
+                report.added += 1;
+                if let Some(jump) = jump.filter(|j| !j.eq_ignore_ascii_case("none")) {
+                    pending.push((id, jump));
+                }
             }
         }
-        added
+        for (id, jump) in pending {
+            let found = self.hosts.iter().find(|h| h.name == jump).map(|h| h.id);
+            match found.filter(|&jump_id| !self.would_loop(id, jump_id)) {
+                Some(jump_id) => {
+                    if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
+                        host.jump = Some(jump_id);
+                    }
+                }
+                None => report
+                    .unresolved_jumps
+                    .extend(self.get(id).map(|h| h.name.clone())),
+            }
+        }
+        report
+    }
+
+    /// Rebonds à traverser pour joindre `id`, du premier (joint en direct) au dernier.
+    /// Vide = connexion directe.
+    pub fn jump_chain(&self, id: u64) -> Result<Vec<&Host>, JumpError> {
+        let Some(target) = self.get(id) else {
+            return Ok(Vec::new());
+        };
+        let mut chain = Vec::new();
+        let mut seen = vec![id];
+        let mut next = target.jump;
+        while let Some(jump_id) = next {
+            let named = || target.name.clone();
+            let Some(jump) = self.get(jump_id) else {
+                return Err(JumpError::Missing { host: named() });
+            };
+            if seen.contains(&jump_id) {
+                return Err(JumpError::Loop { host: named() });
+            }
+            if chain.len() == MAX_JUMPS {
+                return Err(JumpError::TooLong { host: named() });
+            }
+            seen.push(jump_id);
+            chain.push(jump);
+            next = jump.jump;
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    /// Vrai si passer par `jump` pour joindre `host` créerait une boucle (`jump` est `host`
+    /// ou passe lui-même par `host`). `host` = 0 pour un hôte pas encore enregistré.
+    pub fn would_loop(&self, host: u64, jump: u64) -> bool {
+        let mut next = Some(jump);
+        let mut steps = 0;
+        while let Some(id) = next {
+            if id == host || steps > self.hosts.len() {
+                return true;
+            }
+            next = self.get(id).and_then(|h| h.jump);
+            steps += 1;
+        }
+        false
+    }
+
+    /// Hôtes qui passent par `id` comme rebond (à signaler avant de le supprimer).
+    pub fn used_as_jump_by(&self, id: u64) -> Vec<&Host> {
+        self.hosts.iter().filter(|h| h.jump == Some(id)).collect()
     }
 }
 
@@ -294,6 +396,9 @@ pub fn import_ssh_config(
             fingerprint: None,
             last_connected: None,
             tunnels: Vec::new(),
+            jump: None,
+            // ssh2-config découpe la liste « a,b » ; on la recolle pour la signaler telle quelle.
+            import_jump: params.proxy_jump.as_ref().map(|jumps| jumps.join(",")),
             name: alias,
         });
     }
@@ -340,7 +445,110 @@ pub(crate) mod tests {
             fingerprint: Some("SHA256:abc".into()),
             last_connected: None,
             tunnels: Vec::new(),
+            jump: None,
+            import_jump: None,
         }
+    }
+
+    #[test]
+    fn jump_chain_is_ordered_saved_and_checked() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let bastion = store.upsert(host("bastion"));
+        let inner = store.upsert(Host {
+            jump: Some(bastion),
+            ..host("inner")
+        });
+        let target = store.upsert(Host {
+            jump: Some(inner),
+            ..host("db")
+        });
+        let names = |store: &HostStore, id| -> Vec<String> {
+            let chain = store.jump_chain(id).unwrap();
+            chain.iter().map(|h| h.name.clone()).collect()
+        };
+        // Du premier rebond (joint en direct) au dernier.
+        assert_eq!(names(&store, target), ["bastion", "inner"]);
+        assert!(store.jump_chain(bastion).unwrap().is_empty());
+        store.save().unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("jump = 2"));
+        let store = HostStore::load(&path).unwrap();
+        assert_eq!(names(&store, target), ["bastion", "inner"]);
+
+        // Boucles refusées à la saisie (would_loop) et à la connexion (jump_chain).
+        assert!(
+            store.would_loop(bastion, target),
+            "bastion → db → inner → bastion"
+        );
+        assert!(store.would_loop(target, target));
+        assert!(!store.would_loop(target, bastion));
+        assert!(!store.would_loop(0, target), "nouvel hôte");
+        let mut looped = HostStore::load(&path).unwrap();
+        let mut b = looped.get(bastion).unwrap().clone();
+        b.jump = Some(target);
+        looped.upsert(b);
+        assert_eq!(
+            looped.jump_chain(target).unwrap_err(),
+            JumpError::Loop { host: "db".into() }
+        );
+
+        // Rebond supprimé : erreur claire, jamais une connexion directe silencieuse.
+        let mut store = store;
+        assert_eq!(store.used_as_jump_by(inner).len(), 1);
+        store.remove(inner);
+        assert_eq!(
+            store.jump_chain(target).unwrap_err(),
+            JumpError::Missing { host: "db".into() }
+        );
+    }
+
+    #[test]
+    fn too_many_jumps_are_refused() {
+        let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+        let mut previous = None;
+        for i in 0..=MAX_JUMPS + 1 {
+            previous = Some(store.upsert(Host {
+                jump: previous,
+                ..host(&format!("h{i}"))
+            }));
+        }
+        assert!(matches!(
+            store.jump_chain(previous.unwrap()),
+            Err(JumpError::TooLong { .. })
+        ));
+    }
+
+    #[test]
+    fn import_resolves_simple_proxy_jumps() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        std::fs::write(
+            &path,
+            "Host bastion\n    HostName 203.0.113.1\n\
+             Host db\n    HostName 10.0.0.5\n    ProxyJump bastion\n\
+             Host chain\n    HostName 10.0.0.6\n    ProxyJump bastion,db\n\
+             Host spec\n    HostName 10.0.0.7\n    ProxyJump admin@203.0.113.9:2200\n\
+             Host direct\n    HostName 10.0.0.8\n    ProxyJump none\n\
+             Host known\n    HostName 10.0.0.9\n    ProxyJump existing\n",
+        )
+        .unwrap();
+        let mut store = HostStore::load(dir.join("h.toml")).unwrap();
+        let existing = store.upsert(host("existing"));
+        let hosts = import_ssh_config(&path, Path::new("/home/u"), "u").unwrap();
+        let report = store.import(hosts);
+        assert_eq!(report.added, 6);
+        assert_eq!(report.unresolved_jumps, ["chain", "spec"]);
+        let jump_of = |name: &str| {
+            let h = store.hosts().iter().find(|h| h.name == name).unwrap();
+            h.jump.and_then(|id| store.get(id)).map(|j| j.name.clone())
+        };
+        assert_eq!(jump_of("db").as_deref(), Some("bastion"));
+        assert_eq!(jump_of("chain"), None);
+        assert_eq!(jump_of("spec"), None);
+        assert_eq!(jump_of("direct"), None);
+        assert_eq!(jump_of("known").as_deref(), Some("existing"));
+        assert_eq!(store.get(existing).unwrap().jump, None);
     }
 
     #[test]
@@ -451,7 +659,7 @@ pub(crate) mod tests {
     fn import_skips_existing_names() {
         let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
         store.upsert(host("a"));
-        assert_eq!(store.import(vec![host("a"), host("b")]), 1);
+        assert_eq!(store.import(vec![host("a"), host("b")]).added, 1);
         assert_eq!(store.hosts().len(), 2);
     }
 

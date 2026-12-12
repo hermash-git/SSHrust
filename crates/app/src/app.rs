@@ -1159,7 +1159,7 @@ impl App {
                     return Task::none();
                 };
                 let name = host.name.clone();
-                let id = store.upsert(host);
+                let id = store.upsert(*host);
                 match self.save_store() {
                     Ok(()) => {
                         self.form = None;
@@ -1220,12 +1220,21 @@ impl App {
             return;
         };
         let found = hosts.len();
-        let added = store.import(hosts);
+        let report = store.import(hosts);
         self.ssh_config_new = 0;
+        let jumps = if report.unresolved_jumps.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ProxyJump non repris (à régler dans le formulaire) : {}.",
+                report.unresolved_jumps.join(", ")
+            )
+        };
         match self.save_store() {
             Ok(()) => self.info(format!(
-                "{added} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
-                 Testez la connexion de chacun pour approuver son empreinte."
+                "{} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
+                 Testez la connexion de chacun pour approuver son empreinte.{jumps}",
+                report.added
             )),
             Err(e) => self.error(e),
         }
