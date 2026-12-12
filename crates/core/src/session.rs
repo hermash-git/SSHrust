@@ -89,6 +89,17 @@ pub struct Session {
     /// Partagé avec les tâches des tunnels.
     handle: Arc<client::Handle<Client>>,
     slots: Slots,
+    /// `hôte:port` du serveur (messages d'erreur des rebonds).
+    address: String,
+    /// Rebond qui porte cette connexion (`ProxyJump`) : gardé en vie avec elle.
+    via: Option<Box<Session>>,
+}
+
+/// Chemin vers un serveur : TCP direct, ou canal `direct-tcpip` ouvert par un rebond.
+#[derive(Clone, Copy)]
+enum Route<'a> {
+    Direct,
+    Via(&'a Session),
 }
 
 /// Algorithmes négociés lors de l'échange de clés (affichage seulement).
@@ -111,10 +122,12 @@ struct Slots {
 }
 
 impl Session {
-    fn new(handle: client::Handle<Client>, slots: Slots) -> Self {
+    fn new(handle: client::Handle<Client>, slots: Slots, target: &Target) -> Self {
         Self {
             handle: Arc::new(handle),
             slots,
+            address: format!("{}:{}", target.host, target.port),
+            via: None,
         }
     }
 
@@ -144,29 +157,55 @@ impl Session {
         auth: &Auth,
         options: ConnectOptions,
     ) -> Result<Self> {
+        Self::open(target, auth, options, Route::Direct).await
+    }
+
+    /// Se connecte à `target` À TRAVERS cette session, qui sert de rebond (`ProxyJump`) :
+    /// un canal `direct-tcpip` vers `target` porte la nouvelle connexion.
+    ///
+    /// La clé d'hôte de `target` est vérifiée exactement comme en direct (sa propre
+    /// politique : confirmation ou blocage) et `auth` lui est propre. La session renvoyée
+    /// garde ce rebond en vie ; plusieurs rebonds = appels enchaînés.
+    pub async fn connect_through(
+        self,
+        target: &Target,
+        auth: &Auth,
+        options: ConnectOptions,
+    ) -> Result<Self> {
+        let mut session = Self::open(target, auth, options, Route::Via(&self)).await?;
+        session.via = Some(Box::new(self));
+        Ok(session)
+    }
+
+    async fn open(
+        target: &Target,
+        auth: &Auth,
+        options: ConnectOptions,
+        route: Route<'_>,
+    ) -> Result<Self> {
         match auth {
             Auth::Password(password) => {
-                let (mut handle, slots) = open_transport(target, options).await?;
+                let (mut handle, slots) = open_transport(target, options, route).await?;
                 // Limite connue : russh recopie le mot de passe dans un `String` interne
                 // qui n'est pas effacé. `Zeroizing` ne protège que notre propre copie.
                 let result = handle
                     .authenticate_password(target.user.as_str(), password.as_str())
                     .await?;
                 ensure_success(result.success(), target, "mot de passe")?;
-                Ok(Self::new(handle, slots))
+                Ok(Self::new(handle, slots, target))
             }
             Auth::Key { path, passphrase } => {
                 let key = load_key(path, passphrase.as_ref().map(|p| p.as_str()))?;
-                let (mut handle, slots) = open_transport(target, options).await?;
+                let (mut handle, slots) = open_transport(target, options, route).await?;
                 let key = PrivateKeyWithHashAlg::new(Arc::new(key), None);
                 let result = handle
                     .authenticate_publickey(target.user.as_str(), key)
                     .await?;
                 ensure_success(result.success(), target, "clé publique")?;
-                Ok(Self::new(handle, slots))
+                Ok(Self::new(handle, slots, target))
             }
             Auth::Agent { socket } => {
-                authenticate_with_agent(target, socket.as_deref(), options).await
+                authenticate_with_agent(target, socket.as_deref(), options, route).await
             }
         }
     }
@@ -210,11 +249,20 @@ impl Session {
         self.slots.end.lock().ok().and_then(|end| end.clone())
     }
 
-    /// Ferme proprement la connexion.
+    /// Ferme proprement la connexion, puis ses rebonds éventuels (du plus proche au plus
+    /// lointain).
     pub async fn disconnect(&self) -> Result<()> {
         self.handle
             .disconnect(russh::Disconnect::ByApplication, "", "en")
             .await?;
+        let mut jump = self.via.as_deref();
+        while let Some(session) = jump {
+            let _ = session
+                .handle
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await;
+            jump = session.via.as_deref();
+        }
         Ok(())
     }
 }
@@ -294,6 +342,7 @@ async fn authenticate_with_agent(
     target: &Target,
     socket: Option<&Path>,
     options: ConnectOptions,
+    route: Route<'_>,
 ) -> Result<Session> {
     let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
     let mut agent = connect_agent(socket).await?;
@@ -303,7 +352,7 @@ async fn authenticate_with_agent(
     }
 
     // L'agent est joint AVANT le serveur : un agent absent échoue sans trafic réseau.
-    let (mut handle, slots) = open_transport(target, options).await?;
+    let (mut handle, slots) = open_transport(target, options, route).await?;
     for identity in identities {
         let key = identity.public_key().into_owned();
         let hash_alg = if key.algorithm().is_rsa() {
@@ -321,7 +370,7 @@ async fn authenticate_with_agent(
             .await
             .map_err(|e| Error::Agent(e.to_string()))?;
         if result.success() {
-            return Ok(Session::new(handle, slots));
+            return Ok(Session::new(handle, slots, target));
         }
     }
     Err(Error::AuthRejected {
@@ -357,9 +406,62 @@ async fn expect_success(
 async fn open_transport(
     target: &Target,
     options: ConnectOptions,
+    route: Route<'_>,
 ) -> Result<(client::Handle<Client>, Slots)> {
     let check = Check::Policy(target.host_key.clone());
-    transport(&target.host, target.port, check, options).await
+    match route {
+        Route::Direct => transport(&target.host, target.port, check, options).await,
+        Route::Via(jump) => transport_via(jump, &target.host, target.port, check, options).await,
+    }
+}
+
+/// Comme [`transport`], mais le flux est un canal `direct-tcpip` ouvert par le rebond : le
+/// rebond ne voit que du trafic chiffré de bout en bout avec le serveur suivant.
+async fn transport_via(
+    jump: &Session,
+    host: &str,
+    port: u16,
+    check: Check,
+    options: ConnectOptions,
+) -> Result<(client::Handle<Client>, Slots)> {
+    let addr = format!("{host}:{port}");
+    let slots = Slots::default();
+    let client = Client {
+        host: host.to_owned(),
+        port,
+        check,
+        slots: slots.clone(),
+    };
+    let connect = async {
+        let channel = jump
+            .handle
+            .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
+            .await
+            .map_err(|e| Error::JumpRefused {
+                jump: jump.address.clone(),
+                target: addr.clone(),
+                reason: jump_refusal(&e),
+            })?;
+        client::connect_stream(config(options), channel.into_stream(), client).await
+    };
+    match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
+        Err(_) => Err(Error::Timeout { addr }),
+        Ok(result) => result.map(|handle| (handle, slots)),
+    }
+}
+
+/// Raison lisible d'un canal `direct-tcpip` refusé par un rebond.
+fn jump_refusal(error: &russh::Error) -> String {
+    use russh::ChannelOpenFailure as Failure;
+    match error {
+        russh::Error::ChannelOpenFailure(Failure::AdministrativelyProhibited) => {
+            "redirections interdites sur le rebond (AllowTcpForwarding)".into()
+        }
+        russh::Error::ChannelOpenFailure(Failure::ConnectFailed) => {
+            "serveur injoignable depuis le rebond".into()
+        }
+        other => other.to_string(),
+    }
 }
 
 async fn transport(

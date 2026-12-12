@@ -120,6 +120,14 @@ pub enum Error {
     #[error("délai dépassé en se connectant à {addr}")]
     Timeout { addr: String },
 
+    /// Un rebond (`ProxyJump`) n'a pas ouvert la route vers le serveur suivant.
+    #[error("le rebond {jump} n'a pas pu joindre {target} : {reason}")]
+    JumpRefused {
+        jump: String,
+        target: String,
+        reason: String,
+    },
+
     /// Autre erreur du protocole SSH.
     #[error("erreur SSH : {0}")]
     Ssh(#[from] russh::Error),
