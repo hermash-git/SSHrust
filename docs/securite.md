@@ -220,7 +220,7 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 - **Serveur de test** : `docker/Dockerfile` ajoute `cont-init/50-tunnels`
   (`AllowTcpForwarding yes`, `GatewayPorts` inchangé à `no`).
 
-## Rebonds / ProxyJump (12) — à relire
+## Rebonds / ProxyJump (12) — relue le 2026-12-12
 
 - **Clé vérifiée à CHAQUE saut** : chaque rebond, puis la cible, passent par le parcours d'un
   hôte direct, dans l'ordre : clé lue (`Session::probe_host_key` à travers les sauts déjà
