@@ -3,7 +3,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). v0.2 en cours : terminal avancé (étape 10), tunnels (étape 11), rebonds / ProxyJump (étape 12) snippets / palette de commandes (étape 13) et sélection du terminal limitée au texte (étape 14) validés. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). v0.2 en cours : terminal avancé (étape 10), tunnels (étape 11), rebonds / ProxyJump (étape 12), snippets / palette de commandes (étape 13), sélection du terminal limitée au texte (étape 14) et SFTP multiple avec dossiers (étape 15) validés. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -31,7 +31,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur marche / arrêt, état, débit et connexions en direct, aperçu du trajet ; écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement sur choix explicite, signalé en rouge) ; une connexion SSH dédiée par hôte, ouverte avec les mêmes vérifications (clé d'hôte, trousseau).
 - **Rebonds (ProxyJump)** : un hôte peut passer par un ou plusieurs rebonds (champ « Rebond » du formulaire, import de `ProxyJump` depuis `~/.ssh/config`) ; la clé de chaque saut est vérifiée comme en direct (confirmation, blocage si elle change), chaque saut a son propre secret ; terminal, SFTP et tunnels passent par les rebonds.
 - **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
-- **SFTP** : deux volets local / distant (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
+- **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 
 ## Installation (Linux)
