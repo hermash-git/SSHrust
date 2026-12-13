@@ -187,6 +187,17 @@ pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     out
 }
 
+/// Octets d'un snippet envoyé comme s'il était tapé : fins de ligne en `\r` (chaque ligne
+/// s'exécute), contrôles retirés comme pour un collage (jamais d'`ESC`), sans encadrement
+/// `bracketed paste` ; `run` ajoute Entrée à la fin si la commande n'en a pas déjà une.
+pub fn encode_snippet(command: &str, run: bool) -> Vec<u8> {
+    let mut out = encode_paste(command, false);
+    if run && out.last() != Some(&b'\r') {
+        out.push(b'\r');
+    }
+    out
+}
+
 /// Caractère de contrôle produit par Ctrl+touche (convention xterm).
 fn control_byte(c: char) -> Option<u8> {
     let c = c.to_ascii_lowercase();
@@ -206,6 +217,15 @@ fn control_byte(c: char) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snippets_are_typed_without_control_sequences() {
+        assert_eq!(encode_snippet("df -h", true), b"df -h\r");
+        assert_eq!(encode_snippet("df -h", false), b"df -h");
+        assert_eq!(encode_snippet("cd /\nls\n", true), b"cd /\rls\r");
+        assert_eq!(encode_snippet("a\x1b[31mb\x07", true), b"a[31mb\r");
+        assert_eq!(encode_snippet("", true), b"\r");
+    }
 
     const NONE: Modifiers = Modifiers::empty();
     const NORMAL: InputMode = InputMode {

@@ -10,7 +10,8 @@ pub mod tunnel;
 
 pub use error::{Error, Result};
 pub use hosts::{
-    Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, StoreError, import_ssh_config,
+    Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, Snippet, StoreError,
+    import_ssh_config,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;

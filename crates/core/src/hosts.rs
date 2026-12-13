@@ -105,6 +105,31 @@ impl Host {
     }
 }
 
+/// Commande enregistrée (snippet), envoyée telle quelle dans une ou plusieurs sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: u64,
+    pub name: String,
+    pub command: String,
+    /// Appuyer sur Entrée après l'envoi (sinon la commande attend dans le shell).
+    #[serde(default = "default_run")]
+    pub run: bool,
+}
+
+fn default_run() -> bool {
+    true
+}
+
+impl Snippet {
+    /// Recherche simple (nom ou commande), casse ignorée.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.is_empty()
+            || self.name.to_lowercase().contains(&query)
+            || self.command.to_lowercase().contains(&query)
+    }
+}
+
 /// Erreurs de lecture ou d'écriture du fichier d'hôtes.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -131,6 +156,9 @@ struct HostFile {
     version: u32,
     #[serde(default)]
     hosts: Vec<Host>,
+    /// `[[snippet]]` : commandes enregistrées (sans lien avec un hôte).
+    #[serde(default, rename = "snippet", skip_serializing_if = "Vec::is_empty")]
+    snippets: Vec<Snippet>,
 }
 
 /// Liste d'hôtes persistée dans un fichier TOML.
@@ -138,6 +166,7 @@ struct HostFile {
 pub struct HostStore {
     path: PathBuf,
     hosts: Vec<Host>,
+    snippets: Vec<Snippet>,
 }
 
 impl HostStore {
@@ -151,6 +180,7 @@ impl HostStore {
                 return Ok(Self {
                     path,
                     hosts: Vec::new(),
+                    snippets: Vec::new(),
                 });
             }
             Err(source) => return Err(StoreError::Io { path, source }),
@@ -165,6 +195,7 @@ impl HostStore {
         Ok(Self {
             path,
             hosts: file.hosts,
+            snippets: file.snippets,
         })
     }
 
@@ -174,6 +205,7 @@ impl HostStore {
         let text = toml::to_string_pretty(&HostFile {
             version: FORMAT_VERSION,
             hosts: self.hosts.clone(),
+            snippets: self.snippets.clone(),
         })?;
         let io = |source| StoreError::Io {
             path: self.path.clone(),
@@ -220,6 +252,35 @@ impl HostStore {
         let id = host.id;
         self.hosts.push(host);
         id
+    }
+
+    pub fn snippets(&self) -> &[Snippet] {
+        &self.snippets
+    }
+
+    pub fn snippet(&self, id: u64) -> Option<&Snippet> {
+        self.snippets.iter().find(|s| s.id == id)
+    }
+
+    /// Ajoute (`id` 0 ou inconnu) ou remplace un snippet ; renvoie son identifiant.
+    pub fn upsert_snippet(&mut self, mut snippet: Snippet) -> u64 {
+        if let Some(existing) = self
+            .snippets
+            .iter_mut()
+            .find(|s| s.id == snippet.id && snippet.id != 0)
+        {
+            *existing = snippet;
+            return existing.id;
+        }
+        snippet.id = self.snippets.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let id = snippet.id;
+        self.snippets.push(snippet);
+        id
+    }
+
+    pub fn remove_snippet(&mut self, id: u64) -> Option<Snippet> {
+        let index = self.snippets.iter().position(|s| s.id == id)?;
+        Some(self.snippets.remove(index))
     }
 
     pub fn remove(&mut self, id: u64) -> Option<Host> {
@@ -583,6 +644,44 @@ pub(crate) mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn snippets_are_saved_edited_and_removed() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let snippet = |name: &str, command: &str| Snippet {
+            id: 0,
+            name: name.into(),
+            command: command.into(),
+            run: true,
+        };
+        let disk = store.upsert_snippet(snippet("Disque", "df -h"));
+        let logs = store.upsert_snippet(snippet("Journaux", "journalctl -fu app\nexit"));
+        assert_eq!((disk, logs), (1, 2));
+        let mut edited = store.snippet(disk).cloned().unwrap();
+        edited.run = false;
+        store.upsert_snippet(edited);
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[snippet]]"), "{text}");
+
+        let mut reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.snippets(), store.snippets());
+        assert!(!reloaded.snippet(disk).unwrap().run);
+        assert!(reloaded.snippet(logs).unwrap().matches("JOURNAL"));
+        assert!(reloaded.snippet(logs).unwrap().matches("journalctl"));
+        assert!(reloaded.remove_snippet(disk).is_some());
+        assert_eq!(reloaded.snippets().len(), 1);
+        // Un fichier sans snippet reste sans section « snippet ».
+        let mut empty = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        empty.upsert(host("a"));
+        empty.save().unwrap();
+        assert!(
+            !std::fs::read_to_string(empty.path())
+                .unwrap()
+                .contains("snippet")
+        );
     }
 
     #[test]

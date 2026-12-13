@@ -8,7 +8,7 @@ pub mod search;
 pub mod widget;
 
 pub use engine::{Cursor, CursorShape, Engine, Palette, Rgb, Screen, ScreenCell, SelectionKind};
-pub use input::{InputMode, encode_key, encode_paste, key_for_terminal};
+pub use input::{InputMode, encode_key, encode_paste, encode_snippet, key_for_terminal};
 pub use links::{MAX_LINK_LEN, is_openable};
 pub use mouse::{
     MouseAction, MouseButton, MouseEncoding, MouseProtocol, MouseTracking, encode_mouse,
