@@ -88,6 +88,8 @@ impl App {
             tools,
             security,
             Space::new().height(Length::Fill),
+            // Carte « mise à jour disponible » (rien quand il n'y en a pas).
+            self.update_card(),
             ui::nav_item(
                 t,
                 "Réglages",

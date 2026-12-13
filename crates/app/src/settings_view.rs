@@ -19,6 +19,7 @@ pub enum Section {
     Appearance,
     Terminal,
     Security,
+    Updates,
 }
 
 #[derive(Debug, Clone)]
@@ -231,6 +232,7 @@ impl App {
             item("Apparence", Section::Appearance),
             item("Terminal", Section::Terminal),
             item("Sécurité", Section::Security),
+            item("Mises à jour", Section::Updates),
         ]
         .spacing(t.spacing.x(0.5))
         .width(216);
@@ -239,6 +241,7 @@ impl App {
             Section::Appearance => self.appearance_section(),
             Section::Terminal => self.terminal_section(page),
             Section::Security => self.security_section(page),
+            Section::Updates => self.updates_section(),
         };
         let header = column![
             text("Réglages").size(t.text.h1).color(c.text),

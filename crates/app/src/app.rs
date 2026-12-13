@@ -157,6 +157,8 @@ pub struct App {
     pub(crate) modal: Option<Modal>,
     /// Message affiché en haut de l'accueil (texte, erreur ?).
     pub(crate) notice: Option<(String, bool)>,
+    /// Mise à jour : recherche, annonce, téléchargement, installation.
+    pub(crate) update: crate::update_view::UpdateState,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
@@ -198,6 +200,7 @@ pub enum Message {
     ShowPage(Page),
     OpenSettings,
     OpenSettingsAt(crate::settings_view::Section),
+    Update(crate::update_view::UpdateMsg),
     Settings(SettingsMsg),
     Select(TabId),
     Close(TabId),
@@ -319,6 +322,7 @@ impl App {
             form: None,
             modal: None,
             notice: None,
+            update: Default::default(),
             remembered: HashMap::new(),
             probing: HashSet::new(),
             vault,
@@ -996,6 +1000,7 @@ impl App {
                 return task;
             }
             Message::Settings(message) => return self.settings_update(message),
+            Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
@@ -1571,7 +1576,8 @@ impl App {
             let task = app.capture_step(0);
             return (app, task);
         }
-        let app = Self::new();
+        let mut app = Self::new();
+        let check = app.startup_update_check();
         let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
         } else {
@@ -1586,7 +1592,7 @@ impl App {
                 app.settings.terminal_font_size,
             )
         };
-        (app, Task::batch([focus, font]))
+        (app, Task::batch([focus, font, check]))
     }
 
     /// Onglets « pilules » des sessions d'un type (page Terminal ou SFTP).
@@ -2019,6 +2025,10 @@ impl App {
         if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(Message::RetryTick));
         }
+        // Progression d'un téléchargement de mise à jour (relue à chaque image).
+        if self.update.is_downloading() {
+            subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -2111,7 +2121,7 @@ pub(crate) fn format_duration(d: Duration) -> String {
 /// Ouvre un lien dans le navigateur par défaut, hors du fil de l'interface (lancer le
 /// navigateur peut prendre un moment). Le lien a déjà été filtré (`is_openable`) ; on le
 /// revérifie ici, juste avant l'appel.
-fn open_link(uri: String) -> Task<Message> {
+pub(crate) fn open_link(uri: String) -> Task<Message> {
     if !sshrust_terminal::is_openable(&uri) {
         return Task::none();
     }

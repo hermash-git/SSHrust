@@ -51,6 +51,10 @@ pub struct Settings {
     pub cursor: CursorChoice,
     /// Verrouillage automatique après N minutes d'inactivité (0 = jamais).
     pub auto_lock_minutes: u32,
+    /// Rechercher une nouvelle version au démarrage (au plus une fois par jour).
+    pub check_updates: bool,
+    /// Dernière recherche de mise à jour (secondes Unix).
+    pub last_update_check: u64,
 }
 
 impl Default for Settings {
@@ -62,6 +66,8 @@ impl Default for Settings {
             terminal_font_size: 13,
             cursor: CursorChoice::Block,
             auto_lock_minutes: 15,
+            check_updates: true,
+            last_update_check: 0,
         }
     }
 }
@@ -149,6 +155,8 @@ mod tests {
             terminal_font_size: 16,
             cursor: CursorChoice::Beam,
             auto_lock_minutes: 0,
+            check_updates: false,
+            last_update_check: 1_765_600_000,
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
