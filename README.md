@@ -49,8 +49,8 @@ cargo packager --release -p sshrust-app
 
 Résultat dans `dist/` :
 
-- `sshrust_0.1.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
-- `PKGBUILD` + `sshrust_0.1.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
+- `sshrust_0.2.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
+- `PKGBUILD` + `sshrust_0.2.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
 
 La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`.
 

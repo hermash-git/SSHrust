@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "directories",
  "fontdb",
@@ -5031,7 +5031,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crossterm",
  "russh",
@@ -5046,7 +5046,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-terminal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alacritty_terminal",
  "iced",
@@ -5057,7 +5057,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "age",
  "serde",
