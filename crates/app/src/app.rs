@@ -177,6 +177,8 @@ pub struct App {
     pub(crate) tunnels: crate::tunnels::TunnelsState,
     /// Page Snippets : recherche, snippet en cours d'édition, sessions cibles.
     pub(crate) snippets: crate::snippets::SnippetsState,
+    /// Palette de commandes ouverte (Ctrl+K / Ctrl+Maj+K).
+    pub(crate) palette: Option<crate::palette::PaletteState>,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
     tunnel_opening: HashSet<u64>,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
@@ -208,6 +210,9 @@ pub enum Message {
     LinkFailed(String),
     Tunnels(crate::tunnels::TunnelMsg),
     Snippets(crate::snippets::SnippetMsg),
+    Palette(crate::palette::PaletteMsg),
+    /// Clic hors de la palette.
+    ClosePalette,
     Tick,
     // Accueil
     Search(String),
@@ -328,6 +333,7 @@ impl App {
             modifiers: keyboard::Modifiers::default(),
             tunnels: Default::default(),
             snippets: Default::default(),
+            palette: None,
             tunnel_opening: HashSet::new(),
             chain: None,
         }
@@ -368,7 +374,7 @@ impl App {
     }
 
     /// Type de l'onglet `id`, s'il existe.
-    fn kind_of(&self, id: TabId) -> Option<TabKind> {
+    pub(crate) fn kind_of(&self, id: TabId) -> Option<TabKind> {
         if self.tabs.iter().any(|t| t.id == id) {
             Some(TabKind::Terminal)
         } else if self.sftp_tabs.iter().any(|t| t.id == id) {
@@ -929,6 +935,8 @@ impl App {
             Message::LinkFailed(why) => self.error(why),
             Message::Tunnels(message) => return self.tunnels_update(message),
             Message::Snippets(message) => return self.snippets_update(message),
+            Message::Palette(message) => return self.palette_update(message),
+            Message::ClosePalette => self.palette = None,
             Message::Key(keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -1294,7 +1302,7 @@ impl App {
         }
     }
 
-    fn key(
+    pub(crate) fn key(
         &mut self,
         key: &Key,
         modified_key: &Key,
@@ -1321,6 +1329,20 @@ impl App {
                 self.modal = None;
             }
             return Task::none();
+        }
+        // Palette ouverte : elle reçoit les touches de navigation, rien d'autre ne passe.
+        if self.palette.is_some() {
+            return self.palette_key(key, modifiers.shift());
+        }
+        // Palette : Ctrl+Maj+K partout ; Ctrl+K seul hors terminal (il efface la fin de
+        // ligne dans bash et emacs).
+        if is("k")
+            && modifiers.control()
+            && !modifiers.alt()
+            && self.form.is_none()
+            && (modifiers.shift() || self.current_page() != Page::Terminal)
+        {
+            return self.open_palette();
         }
         // Raccourcis de la coque, choisis pour ne rien prendre au shell.
         if ctrl_shift && is("l") {
@@ -1527,6 +1549,7 @@ impl App {
             Some(modal) => self.modal_view(base, modal),
             None => base,
         };
+        let base = self.palette_overlay(base);
         self.vault_overlays(base)
     }
 
