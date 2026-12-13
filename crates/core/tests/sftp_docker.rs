@@ -273,3 +273,78 @@ async fn permission_errors_are_clear() {
     assert!(!dir.join("x").exists() && !part_path(&dir.join("x")).exists());
     session.disconnect().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn folders_and_several_files_go_both_ways() {
+    use sshrust_core::sftp::{plan_upload, remote_join};
+
+    let dir = TempDir::new("lot");
+    let source = dir.join("source");
+    std::fs::create_dir_all(source.join("projet/src/vide")).unwrap();
+    make_file(&source.join("projet/gros.bin"), 3 * MB);
+    std::fs::write(source.join("projet/src/main.rs"), b"fn main() {}").unwrap();
+    std::fs::write(source.join("seul.txt"), b"seul").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/etc", source.join("projet/lien")).unwrap();
+
+    let (session, sftp) = connect().await;
+    let remote_dir = remote_join(
+        &sftp.home().await.unwrap(),
+        &format!("sshrust-lot-{}", std::process::id()),
+    );
+    sftp.make_dir(&remote_dir).await.unwrap();
+    // Un dossier qui existe déjà convient.
+    sftp.make_dir(&remote_dir).await.unwrap();
+
+    // Envoi : un dossier entier et un fichier, en un seul transfert.
+    let names = vec!["projet".to_owned(), "seul.txt".to_owned()];
+    let plan = plan_upload(&source, &names, &remote_dir).unwrap();
+    let mut last = None;
+    let sent = sftp
+        .upload_plan(&plan, &mut |p| last = Some(p), &CancelFlag::default())
+        .await
+        .unwrap();
+    assert_eq!((sent.files, sent.dirs), (3, 3));
+    assert_eq!(sent.bytes, 3 * MB + 12 + 4);
+    assert_eq!(sent.skipped, usize::from(cfg!(unix)), "lien ignoré");
+    let last = last.expect("progression");
+    assert_eq!(
+        (last.done, last.total, last.count),
+        (sent.bytes, sent.bytes, 3)
+    );
+    assert_eq!(sftp.existing(&remote_dir, &names).await.unwrap(), names);
+
+    // Téléchargement du tout vers un autre dossier, puis comparaison.
+    let back = dir.join("retour");
+    std::fs::create_dir_all(&back).unwrap();
+    let plan = sftp
+        .plan_download(&remote_dir, &names, &back)
+        .await
+        .unwrap();
+    let got = sftp
+        .download_plan(&plan, &mut |_| {}, &CancelFlag::default())
+        .await
+        .unwrap();
+    assert_eq!((got.files, got.bytes), (3, sent.bytes));
+    assert!(back.join("projet/src/vide").is_dir(), "dossier vide recréé");
+    for file in ["projet/gros.bin", "projet/src/main.rs", "seul.txt"] {
+        assert!(same_content(&source.join(file), &back.join(file)), "{file}");
+    }
+    assert!(!back.join("projet/lien").exists());
+
+    // Annulé avant de commencer : rien n'est transféré.
+    let cancel = CancelFlag::default();
+    cancel.cancel();
+    let err = sftp
+        .download_plan(&plan, &mut |_| {}, &cancel)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Cancelled), "{err}");
+
+    // Nettoyage côté serveur.
+    for file in &plan.files {
+        sftp.remove(&file.remote).await.unwrap();
+    }
+    session.disconnect().await.unwrap();
+}

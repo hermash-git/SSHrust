@@ -3,7 +3,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). v0.2 en cours : terminal avancé (étape 10), tunnels (étape 11), rebonds / ProxyJump (étape 12), snippets / palette de commandes (étape 13), sélection du terminal limitée au texte (étape 14), SFTP multiple avec dossiers (étape 15) et mises à jour signées (étape 16) validés. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -18,15 +18,21 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
 | **Thème clair** | |
 | ![Accueil clair](docs/captures/09-accueil-clair.png) | |
+| **Tunnels** | |
+| ![Tunnels](docs/captures/12-tunnels.png) | |
 
 ## Fonctionnalités
 
 - **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
-- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux, couleurs 256 et vraies couleurs, historique à la molette, sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
 - **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
-- **SFTP** : deux volets local / distant (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
+- **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur marche / arrêt, état, débit et connexions en direct, aperçu du trajet ; écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement sur choix explicite, signalé en rouge) ; une connexion SSH dédiée par hôte, ouverte avec les mêmes vérifications (clé d'hôte, trousseau).
+- **Rebonds (ProxyJump)** : un hôte peut passer par un ou plusieurs rebonds (champ « Rebond » du formulaire, import de `ProxyJump` depuis `~/.ssh/config`) ; la clé de chaque saut est vérifiée comme en direct (confirmation, blocage si elle change), chaque saut a son propre secret ; terminal, SFTP et tunnels passent par les rebonds.
+- **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
+- **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
+- **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
 - **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 
 ## Installation (Linux)
@@ -43,8 +49,8 @@ cargo packager --release -p sshrust-app
 
 Résultat dans `dist/` :
 
-- `sshrust_0.1.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
-- `PKGBUILD` + `sshrust_0.1.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
+- `sshrust_0.2.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
+- `PKGBUILD` + `sshrust_0.2.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
 
 La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`.
 
@@ -70,6 +76,9 @@ cargo run --release -p sshrust-app
 | Onglet suivant / précédent | Ctrl+Tab / Ctrl+Maj+Tab |
 | Verrouiller le trousseau | Ctrl+Maj+L |
 | Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
+| Sélectionner quand l'application capte la souris (vim, tmux, htop) | Maj + glisser |
+| Rechercher dans l'historique (Entrée : plus ancien, Maj+Entrée : plus récent, Échap : fermer) | Ctrl+Maj+F |
+| Ouvrir un lien dans le navigateur (souligné quand Ctrl est tenu ; Cmd sur macOS) | Ctrl + clic |
 | Historique du terminal | molette, Maj+PageHaut / Maj+PageBas |
 | Hôtes : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
 

@@ -9,9 +9,10 @@ use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, HostKeyPolicy, HostStore, PublicKey, Zeroizing};
+use sshrust_core::{Host, HostAuth, HostStore, PublicKey, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
+use crate::chain::{Chain, Step};
 use crate::form::{FormAction, FormMessage, HostForm};
 use crate::locking::{
     self, CreateVault, LockScreen, SaveQueue, UNLOCK_INPUT, VaultMessage, VaultState,
@@ -31,6 +32,7 @@ pub const WINDOW: Size = Size::new(1440.0, 900.0);
 
 /// Identifiant du champ de la modale de secret (pour lui donner le focus).
 pub(crate) const SECRET_INPUT: &str = "secret-input";
+const SEARCH_INPUT: &str = "terminal-search";
 
 /// Secret demandé à la connexion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,8 +79,10 @@ pub enum Modal {
     ConfirmOverwrite {
         tab: TabId,
         direction: Direction,
-        local: PathBuf,
-        remote: String,
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
+        conflicts: Vec<String>,
     },
     /// Première connexion : confirmer la clé d'hôte (écran 4 de la spécification).
     HostKeyUnknown {
@@ -96,11 +100,12 @@ pub enum Modal {
         key_type: String,
         /// Empreinte et type de la clé enregistrée.
         recorded: (String, String),
-        /// Comment retirer l'ancienne clé si le changement est légitime.
+        /// Précision sur l'ancienne clé (fichier OpenSSH conservé, ancienne empreinte) ; vide si
+        /// rien à ajouter.
         removal: String,
-        /// Nouvelle clé, si l'ancienne est dans un fichier de SSHRUST (remplacement possible
-        /// après confirmation) ; `None` si elle est dans un fichier en lecture seule.
-        replacement: Option<PublicKey>,
+        /// Nouvelle clé, enregistrée dans le fichier de SSHRUST seulement après confirmation
+        /// (nom de l'hôte retapé). Elle y fait foi ensuite, même si l'ancienne reste ailleurs.
+        replacement: PublicKey,
         /// Nom de l'hôte retapé par l'utilisateur pour confirmer le remplacement.
         confirm: String,
     },
@@ -113,6 +118,8 @@ pub enum Page {
     Terminal,
     Sftp,
     Keychain,
+    Tunnels,
+    Snippets,
     Settings,
 }
 
@@ -150,10 +157,12 @@ pub struct App {
     pub(crate) modal: Option<Modal>,
     /// Message affiché en haut de l'accueil (texte, erreur ?).
     pub(crate) notice: Option<(String, bool)>,
+    /// Mise à jour : recherche, annonce, téléchargement, installation.
+    pub(crate) update: crate::update_view::UpdateState,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
-    probing: HashSet<u64>,
+    pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
     pub(crate) lock_screen: Option<LockScreen>,
     pub(crate) create_vault: Option<CreateVault>,
@@ -165,6 +174,19 @@ pub struct App {
     pub(crate) auto_lock_after: Option<Duration>,
     pub(crate) settings: Settings,
     settings_path: Option<PathBuf>,
+    /// Modificateurs tenus (Maj+Entrée dans la barre de recherche, que le champ ne distingue
+    /// pas d'Entrée).
+    modifiers: keyboard::Modifiers,
+    /// Tunnels : connexions dédiées par hôte, états, formulaire.
+    pub(crate) tunnels: crate::tunnels::TunnelsState,
+    /// Page Snippets : recherche, snippet en cours d'édition, sessions cibles.
+    pub(crate) snippets: crate::snippets::SnippetsState,
+    /// Palette de commandes ouverte (Ctrl+K / Ctrl+Maj+K).
+    pub(crate) palette: Option<crate::palette::PaletteState>,
+    /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
+    tunnel_opening: HashSet<u64>,
+    /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
+    pub(crate) chain: Option<Chain>,
 }
 
 #[derive(Debug, Clone)]
@@ -178,9 +200,24 @@ pub enum Message {
     ShowPage(Page),
     OpenSettings,
     OpenSettingsAt(crate::settings_view::Section),
+    Update(crate::update_view::UpdateMsg),
     Settings(SettingsMsg),
     Select(TabId),
     Close(TabId),
+    /// Recherche dans l'historique d'un onglet de terminal.
+    SearchInput(TabId, String),
+    /// Entrée dans le champ : plus ancienne, ou plus récente avec Maj.
+    SearchSubmit(TabId),
+    /// Flèches de la barre : `true` = plus ancienne (vers le haut).
+    SearchStep(TabId, bool),
+    SearchClose(TabId),
+    /// Le navigateur n'a pas pu être lancé.
+    LinkFailed(String),
+    Tunnels(crate::tunnels::TunnelMsg),
+    Snippets(crate::snippets::SnippetMsg),
+    Palette(crate::palette::PaletteMsg),
+    /// Clic hors de la palette.
+    ClosePalette,
     Tick,
     // Accueil
     Search(String),
@@ -285,6 +322,7 @@ impl App {
             form: None,
             modal: None,
             notice: None,
+            update: Default::default(),
             remembered: HashMap::new(),
             probing: HashSet::new(),
             vault,
@@ -298,6 +336,12 @@ impl App {
             auto_lock_after: locking::auto_lock_after(settings.auto_lock()),
             settings,
             settings_path,
+            modifiers: keyboard::Modifiers::default(),
+            tunnels: Default::default(),
+            snippets: Default::default(),
+            palette: None,
+            tunnel_opening: HashSet::new(),
+            chain: None,
         }
     }
 
@@ -318,6 +362,13 @@ impl App {
             .and_then(|id| self.sftp_tabs.iter().find(|t| t.id == id))
     }
 
+    /// Lance le parcours de connexion (clé d'hôte, secret) pour la connexion des tunnels.
+    pub(crate) fn connect_for_tunnels(&mut self, host_id: u64) -> Task<Message> {
+        self.opening.remove(&host_id);
+        self.tunnel_opening.insert(host_id);
+        self.connect(host_id)
+    }
+
     /// Ouvre un onglet du type demandé au terme du parcours de connexion.
     fn connect_as(&mut self, host_id: u64, kind: TabKind) -> Task<Message> {
         self.opening.insert(host_id, kind);
@@ -329,7 +380,7 @@ impl App {
     }
 
     /// Type de l'onglet `id`, s'il existe.
-    fn kind_of(&self, id: TabId) -> Option<TabKind> {
+    pub(crate) fn kind_of(&self, id: TabId) -> Option<TabKind> {
         if self.tabs.iter().any(|t| t.id == id) {
             Some(TabKind::Terminal)
         } else if self.sftp_tabs.iter().any(|t| t.id == id) {
@@ -357,9 +408,13 @@ impl App {
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
-            Page::Keychain => {
+            Page::Keychain | Page::Tunnels | Page::Snippets => {
+                if page == Page::Snippets {
+                    let last = self.active.or(self.tabs.last().map(|t| t.id));
+                    self.snippets_opened(last.filter(|id| self.tabs.iter().any(|t| t.id == *id)));
+                }
                 self.active = None;
-                self.page = Page::Keychain;
+                self.page = page;
                 return Task::none();
             }
             Page::Terminal => self.tabs.last().map(|t| t.id),
@@ -393,7 +448,7 @@ impl App {
             .any(|t| t.connection.host_id == id && t.is_connected())
     }
 
-    fn info(&mut self, text: impl Into<String>) {
+    pub(crate) fn info(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), false));
     }
 
@@ -402,7 +457,7 @@ impl App {
     }
 
     /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
-    fn save_store(&mut self) -> Result<(), String> {
+    pub(crate) fn save_store(&mut self) -> Result<(), String> {
         match &self.store {
             Ok(store) => store.save().map_err(|e| e.to_string()),
             Err(e) => Err(e.clone()),
@@ -410,29 +465,29 @@ impl App {
     }
 
     /// Ouvre une session vers un hôte : vérifie l'empreinte approuvée, puis demande le secret
-    /// si nécessaire (sauf s'il a été mémorisé pour cette session).
-    fn connect(&mut self, host_id: u64) -> Task<Message> {
-        let Some(host) = self.host(host_id).cloned() else {
-            return Task::none();
-        };
-        // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
-        // sans que le secret soit demandé ni envoyé. La session revérifie ensuite la clé.
-        if !self.probing.insert(host_id) {
+    /// si nécessaire (sauf s'il a été mémorisé pour cette session). Avec des rebonds, chaque
+    /// saut passe par ce même parcours, dans l'ordre (`chain.rs`).
+    pub(crate) fn connect(&mut self, host_id: u64) -> Task<Message> {
+        if self.host(host_id).is_none() || self.probing.contains(&host_id) {
             return Task::none();
         }
-        self.info(format!(
-            "Vérification de la clé d'hôte de « {} »…",
-            host.name
-        ));
-        let (address, port) = (host.address.clone(), host.port);
-        Task::perform(
-            async move {
-                sshrust_core::probe_host_key(&address, port)
-                    .await
-                    .map_err(|e| e.to_string())
-            },
-            move |result| Message::HostKeyProbed(host_id, result),
-        )
+        // Un parcours par rebonds en cours garde la main : un nouveau départ effacerait ses
+        // étapes et une clé lue en retard ouvrirait une session vers le rebond lui-même.
+        if let Some(chain) = &self.chain
+            && self.chain_pending(chain.target)
+        {
+            self.info("Une connexion par rebond est déjà en cours.");
+            return Task::none();
+        }
+        // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
+        // sans que le secret soit demandé ni envoyé. La session revérifie ensuite la clé.
+        match self.start_chain(host_id) {
+            Ok(first) => self.probe(first),
+            Err(e) => {
+                self.error(e);
+                Task::none()
+            }
+        }
     }
 
     /// Décide quoi faire de la clé lue : continuer, demander confirmation ou bloquer.
@@ -461,7 +516,9 @@ impl App {
             HostKeyStatus::Known => self.continue_connect(host_id),
             HostKeyStatus::Changed { file, recorded } => {
                 self.notice = None;
-                let replaceable = file.as_path() == known.own_file();
+                // L'ancienne clé peut être dans `~/.ssh/known_hosts`, que SSHRUST ne modifie
+                // jamais : le remplacement l'écrira dans SON fichier, qui fera foi.
+                let read_only = file.as_path() != known.own_file();
                 self.modal = Some(Modal::HostKeyChanged {
                     host_id,
                     fingerprint,
@@ -470,12 +527,18 @@ impl App {
                         known_hosts::fingerprint(&recorded),
                         known_hosts::key_type(&recorded),
                     ),
-                    removal: format!(
-                        "Ancienne clé enregistrée dans {}. Pour la retirer :\n{}",
-                        file.display(),
-                        known_hosts::removal_command(&host.address, host.port, &file)
-                    ),
-                    replacement: replaceable.then_some(key),
+                    removal: if read_only {
+                        format!(
+                            "L'ancienne clé est dans {} : SSHRUST ne modifie pas ce fichier. \
+                             La nouvelle clé sera enregistrée dans SSHRUST et fera foi pour cet \
+                             hôte. Pour nettoyer aussi OpenSSH :\n{}",
+                            file.display(),
+                            known_hosts::removal_command(&host.address, host.port, &file)
+                        )
+                    } else {
+                        String::new()
+                    },
+                    replacement: key,
                     confirm: String::new(),
                 });
                 Task::none()
@@ -502,7 +565,7 @@ impl App {
                     removal: "L'empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) \
                               est différente."
                         .into(),
-                    replacement: Some(key),
+                    replacement: key,
                     confirm: String::new(),
                 });
                 Task::none()
@@ -521,12 +584,12 @@ impl App {
         }
     }
 
-    /// Remplacement VOLONTAIRE d'une clé modifiée : seulement si l'ancienne clé est dans un
-    /// fichier de SSHRUST et si le nom de l'hôte a été retapé exactement.
+    /// Remplacement VOLONTAIRE d'une clé modifiée : seulement si le nom de l'hôte a été retapé
+    /// exactement. La clé est écrite dans le fichier de SSHRUST (jamais dans celui d'OpenSSH).
     fn replace_host_key(&mut self) -> Task<Message> {
         let Some(Modal::HostKeyChanged {
             host_id,
-            replacement: Some(key),
+            replacement: key,
             confirm,
             ..
         }) = &self.modal
@@ -551,8 +614,8 @@ impl App {
             Ok(HostKeyStatus::Known) => self.continue_connect(host_id),
             Ok(_) => {
                 self.error(format!(
-                    "« {} » : une autre clé reste enregistrée (fichier en lecture seule) ; \
-                     connexion toujours bloquée.",
+                    "« {} » : la nouvelle clé n'a pas pu être enregistrée ; connexion \
+                     toujours bloquée.",
                     host.name
                 ));
                 Task::none()
@@ -601,11 +664,11 @@ impl App {
             None => self.open_tab(&host, None),
             Some(_) if self.vault_contains(host_id) => {
                 let secret = self.vault_secret(host_id);
-                self.open_tab(&host, secret);
+                self.open_tab(&host, secret)
             }
             Some(_) if self.remembered.contains_key(&host_id) => {
                 let secret = self.remembered.get(&host_id).cloned();
-                self.open_tab(&host, secret);
+                self.open_tab(&host, secret)
             }
             Some(kind) => {
                 self.modal = Some(Modal::Secret(SecretPrompt {
@@ -616,21 +679,28 @@ impl App {
                     save_to_vault: false,
                     reconnect_tab: None,
                 }));
-                return iced::widget::operation::focus(SECRET_INPUT);
+                iced::widget::operation::focus(SECRET_INPUT)
             }
         }
-        Task::none()
     }
 
-    fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) {
-        let Some(paths) = &self.paths else {
-            return;
+    /// Fin du parcours d'un hôte (clé reconnue, secret obtenu) : saut suivant d'un rebond,
+    /// ou ouverture de l'onglet (ou de la connexion des tunnels).
+    fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
+        let (connection, secret) = match self.chain_step(host, secret) {
+            Step::Next(task) => return task,
+            Step::Open(connection, secret) => (connection, secret),
+            Step::Blocked(message) => {
+                self.error(message);
+                return Task::none();
+            }
         };
-        let target = host.target(HostKeyPolicy::KnownHosts(paths.known_hosts()));
-        let connection = Connection {
-            host_id: host.id,
-            target,
-            auth: host.auth.clone(),
+        if self.tunnel_opening.remove(&host.id) {
+            self.open_tunnel_link(host, connection, secret);
+            return Task::none();
+        }
+        let Some(paths) = &self.paths else {
+            return Task::none();
         };
         let id = self.next_id;
         self.next_id += 1;
@@ -641,17 +711,17 @@ impl App {
                 id,
                 format!("SFTP · {}", host.name),
                 connection,
-                SecretSlot::new(secret),
+                secret,
                 &home,
             ));
             self.set_active(Some(id));
-            return;
+            return Task::none();
         }
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
             connection,
-            SecretSlot::new(secret),
+            secret,
             self.grid(),
             self.theme.terminal_palette(),
         ));
@@ -659,6 +729,7 @@ impl App {
             tab.set_cursor(self.settings.cursor.shape());
         }
         self.set_active(Some(id));
+        Task::none()
     }
 
     fn close(&mut self, id: TabId) {
@@ -701,7 +772,7 @@ impl App {
 
     /// Secret utilisable SANS rien demander (coffre ouvert, mémorisé pour la session, clé non
     /// chiffrée, agent) : `Some(secret)` ; `None` s'il faudrait demander à l'utilisateur.
-    fn secret_without_prompt(&self, host_id: u64) -> Option<Option<Zeroizing<String>>> {
+    pub(crate) fn secret_without_prompt(&self, host_id: u64) -> Option<Option<Zeroizing<String>>> {
         let host = self.host(host_id)?;
         let stored = || {
             self.vault_secret(host_id)
@@ -757,6 +828,27 @@ impl App {
 
     /// Relance sur place un onglet de session ou SFTP.
     fn restart_tab(&mut self, id: TabId, secret: Option<Zeroizing<String>>) {
+        let connection = self
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.connection.clone())
+            .or_else(|| {
+                self.sftp_tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.connection.clone())
+            });
+        let Some(connection) = connection else {
+            return;
+        };
+        let secret = match self.restart_secrets(&connection, secret) {
+            Ok(secret) => secret,
+            Err(e) => {
+                self.error(e);
+                return;
+            }
+        };
         if let Some(tab) = self.tab_mut(id) {
             tab.restart(secret, false);
         } else if let Some(tab) = self.sftp_tab_mut(id) {
@@ -767,14 +859,17 @@ impl App {
     /// Essais automatiques arrivés à échéance, et déconnexions propres trop longues.
     fn retry_tick(&mut self, now: Instant) {
         self.closing.retain(|c| c.deadline > now);
-        let due: Vec<(TabId, u64)> = self
+        let due: Vec<(TabId, Connection)> = self
             .tabs
             .iter()
             .filter(|t| t.retry.is_some_and(|r| r.at <= now))
-            .map(|t| (t.id, t.connection.host_id))
+            .map(|t| (t.id, t.connection.clone()))
             .collect();
-        for (id, host_id) in due {
-            let secret = self.secret_without_prompt(host_id);
+        for (id, connection) in due {
+            // Rebonds compris : tous les secrets doivent être disponibles sans invite.
+            let secret = self
+                .secret_without_prompt(connection.host_id)
+                .and_then(|secret| self.restart_secrets(&connection, secret).ok());
             if let Some(tab) = self.tab_mut(id) {
                 match secret {
                     Some(secret) => tab.restart(secret, true),
@@ -838,10 +933,16 @@ impl App {
         match message {
             Message::Session((id, event)) => self.on_session(id, event),
             Message::Terminal(id, event) => {
-                if let Some(tab) = self.tab_mut(id) {
-                    tab.terminal_event(event);
+                let link = self.tab_mut(id).and_then(|tab| tab.terminal_event(event));
+                if let Some(uri) = link {
+                    return open_link(uri);
                 }
             }
+            Message::LinkFailed(why) => self.error(why),
+            Message::Tunnels(message) => return self.tunnels_update(message),
+            Message::Snippets(message) => return self.snippets_update(message),
+            Message::Palette(message) => return self.palette_update(message),
+            Message::ClosePalette => self.palette = None,
             Message::Key(keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -850,7 +951,31 @@ impl App {
                 text,
                 ..
             }) => return self.key(&key, &modified_key, location, modifiers, text.as_deref()),
+            Message::Key(keyboard::Event::ModifiersChanged(modifiers)) => {
+                self.modifiers = modifiers;
+            }
             Message::Key(_) => {}
+            Message::SearchInput(id, text) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.set_search_text(text);
+                }
+            }
+            Message::SearchSubmit(id) => {
+                let older = !self.modifiers.shift();
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.search_step(older);
+                }
+            }
+            Message::SearchStep(id, older) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.search_step(older);
+                }
+            }
+            Message::SearchClose(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.close_search();
+                }
+            }
             Message::Paste(id, Some(text)) => {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.paste(&text);
@@ -875,6 +1000,7 @@ impl App {
                 return task;
             }
             Message::Settings(message) => return self.settings_update(message),
+            Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
@@ -906,8 +1032,9 @@ impl App {
                 }
             }
             Message::Sftp(id, message) => {
+                let modifiers = self.modifiers;
                 if let Some(tab) = self.sftp_tab_mut(id) {
-                    let action = tab.update(message);
+                    let action = tab.update(message, modifiers);
                     self.sftp_action(id, action);
                 }
             }
@@ -915,12 +1042,14 @@ impl App {
                 if let Some(Modal::ConfirmOverwrite {
                     tab,
                     direction,
-                    local,
-                    remote,
+                    local_dir,
+                    remote_dir,
+                    names,
+                    ..
                 }) = self.modal.take()
                     && let Some(tab) = self.sftp_tab_mut(tab)
                 {
-                    tab.start_transfer(direction, local, remote, true);
+                    tab.start_transfer(direction, local_dir, remote_dir, names, true);
                 }
             }
             Message::HostMenu(id) => {
@@ -930,21 +1059,21 @@ impl App {
             Message::CloseMenu => self.menu = None,
             Message::NewHost => {
                 if let Some(paths) = &self.paths {
-                    self.form = Some(HostForm::new(
+                    let mut form = HostForm::new(
                         paths.home.clone(),
                         &storage::default_user(),
                         paths.known_hosts(),
-                    ));
+                    );
+                    form.jump_choices = self.jump_choices(0);
+                    self.form = Some(form);
                 }
                 self.menu = None;
             }
             Message::EditHost(id) => {
                 if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
-                    self.form = Some(HostForm::edit(
-                        host,
-                        paths.home.clone(),
-                        paths.known_hosts(),
-                    ));
+                    let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
+                    form.jump_choices = self.jump_choices(id);
+                    self.form = Some(form);
                 }
                 self.menu = None;
             }
@@ -1021,7 +1150,8 @@ impl App {
                         Some(id) => self.restart_tab(id, Some(value)),
                         None => {
                             if let Some(host) = self.host(host_id).cloned() {
-                                self.open_tab(&host, Some(value));
+                                let next = self.open_tab(&host, Some(value));
+                                return Task::batch([saved, next]);
                             }
                         }
                     }
@@ -1089,8 +1219,19 @@ impl App {
                 let Ok(store) = &mut self.store else {
                     return Task::none();
                 };
+                // Revérifié ici : la liste ne propose déjà que des rebonds sans boucle.
+                if host
+                    .jump
+                    .is_some_and(|jump| store.would_loop(host.id, jump))
+                {
+                    if let Some(form) = &mut self.form {
+                        form.save_error =
+                            Some("Ce rebond passe déjà par cet hôte (boucle).".into());
+                    }
+                    return Task::none();
+                }
                 let name = host.name.clone();
-                let id = store.upsert(host);
+                let id = store.upsert(*host);
                 match self.save_store() {
                     Ok(()) => {
                         self.form = None;
@@ -1151,18 +1292,27 @@ impl App {
             return;
         };
         let found = hosts.len();
-        let added = store.import(hosts);
+        let report = store.import(hosts);
         self.ssh_config_new = 0;
+        let jumps = if report.unresolved_jumps.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " ProxyJump non repris (à régler dans le formulaire) : {}.",
+                report.unresolved_jumps.join(", ")
+            )
+        };
         match self.save_store() {
             Ok(()) => self.info(format!(
-                "{added} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
-                 Testez la connexion de chacun pour approuver son empreinte."
+                "{} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
+                 Testez la connexion de chacun pour approuver son empreinte.{jumps}",
+                report.added
             )),
             Err(e) => self.error(e),
         }
     }
 
-    fn key(
+    pub(crate) fn key(
         &mut self,
         key: &Key,
         modified_key: &Key,
@@ -1190,6 +1340,20 @@ impl App {
             }
             return Task::none();
         }
+        // Palette ouverte : elle reçoit les touches de navigation, rien d'autre ne passe.
+        if self.palette.is_some() {
+            return self.palette_key(key, modifiers.shift());
+        }
+        // Palette : Ctrl+Maj+K partout ; Ctrl+K seul hors terminal (il efface la fin de
+        // ligne dans bash et emacs).
+        if is("k")
+            && modifiers.control()
+            && !modifiers.alt()
+            && self.form.is_none()
+            && (modifiers.shift() || self.current_page() != Page::Terminal)
+        {
+            return self.open_palette();
+        }
         // Raccourcis de la coque, choisis pour ne rien prendre au shell.
         if ctrl_shift && is("l") {
             if self.can_lock() {
@@ -1214,12 +1378,40 @@ impl App {
             return Task::none();
         }
 
+        // Page Tunnels : Échap ferme le formulaire ; aucune autre touche n'agit sur la liste
+        // d'hôtes cachée (Entrée y lancerait une connexion).
+        if self.current_page() == Page::Tunnels {
+            if *key == Key::Named(Named::Escape) {
+                self.tunnels.form = None;
+            }
+            return Task::none();
+        }
+        // Page Snippets : la saisie va à l'éditeur ; Échap annule une confirmation d'envoi.
+        if self.current_page() == Page::Snippets {
+            if *key == Key::Named(Named::Escape) {
+                self.snippets.confirm = None;
+            }
+            return Task::none();
+        }
         let Some(id) = self.active else {
             return self.home_key(key);
         };
         let Some(tab) = self.tab_mut(id) else {
             return Task::none();
         };
+        // Recherche dans l'historique (Ctrl+Maj+F, libre dans bash, vim et tmux).
+        if ctrl_shift && is("f") {
+            tab.open_search();
+            return Task::batch([
+                iced::widget::operation::focus(SEARCH_INPUT),
+                iced::widget::operation::select_all(SEARCH_INPUT),
+            ]);
+        }
+        // Barre ouverte mais champ quitté (le champ garde Échap pour lui) : Échap la ferme.
+        if tab.search.is_some() && *key == Key::Named(Named::Escape) {
+            tab.close_search();
+            return Task::none();
+        }
         match tab.key(key, modified_key, location, modifiers, text) {
             KeyOutcome::Handled => Task::none(),
             KeyOutcome::Copy(text) => clipboard::write(text),
@@ -1308,15 +1500,19 @@ impl App {
     fn sftp_action(&mut self, tab: TabId, action: SftpAction) {
         if let SftpAction::ConfirmOverwrite {
             direction,
-            local,
-            remote,
+            local_dir,
+            remote_dir,
+            names,
+            conflicts,
         } = action
         {
             self.modal = Some(Modal::ConfirmOverwrite {
                 tab,
                 direction,
-                local,
-                remote,
+                local_dir,
+                remote_dir,
+                names,
+                conflicts,
             });
         }
     }
@@ -1349,6 +1545,8 @@ impl App {
             }
             Page::Settings => self.settings_view(),
             Page::Keychain => self.keychain_view(),
+            Page::Tunnels => self.tunnels_view(),
+            Page::Snippets => self.snippets_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -1365,6 +1563,7 @@ impl App {
             Some(modal) => self.modal_view(base, modal),
             None => base,
         };
+        let base = self.palette_overlay(base);
         self.vault_overlays(base)
     }
 
@@ -1377,7 +1576,8 @@ impl App {
             let task = app.capture_step(0);
             return (app, task);
         }
-        let app = Self::new();
+        let mut app = Self::new();
+        let check = app.startup_update_check();
         let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
         } else {
@@ -1392,7 +1592,7 @@ impl App {
                 app.settings.terminal_font_size,
             )
         };
-        (app, Task::batch([focus, font]))
+        (app, Task::batch([focus, font, check]))
     }
 
     /// Onglets « pilules » des sessions d'un type (page Terminal ou SFTP).
@@ -1468,12 +1668,76 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| ui::surface(t.colors.terminal, None));
-        let terminal: Element<'a, Message> = match self.connection_banner(tab) {
-            // Superposé : la grille du terminal (et sa taille côté serveur) ne bouge pas.
-            Some(banner) => iced::widget::stack![terminal, banner].into(),
-            None => terminal.into(),
-        };
+        // Superposés : la grille du terminal (et sa taille côté serveur) ne bouge pas.
+        let mut layers = iced::widget::Stack::new().push(terminal);
+        if let Some(bar) = self.search_bar(tab) {
+            layers = layers.push(bar);
+        }
+        if let Some(banner) = self.connection_banner(tab) {
+            layers = layers.push(banner);
+        }
+        let terminal: Element<'a, Message> = layers.into();
         column![self.session_header(tab), terminal].into()
+    }
+
+    /// Barre de recherche (Ctrl+Maj+F), en haut à droite du terminal : champ, compteur,
+    /// plus ancienne / plus récente, fermer.
+    fn search_bar<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
+        let bar = tab.search.as_ref()?;
+        let t = &self.theme;
+        let c = t.colors;
+        let id = tab.id;
+        let s = bar.status;
+        let count = match (s.current, s.total) {
+            _ if bar.text.is_empty() => String::new(),
+            (_, 0) => "Aucun résultat".to_owned(),
+            (Some(n), total) => format!("{n} / {total}{}", if s.truncated { "+" } else { "" }),
+            (None, total) => format!("{total}{}", if s.truncated { "+" } else { "" }),
+        };
+        let found = s.total > 0;
+        let radius = t.radius.md;
+        let panel = container(
+            row![
+                container(ui::submit_field(
+                    t,
+                    "Rechercher dans l'historique",
+                    &bar.text,
+                    SEARCH_INPUT,
+                    move |text| Message::SearchInput(id, text),
+                    Message::SearchSubmit(id),
+                ))
+                .width(240),
+                iced::widget::text(count)
+                    .size(t.text.sm)
+                    .color(if found || bar.text.is_empty() {
+                        c.text_muted
+                    } else {
+                        c.error
+                    }),
+                ui::ghost_button(t, "↑", found.then_some(Message::SearchStep(id, true))),
+                ui::ghost_button(t, "↓", found.then_some(Message::SearchStep(id, false))),
+                ui::ghost_button(t, "×", Some(Message::SearchClose(id))),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+        )
+        .padding(t.spacing.x(1.0))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(c.surface)),
+            border: iced::Border {
+                color: c.border_strong,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        });
+        Some(
+            container(panel)
+                .padding(t.spacing.x(1.5))
+                .width(Length::Fill)
+                .align_x(Alignment::End)
+                .into(),
+        )
     }
 
     /// En-tête du volet de session : pastille, nom, adresse, accès SFTP.
@@ -1661,6 +1925,27 @@ impl App {
             ),
             Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
             Page::Keychain => ui::caption(t, "Les secrets ne sont jamais affichés"),
+            Page::Snippets => ui::caption(
+                t,
+                "Un snippet est tapé tel quel, sans séquence de contrôle ; plusieurs sessions = \
+                 confirmation",
+            ),
+            Page::Tunnels => {
+                let running = self
+                    .tunnels
+                    .runs
+                    .keys()
+                    .filter(|key| self.tunnels.is_on(**key))
+                    .count();
+                ui::caption(
+                    t,
+                    match running {
+                        0 => "Aucun tunnel actif".to_owned(),
+                        1 => "1 tunnel actif".to_owned(),
+                        n => format!("{n} tunnels actifs"),
+                    },
+                )
+            }
         };
         let sessions = match self.tabs.len() + self.sftp_tabs.len() {
             0 => "aucune session".to_owned(),
@@ -1723,9 +2008,26 @@ impl App {
                     .map(Message::SftpSession),
             );
         }
+        // Connexions dédiées aux tunnels (une par hôte qui en a en marche).
+        for (host_id, link) in &self.tunnels.links {
+            if let Some((connection, secret)) = &link.session {
+                subscriptions.push(
+                    crate::tunnel_session::subscription(
+                        *host_id,
+                        connection.clone(),
+                        secret.clone(),
+                    )
+                    .map(tunnel_event),
+                );
+            }
+        }
         // Compte à rebours des reconnexions et délai des déconnexions propres.
         if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(Message::RetryTick));
+        }
+        // Progression d'un téléchargement de mise à jour (relue à chaque image).
+        if self.update.is_downloading() {
+            subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));
         }
         Subscription::batch(subscriptions)
     }
@@ -1801,7 +2103,12 @@ pub(crate) fn replace_confirmed(typed: &str, host_name: &str) -> bool {
 }
 
 /// `mm:ss`, ou `h:mm:ss` au-delà d'une heure.
-fn format_duration(d: Duration) -> String {
+/// Événement d'une connexion de tunnels (fonction sans capture pour `Subscription::map`).
+fn tunnel_event(event: (u64, crate::tunnel_session::TunnelEvent)) -> Message {
+    Message::Tunnels(crate::tunnels::TunnelMsg::Event(event))
+}
+
+pub(crate) fn format_duration(d: Duration) -> String {
     let s = d.as_secs();
     let (h, m, s) = (s / 3600, (s / 60) % 60, s % 60);
     if h > 0 {
@@ -1809,6 +2116,24 @@ fn format_duration(d: Duration) -> String {
     } else {
         format!("{m:02}:{s:02}")
     }
+}
+
+/// Ouvre un lien dans le navigateur par défaut, hors du fil de l'interface (lancer le
+/// navigateur peut prendre un moment). Le lien a déjà été filtré (`is_openable`) ; on le
+/// revérifie ici, juste avant l'appel.
+pub(crate) fn open_link(uri: String) -> Task<Message> {
+    if !sshrust_terminal::is_openable(&uri) {
+        return Task::none();
+    }
+    Task::future(async move {
+        let result = tokio::task::spawn_blocking(move || webbrowser::open(&uri)).await;
+        match result {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => Some(format!("Impossible d'ouvrir le navigateur : {e}")),
+            Err(_) => Some("Impossible d'ouvrir le navigateur.".to_owned()),
+        }
+    })
+    .and_then(|why| Task::done(Message::LinkFailed(why)))
 }
 
 #[cfg(test)]

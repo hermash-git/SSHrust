@@ -17,6 +17,9 @@ use crate::{Error, Result};
 /// Taille des blocs lus/écrits (et granularité de la progression).
 const CHUNK: usize = 256 * 1024;
 
+/// Profondeur maximale d'un dossier transféré (garde-fou contre une arborescence sans fin).
+const MAX_DEPTH: usize = 32;
+
 /// Type d'une entrée de dossier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryKind {
@@ -58,6 +61,140 @@ pub fn sort_entries(entries: &mut [Entry]) {
 pub struct Progress {
     pub done: u64,
     pub total: u64,
+}
+
+/// Avancement d'un transfert de plusieurs fichiers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchProgress {
+    /// Octets transférés depuis le début du lot, et total prévu.
+    pub done: u64,
+    pub total: u64,
+    /// Fichier en cours (1 = premier), nombre de fichiers, chemin relatif du fichier en cours.
+    pub index: usize,
+    pub count: usize,
+    pub current: String,
+}
+
+/// Bilan d'un transfert terminé.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BatchSummary {
+    pub files: usize,
+    pub dirs: usize,
+    pub bytes: u64,
+    /// Éléments ignorés (liens symboliques, fichiers spéciaux, noms refusés, trop profonds).
+    pub skipped: usize,
+}
+
+/// Fichier d'un plan de transfert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanFile {
+    pub local: PathBuf,
+    pub remote: String,
+    pub size: u64,
+    /// Chemin relatif au dossier de départ (affiché pendant le transfert).
+    pub label: String,
+}
+
+/// Ce qu'un transfert va créer : dossiers (parents d'abord) puis fichiers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Dossiers à créer à la destination : (chemin local, chemin distant).
+    pub dirs: Vec<(PathBuf, String)>,
+    pub files: Vec<PlanFile>,
+    pub skipped: usize,
+}
+
+impl Plan {
+    pub fn total(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+}
+
+/// Un nom reçu du serveur est-il sûr à utiliser comme nom de fichier local ? Refuse ce qui
+/// sortirait du dossier choisi (`..`, séparateurs) : un serveur malveillant pourrait sinon
+/// écrire n'importe où sur cet ordinateur pendant un téléchargement.
+pub fn is_safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+        && !(cfg!(windows) && name.contains(':'))
+}
+
+/// Noms de `names` qui existent déjà dans le dossier local `dir`.
+pub fn existing_local(dir: &Path, names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|name| dir.join(name.as_str()).symlink_metadata().is_ok())
+        .cloned()
+        .collect()
+}
+
+/// Prépare l'envoi des éléments `names` du dossier local `local_dir` vers `remote_dir`.
+/// Les éléments choisis sont suivis s'ils sont des liens ; à l'intérieur d'un dossier, les
+/// liens symboliques et fichiers spéciaux sont ignorés (comptés dans `skipped`).
+pub fn plan_upload(local_dir: &Path, names: &[String], remote_dir: &str) -> Result<Plan> {
+    let mut plan = Plan::default();
+    for name in names {
+        let local = local_dir.join(name);
+        let metadata = std::fs::metadata(&local).map_err(local_io(&local))?;
+        let remote = remote_join(remote_dir, name);
+        if metadata.is_dir() {
+            plan.dirs.push((local.clone(), remote.clone()));
+            walk_local(&local, &remote, name, 1, &mut plan)?;
+        } else if metadata.is_file() {
+            plan.files.push(PlanFile {
+                local,
+                remote,
+                size: metadata.len(),
+                label: name.clone(),
+            });
+        } else {
+            plan.skipped += 1;
+        }
+    }
+    Ok(plan)
+}
+
+fn walk_local(dir: &Path, remote: &str, label: &str, depth: usize, plan: &mut Plan) -> Result<()> {
+    let mut children: Vec<_> = std::fs::read_dir(dir)
+        .map_err(local_io(dir))?
+        .filter_map(|entry| entry.ok())
+        .collect();
+    children.sort_by_key(|entry| entry.file_name());
+    for entry in children {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // `symlink_metadata` : un lien n'est jamais suivi à l'intérieur d'un dossier.
+        let Ok(metadata) = entry.path().symlink_metadata() else {
+            plan.skipped += 1;
+            continue;
+        };
+        let local = entry.path();
+        let remote = remote_join(remote, &name);
+        let label = format!("{label}/{name}");
+        if metadata.is_dir() && depth < MAX_DEPTH {
+            plan.dirs.push((local.clone(), remote.clone()));
+            walk_local(&local, &remote, &label, depth + 1, plan)?;
+        } else if metadata.is_file() {
+            plan.files.push(PlanFile {
+                local,
+                remote,
+                size: metadata.len(),
+                label,
+            });
+        } else {
+            plan.skipped += 1;
+        }
+    }
+    Ok(())
+}
+
+/// Ajoute le nom du fichier à un message d'erreur SFTP (les erreurs locales le portent déjà).
+fn in_file(label: &str, error: Error) -> Error {
+    match error {
+        Error::Sftp(message) => Error::Sftp(format!("« {label} » : {message}")),
+        other => other,
+    }
 }
 
 /// Demande d'annulation partagée entre l'interface et le transfert.
@@ -169,6 +306,180 @@ impl Sftp {
             Err(SftpError::Status(s)) if s.status_code == StatusCode::NoSuchFile => Ok(false),
             Err(e) => Err(sftp_error(e)),
         }
+    }
+
+    /// Crée un dossier distant ; un dossier déjà présent convient.
+    pub async fn make_dir(&self, path: &str) -> Result<()> {
+        match self.inner.create_dir(path).await {
+            Ok(()) => Ok(()),
+            Err(error) => match self.inner.metadata(path).await {
+                Ok(metadata) if metadata.is_dir() => Ok(()),
+                _ => Err(sftp_error(error)),
+            },
+        }
+    }
+
+    /// Noms de `names` qui existent déjà dans le dossier distant `dir`.
+    pub async fn existing(&self, dir: &str, names: &[String]) -> Result<Vec<String>> {
+        let mut found = Vec::new();
+        for name in names {
+            if self.exists(&remote_join(dir, name)).await? {
+                found.push(name.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    /// Prépare le téléchargement des éléments `names` du dossier distant `remote_dir` vers
+    /// `local_dir`. Tout nom refusé par [`is_safe_name`] est ignoré (jamais écrit en local) ;
+    /// à l'intérieur d'un dossier, les liens symboliques sont ignorés.
+    pub async fn plan_download(
+        &self,
+        remote_dir: &str,
+        names: &[String],
+        local_dir: &Path,
+    ) -> Result<Plan> {
+        let mut plan = Plan::default();
+        for name in names {
+            if !is_safe_name(name) {
+                plan.skipped += 1;
+                continue;
+            }
+            let remote = remote_join(remote_dir, name);
+            let metadata = self.inner.metadata(&remote).await.map_err(sftp_error)?;
+            let local = local_dir.join(name);
+            if metadata.is_dir() {
+                plan.dirs.push((local.clone(), remote.clone()));
+                self.walk_remote(&remote, &local, name, &mut plan).await?;
+            } else if metadata.file_type() == FileType::File {
+                plan.files.push(PlanFile {
+                    local,
+                    remote,
+                    size: metadata.size.unwrap_or(0),
+                    label: name.clone(),
+                });
+            } else {
+                plan.skipped += 1;
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Parcourt un dossier distant (en largeur, sans récursion asynchrone).
+    async fn walk_remote(
+        &self,
+        remote: &str,
+        local: &Path,
+        label: &str,
+        plan: &mut Plan,
+    ) -> Result<()> {
+        let mut pending = vec![(remote.to_owned(), local.to_owned(), label.to_owned(), 1)];
+        while let Some((remote, local, label, depth)) = pending.pop() {
+            let mut children = self.list(&remote).await?;
+            children.sort_by(|a, b| a.name.cmp(&b.name));
+            for child in children {
+                if !is_safe_name(&child.name) {
+                    plan.skipped += 1;
+                    continue;
+                }
+                let remote = remote_join(&remote, &child.name);
+                let local = local.join(&child.name);
+                let label = format!("{label}/{}", child.name);
+                match child.kind {
+                    EntryKind::Dir if depth < MAX_DEPTH => {
+                        plan.dirs.push((local.clone(), remote.clone()));
+                        pending.push((remote, local, label, depth + 1));
+                    }
+                    EntryKind::File => plan.files.push(PlanFile {
+                        local,
+                        remote,
+                        size: child.size,
+                        label,
+                    }),
+                    _ => plan.skipped += 1,
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Exécute un plan d'envoi : dossiers créés d'abord, puis fichiers un par un. S'arrête à
+    /// la première erreur ; les fichiers déjà envoyés restent, le fichier en cours est retiré.
+    pub async fn upload_plan(
+        &self,
+        plan: &Plan,
+        progress: &mut (dyn FnMut(BatchProgress) + Send),
+        cancel: &CancelFlag,
+    ) -> Result<BatchSummary> {
+        for (_, remote) in &plan.dirs {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            self.make_dir(remote)
+                .await
+                .map_err(|e| in_file(remote, e))?;
+        }
+        self.run_files(plan, true, progress, cancel).await
+    }
+
+    /// Exécute un plan de téléchargement (mêmes règles que [`Sftp::upload_plan`]).
+    pub async fn download_plan(
+        &self,
+        plan: &Plan,
+        progress: &mut (dyn FnMut(BatchProgress) + Send),
+        cancel: &CancelFlag,
+    ) -> Result<BatchSummary> {
+        for (local, _) in &plan.dirs {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            tokio::fs::create_dir_all(local)
+                .await
+                .map_err(local_io(local))?;
+        }
+        self.run_files(plan, false, progress, cancel).await
+    }
+
+    async fn run_files(
+        &self,
+        plan: &Plan,
+        upload: bool,
+        progress: &mut (dyn FnMut(BatchProgress) + Send),
+        cancel: &CancelFlag,
+    ) -> Result<BatchSummary> {
+        let total = plan.total();
+        let count = plan.files.len();
+        let mut summary = BatchSummary {
+            dirs: plan.dirs.len(),
+            skipped: plan.skipped,
+            ..BatchSummary::default()
+        };
+        for (i, file) in plan.files.iter().enumerate() {
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            let base = summary.bytes;
+            let mut report = |p: Progress| {
+                progress(BatchProgress {
+                    done: base + p.done,
+                    total: total.max(base + p.done),
+                    index: i + 1,
+                    count,
+                    current: file.label.clone(),
+                })
+            };
+            let result = if upload {
+                self.upload(&file.local, &file.remote, &mut report, cancel)
+                    .await
+            } else {
+                self.download(&file.remote, &file.local, &mut report, cancel)
+                    .await
+            };
+            let bytes = result.map_err(|e| in_file(&file.label, e))?;
+            summary.files += 1;
+            summary.bytes += bytes;
+        }
+        Ok(summary)
     }
 
     /// Envoie `local` vers `remote` (écrasé s'il existe). En cas d'annulation ou d'erreur,
@@ -457,6 +768,51 @@ mod tests {
             remote_io(std::io::Error::other("Permission denied")).to_string(),
             "SFTP : permission refusée"
         );
+    }
+
+    #[test]
+    fn dangerous_names_are_refused() {
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b", "nul\0"] {
+            assert!(!is_safe_name(bad), "{bad:?}");
+        }
+        for good in ["a.txt", ".bashrc", "..cache", "ma photo.jpg", "été"] {
+            assert!(is_safe_name(good), "{good:?}");
+        }
+    }
+
+    #[test]
+    fn upload_plan_walks_folders_without_following_links() {
+        let dir = crate::hosts::tests::temp_dir();
+        std::fs::create_dir_all(dir.join("projet/src/vide")).unwrap();
+        std::fs::write(dir.join("projet/a.txt"), b"abc").unwrap();
+        std::fs::write(dir.join("projet/src/main.rs"), b"fn main() {}").unwrap();
+        std::fs::write(dir.join("seul.txt"), b"12345").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("/etc", dir.join("projet/lien")).unwrap();
+        let names = ["projet".to_owned(), "seul.txt".to_owned()];
+        let plan = plan_upload(&dir, &names, "/srv").unwrap();
+        let dirs: Vec<_> = plan.dirs.iter().map(|(_, r)| r.as_str()).collect();
+        assert_eq!(
+            dirs,
+            ["/srv/projet", "/srv/projet/src", "/srv/projet/src/vide"]
+        );
+        let files: Vec<_> = plan
+            .files
+            .iter()
+            .map(|f| (f.remote.as_str(), f.label.as_str(), f.size))
+            .collect();
+        assert_eq!(
+            files,
+            [
+                ("/srv/projet/a.txt", "projet/a.txt", 3),
+                ("/srv/projet/src/main.rs", "projet/src/main.rs", 12),
+                ("/srv/seul.txt", "seul.txt", 5),
+            ]
+        );
+        assert_eq!(plan.total(), 20);
+        assert_eq!(plan.skipped, usize::from(cfg!(unix)), "lien ignoré");
+        assert_eq!(existing_local(&dir, &names), names);
+        assert!(existing_local(&dir, &["absent".to_owned()]).is_empty());
     }
 
     #[test]

@@ -38,11 +38,37 @@ impl App {
                 page == Page::Sftp,
                 Message::ShowPage(Page::Sftp),
             ),
+            ui::nav_item(
+                t,
+                "Tunnels",
+                count(
+                    self.tunnels
+                        .runs
+                        .keys()
+                        .filter(|key| self.tunnels.is_on(**key))
+                        .count()
+                ),
+                page == Page::Tunnels,
+                Message::ShowPage(Page::Tunnels),
+            ),
         ]
         .spacing(t.spacing.x(0.5));
 
         // Trousseau : une PAGE (état, secrets, verrouillage), jamais une action directe —
         // sinon un clic verrouille le trousseau qu'on voulait consulter.
+        let snippets = self.store.as_ref().map(|s| s.snippets().len()).unwrap_or(0);
+        let tools = column![
+            ui::section_label(t, "Outils"),
+            ui::nav_item(
+                t,
+                "Snippets",
+                count(snippets),
+                page == Page::Snippets,
+                Message::ShowPage(Page::Snippets),
+            ),
+        ]
+        .spacing(t.spacing.x(0.5));
+
         let secrets = self.vault.vault().map(|v| v.len()).and_then(count);
         let security = column![
             ui::section_label(t, "Sécurité"),
@@ -59,8 +85,11 @@ impl App {
         let content = column![
             container(ui::logo(t, 30.0, true)).padding([t.spacing.x(0.5), t.spacing.x(0.75)]),
             workspace,
+            tools,
             security,
             Space::new().height(Length::Fill),
+            // Carte « mise à jour disponible » (rien quand il n'y en a pas).
+            self.update_card(),
             ui::nav_item(
                 t,
                 "Réglages",

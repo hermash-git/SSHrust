@@ -245,6 +245,10 @@ impl Theme {
             background: rgb(self.ansi.background),
             cursor: rgb(self.colors.primary),
             selection: rgb(self.colors.primary_tint),
+            // Recherche : teinte d'alerte pour toutes, alerte pleine pour la courante.
+            search_match: rgb(self.colors.warning_tint),
+            search_focus: rgb(self.colors.warning),
+            search_focus_text: rgb(self.ansi.background),
             ansi,
         }
     }

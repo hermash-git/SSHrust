@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 use iced::mouse::ScrollDelta;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Text};
 use iced::widget::text::{LineHeight, Shaping};
-use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::{Color, Font, Pixels, Point, Rectangle, Renderer, Size, Theme, keyboard, mouse};
 
 use crate::engine::{CursorShape, Rgb, Screen, ScreenCell, SelectionKind};
+use crate::mouse::{MouseAction, MouseButton};
 
 /// Dimensions d'une cellule, en pixels logiques.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -87,6 +88,27 @@ pub enum TerminalEvent {
     SelectionEnd,
     /// Molette : nombre de lignes, positif = vers le haut (l'historique).
     Scroll(i32),
+    /// L'application a demandé la souris (et Maj n'est pas tenue) : interaction à lui
+    /// rapporter sur la cellule (`row`, `col`).
+    Mouse {
+        action: MouseAction,
+        row: usize,
+        col: usize,
+        modifiers: keyboard::Modifiers,
+    },
+    /// Molette rapportée à l'application : `lines` crans, positif = vers le haut.
+    MouseWheel {
+        lines: i32,
+        row: usize,
+        col: usize,
+        modifiers: keyboard::Modifiers,
+    },
+    /// Ctrl (Cmd sur macOS) tenu au-dessus de la cellule : chercher un lien à souligner.
+    LinkHover { row: usize, col: usize },
+    /// Ctrl relâché ou pointeur sorti : plus de lien souligné.
+    LinkLeave,
+    /// Ctrl+clic sur le lien souligné : l'ouvrir.
+    OpenLink,
 }
 
 /// État interne du widget (géré par iced entre deux images).
@@ -98,6 +120,12 @@ pub struct ViewState {
     last_click: Option<(Instant, (usize, usize), u8)>,
     /// Défilement en pixels (pavé tactile) pas encore converti en lignes.
     scroll_pixels: f32,
+    /// Modificateurs tenus (Maj force la sélection locale en mode souris).
+    modifiers: keyboard::Modifiers,
+    /// Bouton tenu pendant un rapport souris (glisser).
+    held: Option<MouseButton>,
+    /// Cellule survolée avec Ctrl (`LinkHover` déjà envoyé pour elle).
+    link_cell: Option<(usize, usize)>,
 }
 
 /// Programme canvas qui dessine un instantané d'écran.
@@ -128,6 +156,103 @@ impl<'a, Message> TerminalView<'a, Message> {
     pub fn on_event(mut self, f: impl Fn(TerminalEvent) -> Message + 'a) -> Self {
         self.on_event = Some(Box::new(f));
         self
+    }
+
+    /// Interaction souris à rapporter à l'application, s'il y en a une.
+    /// Suivi du survol avec Ctrl : `LinkHover` à chaque nouvelle cellule, `LinkLeave` quand
+    /// Ctrl est relâché ou que le pointeur sort.
+    fn link_hover(
+        &self,
+        state: &mut ViewState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<TerminalEvent> {
+        let cell = cursor
+            .position_in(bounds)
+            .filter(|_| state.modifiers.command())
+            .map(|position| {
+                let (row, col, _) = self.cell_at(position);
+                (row, col)
+            });
+        if cell == state.link_cell {
+            return None;
+        }
+        state.link_cell = cell;
+        Some(match cell {
+            Some((row, col)) => TerminalEvent::LinkHover { row, col },
+            None => TerminalEvent::LinkLeave,
+        })
+    }
+
+    fn mouse_report(
+        &self,
+        state: &mut ViewState,
+        event: &mouse::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<TerminalEvent> {
+        let button = |b: &mouse::Button| match b {
+            mouse::Button::Left => Some(MouseButton::Left),
+            mouse::Button::Middle => Some(MouseButton::Middle),
+            mouse::Button::Right => Some(MouseButton::Right),
+            _ => None,
+        };
+        let modifiers = state.modifiers;
+        let mouse_event = |action, (row, col, _): (usize, usize, bool)| TerminalEvent::Mouse {
+            action,
+            row,
+            col,
+            modifiers,
+        };
+        match event {
+            mouse::Event::ButtonPressed(b) => {
+                let b = button(b)?;
+                let cell = self.cell_at(cursor.position_in(bounds)?);
+                state.held = Some(b);
+                state.last_cell = Some(cell);
+                Some(mouse_event(MouseAction::Press(b), cell))
+            }
+            mouse::Event::ButtonReleased(b) => {
+                let b = button(b)?;
+                state.held.take()?;
+                // Hors du widget aussi : position bornée à la grille.
+                let cell = self.cell_at(cursor.position_from(bounds.position())?);
+                Some(mouse_event(MouseAction::Release(b), cell))
+            }
+            mouse::Event::CursorMoved { .. } => {
+                let position = match state.held {
+                    Some(_) => cursor.position_from(bounds.position())?,
+                    None => cursor.position_in(bounds)?,
+                };
+                let cell = self.cell_at(position);
+                // Un rapport par changement de cellule, pas par pixel.
+                if state.last_cell == Some(cell) {
+                    return None;
+                }
+                state.last_cell = Some(cell);
+                Some(mouse_event(MouseAction::Motion(state.held), cell))
+            }
+            mouse::Event::WheelScrolled { delta } => {
+                let (row, col, _) = self.cell_at(cursor.position_in(bounds)?);
+                let lines = match *delta {
+                    // Un cran = un rapport (l'application choisit son pas).
+                    ScrollDelta::Lines { y, .. } => y.round() as i32,
+                    ScrollDelta::Pixels { y, .. } => {
+                        state.scroll_pixels += y;
+                        let lines = (state.scroll_pixels / self.metrics.height).trunc();
+                        state.scroll_pixels -= lines * self.metrics.height;
+                        lines as i32
+                    }
+                };
+                (lines != 0).then_some(TerminalEvent::MouseWheel {
+                    lines,
+                    row,
+                    col,
+                    modifiers,
+                })
+            }
+            _ => None,
+        }
     }
 
     /// Cellule sous le point `p` (relatif au widget), bornée à la grille.
@@ -309,10 +434,48 @@ impl<Message> canvas::Program<Message> for TerminalView<'_, Message> {
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
         let on_event = self.on_event.as_ref()?;
-        let Event::Mouse(event) = event else {
-            return None;
+        let event = match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.modifiers = *modifiers;
+                // Non capturé : l'application suit aussi les modificateurs.
+                return self
+                    .link_hover(state, bounds, cursor)
+                    .map(|e| Action::publish(on_event(e)));
+            }
+            Event::Mouse(event) => event,
+            _ => return None,
         };
         let publish = |e: TerminalEvent| Some(Action::publish(on_event(e)).and_capture());
+        // Liens : Ctrl+clic sur le lien souligné l'ouvre, avant tout autre usage du clic
+        // (sélection ou rapport à vim / tmux).
+        if matches!(event, mouse::Event::ButtonPressed(mouse::Button::Left))
+            && state.modifiers.command()
+            && self.screen.link_hovered
+            && cursor.is_over(bounds)
+        {
+            return publish(TerminalEvent::OpenLink);
+        }
+        if matches!(
+            event,
+            mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft
+        ) && !state.dragging
+            && let Some(e) = self.link_hover(state, bounds, cursor)
+        {
+            return Some(Action::publish(on_event(e)));
+        }
+        // Rapport à l'application : demandé par elle, vue en bas (pas dans l'historique),
+        // et Maj non tenue (Maj = sélection locale, comme dans les terminaux courants).
+        let report = self.screen.mouse_tracking
+            && self.screen.display_offset == 0
+            && !state.modifiers.shift();
+        if report || state.held.is_some() {
+            if let Some(action) = self.mouse_report(state, event, bounds, cursor) {
+                return publish(action);
+            }
+            if report {
+                return None;
+            }
+        }
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) => {
                 let position = cursor.position_in(bounds)?;
@@ -388,8 +551,15 @@ impl<Message> canvas::Program<Message> for TerminalView<'_, Message> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.on_event.is_some() && cursor.is_over(bounds) {
-            mouse::Interaction::Text
+        if self.on_event.is_some() && cursor.is_over(bounds) && self.screen.link_hovered {
+            mouse::Interaction::Pointer
+        } else if self.on_event.is_some() && cursor.is_over(bounds) {
+            // Souris captée par l'application (vim, htop…) : flèche ; sinon sélection.
+            if self.screen.mouse_tracking && self.screen.display_offset == 0 {
+                mouse::Interaction::Idle
+            } else {
+                mouse::Interaction::Text
+            }
         } else {
             mouse::Interaction::default()
         }

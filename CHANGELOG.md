@@ -2,6 +2,28 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [0.2.0] — 2026-12-13
+
+### Ajouté
+
+- **Terminal** : souris dans vim, tmux et htop (clic, molette, glisser ; Maj+clic garde la sélection locale), recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`).
+- **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur, état et débit en direct ; écoute sur 127.0.0.1 par défaut, 0.0.0.0 seulement sur choix explicite et signalé.
+- **Rebonds (ProxyJump)** : un ou plusieurs rebonds par hôte (champ « Rebond », import de `ProxyJump` depuis `~/.ssh/config`) ; clé vérifiée et secret demandé à chaque saut ; terminal, SFTP et tunnels passent par les rebonds.
+- **Snippets et palette de commandes** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette (Ctrl+Maj+K partout, Ctrl+K hors terminal) avec recherche approximative.
+- **SFTP** : sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de dossiers entiers, une seule confirmation pour tous les remplacements.
+- **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) et dans Réglages › Mises à jour ; chaque paquet est vérifié par sa signature minisign avant l'installation. Les paquets publiés sont accompagnés d'un fichier `.minisig`.
+
+### Modifié
+
+- La sélection du terminal s'arrête à la fin du texte de chaque ligne, et les espaces de fin ne sont plus copiés.
+
+### Limites connues
+
+- Depuis la v0.1.0, la mise à jour vers la v0.2.0 se fait à la main une fois (la v0.1.0 ne sait pas vérifier les mises à jour) ; les suivantes seront proposées dans l'application.
+- Paquet `.deb` : l'application le télécharge et le vérifie, l'installation se lance ensuite avec la commande affichée (droits administrateur).
+- Tests de bout en bout faits contre OpenSSH 9.2 ; rebonds testés avec un seul serveur qui se rejoint lui-même.
+- Le DMG macOS n'est toujours pas signé (clic droit › Ouvrir au premier lancement).
+
 ## [0.1.0] — 2026-12-08
 
 Première version publique : client SSH desktop 100 % Rust (iced, alacritty_terminal, russh), pour Linux, Windows et macOS.
@@ -23,4 +45,5 @@ Première version publique : client SSH desktop 100 % Rust (iced, alacritty_term
 - L'installeur macOS et l'agent SSH sous Windows n'ont pas encore été essayés sur une vraie machine (le code est compilé et testé par la CI sur les trois systèmes).
 - Hors v1 : tunnels, snippets, bastion en chaîne, palette de commandes, souris dans vim/tmux, recherche dans le terminal.
 
+[0.2.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.1.0

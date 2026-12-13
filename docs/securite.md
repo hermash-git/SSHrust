@@ -54,14 +54,19 @@ certificat d'hôte est vérifié par sa clé publique (aucune autorité gérée)
    `changed` → écran rouge **bloquant** sans bouton d'acceptation par défaut ; il indique le
    fichier et la commande standard `ssh-keygen -R "[hôte]:port" -f "<fichier>"` (les numéros
    de ligne de russh sont faux après une ligne de commentaire, on ne les affiche pas).
-   **Remplacement volontaire** (décision de l'utilisateur) : si l'ancienne clé est dans le
-   fichier de SSHRUST (ou est une empreinte de l'étape 4), un bouton rouge secondaire
+   **Remplacement volontaire** (décision de l'utilisateur) : un bouton rouge secondaire
    « Remplacer l'ancienne clé » apparaît ; il reste désactivé tant que le **nom exact de
    l'hôte** n'a pas été retapé (`replace_confirmed`). `KnownHosts::replace` retire alors les
    entrées en clair de cet hôte du fichier de SSHRUST (copie `<fichier>.old`, comme
    `ssh-keygen -R`) puis enregistre la nouvelle clé, et la clé est revérifiée. Si l'ancienne
-   clé est dans un fichier en lecture seule (`~/.ssh/known_hosts`), aucun bouton : seule la
-   commande est proposée, et la connexion reste bloquée tant qu'elle n'est pas retirée.
+   clé est dans un fichier en lecture seule (`~/.ssh/known_hosts`), le bouton est aussi
+   proposé (décision de l'utilisateur, v0.2) : ce fichier n'est pas modifié (la commande
+   `ssh-keygen -R` est affichée pour le nettoyer), mais une clé approuvée dans le fichier de
+   SSHRUST **fait foi** pour l'hôte : `check` lit d'abord ce fichier et répond « connue » sans
+   consulter les fichiers en lecture seule. Justification : cette clé n'a pu y être écrite que
+   par une décision explicite (confiance à la première connexion ou remplacement après avoir
+   retapé le nom). Une clé qui n'est connue QUE d'un fichier en lecture seule reste bloquée si
+   un autre fichier connaît une autre clé.
 3. La session revérifie la clé avec la politique `KnownHosts` : si elle a changé entre la
    lecture et la connexion, la connexion échoue (`UnknownHostKey` / `HostKeyChanged`).
 
@@ -173,6 +178,96 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
   `MaxAuthTries` du serveur, comme avec OpenSSH.
 - La transmission de l'agent au serveur (*agent forwarding*) n'est **pas** activée.
 
+## Liens cliquables (10c)
+
+Le texte du terminal vient du serveur : un lien affiché (adresse en clair ou lien OSC 8 dont le
+texte visible peut être différent de l'adresse) n'est pas digne de confiance.
+
+- Ouverture seulement par un geste volontaire : Ctrl+clic (Cmd+clic sur macOS) sur le lien
+  souligné pendant le survol avec Ctrl. Jamais d'ouverture automatique.
+- Schémas autorisés : `http://`, `https://`, `mailto:` (`links::is_openable`, testé). Refusés :
+  `file://`, chemins locaux, `javascript:`, `smb://`, tout autre schéma ; adresses de plus de
+  2 048 octets, avec espace ou caractère de contrôle. Un lien refusé n'est même pas souligné.
+- Ouverture par la crate `webbrowser` (navigateur par défaut) plutôt que `open` : `open`
+  confie la cible à l'ouvreur du système, qui lancerait aussi un fichier ou un exécutable.
+  Le filtre est revérifié juste avant l'appel, qui se fait hors du fil d'interface.
+
+## Tunnels (11) — relue le 2026-12-12
+
+- **Corrigé à la relecture** : un tunnel -R sur un port FIXE était enregistré sous le port 0
+  (russh 0.66 renvoie 0 quand la réponse du serveur ne contient pas de port) : canaux tous
+  refusés et `stop()` annulait le mauvais port, l'écoute restait ouverte côté serveur
+  (test `remote_tunnel_on_a_fixed_port_works_and_is_released`). Le formulaire ne réécrit
+  plus en `0.0.0.0` une adresse d'écoute choisie à la main (ex. `192.168.1.10`), et la case
+  affiche l'adresse réelle. Une erreur d'acceptation répétée ne fait plus tourner la boucle
+  d'écoute à vide (pause de 100 ms).
+
+- **Écoute** : `127.0.0.1` par défaut. Écouter sur une autre adresse (`0.0.0.0`) est une case
+  à cocher explicite du formulaire, avec avertissement ; le tunnel porte ensuite une pastille
+  rouge « réseau » et l'aperçu le rappelle (`TunnelSpec::is_exposed`, testé). L'adresse
+  d'écoute doit être une IP littérale (ou `localhost`) : pas de nom DNS qui viserait une
+  interface inattendue.
+- **Tunnel distant (-R)** : le serveur ne peut ouvrir un canal `forwarded-tcpip` QUE pour un
+  tunnel demandé par cette session (adresse et port exacts) ; tout autre canal est refusé
+  (« administratively prohibited ») sans connexion locale. Avec `GatewayPorts no` (cas
+  courant), le serveur n'écoute que sur sa boucle locale.
+- **Connexion** : une connexion SSH dédiée par hôte, ouverte par le parcours normal (clé
+  d'hôte lue puis confirmée ou bloquée, secret du trousseau ou invite) et fermée quand le
+  dernier tunnel de l'hôte s'arrête ; abandonner la connexion arrête tous ses tunnels.
+- **Fichier** : les tunnels sont dans `hosts.toml` (`[[hosts.tunnel]]`), sans aucun secret.
+- **Limite connue** : un tunnel local accepte toute connexion qui atteint son port (comme
+  `ssh -L`) ; sur `127.0.0.1`, cela inclut les autres comptes de la même machine.
+- **Serveur de test** : `docker/Dockerfile` ajoute `cont-init/50-tunnels`
+  (`AllowTcpForwarding yes`, `GatewayPorts` inchangé à `no`).
+
+## Rebonds / ProxyJump (12) — relue le 2026-12-12
+
+- **Clé vérifiée à CHAQUE saut** : chaque rebond, puis la cible, passent par le parcours d'un
+  hôte direct, dans l'ordre : clé lue (`Session::probe_host_key` à travers les sauts déjà
+  franchis, sans rien accepter), confirmée si inconnue, connexion BLOQUÉE si changée ; secret
+  propre au saut (trousseau, mémorisé ou invite). Rien n'est envoyé à la cible avant que tous
+  les sauts aient été vérifiés. La session revérifie ensuite chaque clé (`known_hosts`), comme
+  en direct (tests `changed_jump_key_blocks_before_anything_else`,
+  `changed_key_behind_the_jump_blocks`).
+- **Jamais en direct** : un hôte qui passe par un rebond n'est jamais joint en direct, même si
+  le parcours a été interrompu (`a_host_behind_a_jump_never_connects_directly`). Un rebond
+  supprimé ou une boucle arrêtent la connexion avant toute lecture de clé (`JumpError`).
+  Pendant un parcours, une autre connexion est refusée (une clé lue en retard ne peut pas
+  ouvrir une session vers le rebond).
+- **Ce que voit un rebond** : seulement du trafic chiffré de bout en bout (canal
+  `direct-tcpip` puis `connect_stream`) ; aucun transfert d'agent (`ForwardAgent`) n'est
+  demandé. Le rebond connaît l'adresse et le port de la cible.
+- **Erreurs** : `Error::Jump` nomme le rebond fautif (« rebond « bastion » : … ») et garde la
+  nature de sa cause (une clé changée n'est jamais réessayée automatiquement).
+- **Reconnexion** : automatique seulement si le secret de la cible ET de chaque rebond est
+  disponible sans invite ; sinon la session se rouvre depuis la page Hôtes.
+- **Formulaire** : la liste « Rebond » ne propose que des hôtes qui ne créent pas de boucle ;
+  l'enregistrement le revérifie. Supprimer un hôte utilisé comme rebond affiche lesquels en
+  dépendent. « Tester » ne lit pas la clé d'un hôte derrière un rebond (elle l'est à la
+  première connexion, à travers le rebond).
+- **Import** : `ProxyJump` d'un seul nom d'hôte déjà connu est repris ; les chaînes
+  (`a,b`), les formes `user@hôte:port` et `none` ne le sont pas (signalées après l'import).
+- **Limites connues** : tests sur un seul serveur qui se rejoint lui-même (pas deux clés
+  d'hôte distinctes) ; secrets des sauts copiés le temps de la lecture de clé du saut
+  suivant (`Zeroizing`, effacés ensuite).
+
+## SFTP : plusieurs éléments et dossiers (15)
+
+- Un nom reçu du serveur n'est jamais utilisé en local s'il pourrait sortir du dossier choisi : `is_safe_name` refuse le vide, `.`, `..`, `/`, `\\`, le caractère nul (et `:` sous Windows). L'élément est ignoré et compté (« N ignorés ») au lieu d'être écrit.
+- À l'intérieur d'un dossier transféré, les liens symboliques et fichiers spéciaux ne sont jamais suivis (ni en local, ni sur le serveur) : pas de copie hors de l'arborescence ni de boucle. Profondeur limitée à 32 niveaux. Seuls les éléments choisis à la main sont suivis s'ils sont des liens (comme avant).
+- Écrasement : tout élément déjà présent à la destination est listé dans une confirmation unique ; un dossier existant est complété (ses fichiers de même nom remplacés).
+- Un fichier interrompu reste traité comme avant (`.part` supprimé en local, fichier partiel supprimé sur le serveur) ; les fichiers déjà copiés du lot sont gardés.
+
+## Mises à jour (16)
+
+- Seule source : `api.github.com/repos/hermash-git/SSHrust/releases/latest` en HTTPS (rustls, racines Mozilla intégrées) ; brouillons et préversions jamais proposés ; une version n'est proposée que si elle est PLUS RÉCENTE (pas de retour en arrière).
+- Un paquet n'est proposé que s'il a une signature `.minisig` publiée à côté. Le paquet est téléchargé EN MÉMOIRE (512 Mo au plus) et rien n'est écrit sur le disque avant la vérification minisign (`minisign-verify`, Ed25519 préhaché, sans cryptographie maison) avec la clé publique INTÉGRÉE à l'application.
+- Le commentaire de confiance (signé) doit contenir `file:<nom du fichier téléchargé>` : un ancien paquet bien signé ne peut pas être resservi sous le nom d'une nouvelle version.
+- Installation : AppImage remplacée par fichier temporaire + renommage (jamais à moitié écrite) ; installateur Windows lancé puis fermeture ; DMG ouvert (l'utilisateur glisse l'app) ; `.deb` enregistré avec la commande `sudo apt install …` (aucune élévation de droits par l'application).
+- Clé privée : secret GitHub `MINISIGN_SECRET_KEY` utilisé seulement par le job `sign` du workflow (fichier temporaire 0600 supprimé après usage) ; elle ne passe jamais par Claude. Clé publique du projet intégrée dans `update.rs` (`PUBLIC_KEY`, identifiant `A1801DA882CBF805`, Ed25519 créée avec `minisign -G -E -W` : minisign 2.x crée sinon une clé SLH-DSA que `minisign-verify` et le minisign 0.11 du workflow ne lisent pas). Si la clé privée est perdue ou divulguée : nouvelle paire, nouveau secret, nouvelle version de l'application installée à la main par les utilisateurs.
+- Vie privée : une requête par jour au plus, désactivable (Réglages › Mises à jour) ; seul l'en-tête `User-Agent: SSHRUST/<version>` est envoyé.
+- Limite : la v0.1.0 ne connaît pas les mises à jour ; il faut installer la v0.2.0 à la main une fois.
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
@@ -194,17 +289,22 @@ Code : `crates/core/src/session.rs` (`authenticate_with_agent`).
 
 ## Tests
 
+- Tunnels : validation (adresse IP, ports, nom), exposition, format TOML ; Docker (`tunnel_docker.rs`) : trafic dans les deux sens par -L (bannière du sshd), retour du trafic du serveur par -R (port attribué par le serveur), port local déjà pris ; tâche de l'application (`task_starts_reports_and_stops_a_tunnel`).
+
+- `links.rs` / `engine.rs` : schémas autorisés et refusés (dont `file://` en OSC 8), ponctuation finale retirée, adresses repliées, liens OSC 8 ; Docker : `links_sent_by_the_server_are_found`.
+
 - `crates/vault` (9) : aller-retour, suppression persistée, mauvais mot de passe, fichier
   illisible et en 0600, falsification détectée (en-tête et contenu), changement de mot de
   passe maître, refus d'écraser un coffre, `Debug` sans secret, règles du mot de passe maître.
 - `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent),
   délai d'inactivité exact (et horloge qui recule), intervalle de vérification borné.
 
-- `known_hosts.rs` (9) : connue / inconnue / autres types, clé changée dans le fichier en
-  lecture seule, « changée » l'emporte sur « connue », noms hachés, écriture limitée au
+- `known_hosts.rs` (10) : connue / inconnue / autres types, clé changée dans le fichier en
+  lecture seule, « changée » l'emporte sur « connue » sauf approbation dans le fichier de
+  SSHRUST (qui fait foi), noms hachés, écriture limitée au
   fichier de SSHRUST, fichiers absents, entrée illisible = erreur, commande `ssh-keygen -R`,
   remplacement (autres hôtes conservés, sauvegarde `.old`, fichiers en lecture seule jamais
-  modifiés).
+  modifiés, clé remplacée acceptée malgré l'ancienne chez OpenSSH).
 - `app.rs` : confirmation du remplacement (nom exact, casse comprise, jamais vide).
 - `form.rs` : confiance explicite obligatoire, clé modifiée non acceptable, migration.
 - Docker (`crates/core/tests/docker.rs`) : `known_hosts_flow_unknown_then_known`,

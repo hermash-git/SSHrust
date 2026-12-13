@@ -12,6 +12,9 @@ use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
 
 use crate::input::InputMode;
+use crate::links;
+use crate::search::{self, Search, SearchStatus};
+use alacritty_terminal::term::search::RegexSearch;
 
 /// Couleur RVB 8 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -41,6 +44,11 @@ pub struct Palette {
     pub cursor: Rgb,
     /// Fond des cellules sélectionnées.
     pub selection: Rgb,
+    /// Fond des correspondances de la recherche.
+    pub search_match: Rgb,
+    /// Fond (et texte) de la correspondance courante.
+    pub search_focus: Rgb,
+    pub search_focus_text: Rgb,
     /// 16 couleurs ANSI : 8 normales puis 8 vives.
     pub ansi: [Rgb; 16],
 }
@@ -101,6 +109,10 @@ pub struct Screen {
     /// Nombre de lignes d'historique au-dessus de la vue (0 = en bas).
     pub display_offset: usize,
     pub history_size: usize,
+    /// L'application demande la souris : clics et molette lui sont envoyés.
+    pub mouse_tracking: bool,
+    /// Un lien ouvrable est survolé avec Ctrl (souligné ; Ctrl+clic l'ouvre).
+    pub link_hovered: bool,
     /// Fond par défaut (utile pour ne dessiner que les fonds différents).
     pub background: Rgb,
     pub cursor_color: Rgb,
@@ -164,6 +176,11 @@ pub struct Engine {
     /// Réponses à renvoyer au shell (position du curseur, attributs, couleurs…).
     replies: Vec<u8>,
     title: Option<String>,
+    search: Option<Search>,
+    /// Expression des adresses, construite au premier survol.
+    url_regex: Option<RegexSearch>,
+    /// Lien survolé avec Ctrl : début, fin (grille) et adresse ouvrable.
+    hovered: Option<(Point, Point, String)>,
 }
 
 impl Engine {
@@ -181,6 +198,9 @@ impl Engine {
             events,
             replies: Vec::new(),
             title: None,
+            search: None,
+            url_regex: None,
+            hovered: None,
         }
     }
 
@@ -206,8 +226,86 @@ impl Engine {
 
     /// Analyse des octets reçus du shell.
     pub fn feed(&mut self, bytes: &[u8]) {
+        let history = self.term.history_size();
+        // Le contenu change : le lien survolé sera recherché au prochain mouvement.
+        self.hovered = None;
         self.parser.advance(&mut self.term, bytes);
         self.process_events();
+        if let Some(search) = self.search.as_mut() {
+            search.output_arrived(self.term.history_size().saturating_sub(history));
+        }
+    }
+
+    /// Cherche `text` dans l'historique et l'écran ; la correspondance la plus récente
+    /// devient la courante et la vue défile jusqu'à elle. Texte vide = recherche effacée.
+    pub fn search(&mut self, text: &str) -> SearchStatus {
+        self.search = Search::new(&self.term, text);
+        self.reveal_focus();
+        self.search_status()
+    }
+
+    /// Correspondance suivante : `older` = vers le haut (plus ancienne), sinon vers le bas.
+    pub fn search_step(&mut self, older: bool) -> SearchStatus {
+        if let Some(search) = self.search.as_mut() {
+            search.step(&self.term, older);
+        }
+        self.reveal_focus();
+        self.search_status()
+    }
+
+    pub fn search_status(&mut self) -> SearchStatus {
+        match self.search.as_mut() {
+            Some(search) => search.status(&self.term),
+            None => SearchStatus::default(),
+        }
+    }
+
+    /// Lien ouvrable sous la cellule `row`, `col` de la vue (OSC 8 ou adresse du texte) :
+    /// il devient le lien survolé (souligné). `None` si aucun lien ouvrable (voir
+    /// [`links::is_openable`]).
+    pub fn hover_link(&mut self, row: usize, col: usize) -> Option<&str> {
+        let (point, _) = self.grid_point(row, col, false);
+        if self.url_regex.is_none() {
+            self.url_regex = links::url_regex();
+        }
+        let regex = self.url_regex.as_mut()?;
+        self.hovered = links::link_at(&self.term, regex, point)
+            .filter(|(uri, _, _)| links::is_openable(uri))
+            .map(|(uri, start, end)| (start, end, uri));
+        self.hovered_link()
+    }
+
+    pub fn hovered_link(&self) -> Option<&str> {
+        self.hovered.as_ref().map(|(_, _, uri)| uri.as_str())
+    }
+
+    pub fn clear_link_hover(&mut self) {
+        self.hovered = None;
+    }
+
+    /// Ferme la recherche (la vue reste où elle est).
+    pub fn clear_search(&mut self) {
+        self.search = None;
+    }
+
+    /// Fait défiler la vue pour que la correspondance courante soit visible (centrée si elle
+    /// était hors de la vue).
+    fn reveal_focus(&mut self) {
+        let Some(line) = self
+            .search
+            .as_ref()
+            .and_then(|s| s.focus())
+            .map(|m| m.start().line.0)
+        else {
+            return;
+        };
+        let rows = self.term.screen_lines() as i32;
+        let offset = self.term.grid().display_offset() as i32;
+        if (0..rows).contains(&(line + offset)) {
+            return;
+        }
+        let target = (rows / 2 - line).clamp(0, self.term.history_size() as i32);
+        self.term.scroll_display(Scroll::Delta(target - offset));
     }
 
     /// Octets que le terminal doit renvoyer au shell (à écrire sur le canal SSH).
@@ -227,6 +325,7 @@ impl Engine {
             app_cursor: mode.contains(TermMode::APP_CURSOR),
             alt_screen: mode.contains(TermMode::ALT_SCREEN),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            mouse: mouse_protocol(*mode),
         }
     }
 
@@ -269,6 +368,11 @@ impl Engine {
             cols: cols.max(1),
             rows: rows.max(1),
         });
+        self.hovered = None;
+        // Les lignes ont pu être recoupées : on repart du bas.
+        if let Some(search) = self.search.as_mut() {
+            search.output_arrived(0);
+        }
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -315,10 +419,26 @@ impl Engine {
     }
 
     /// Texte sélectionné (historique compris), `None` si rien n'est sélectionné.
+    /// Les espaces en fin de ligne (remplissage d'une application plein écran) ne sont pas copiés.
     pub fn selection_text(&self) -> Option<String> {
         self.term
             .selection_to_string()
+            .map(|text| trim_line_ends(&text))
             .filter(|text| !text.is_empty())
+    }
+
+    /// Nombre de colonnes occupées par du texte sur la ligne `line` de la grille : la sélection
+    /// n'est pas dessinée au-delà (zone vide). Une ligne repliée sur la suivante est pleine.
+    fn text_end(&self, line: Line) -> usize {
+        let row = &self.term.grid()[line];
+        let cols = self.term.columns();
+        if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            return cols;
+        }
+        (0..cols)
+            .rev()
+            .find(|&col| !matches!(row[Column(col)].c, ' ' | '\t' | '\0'))
+            .map_or(0, |col| col + 1)
     }
 
     /// Convertit une cellule de la vue en point de la grille (qui tient compte du défilement).
@@ -351,7 +471,31 @@ impl Engine {
             selected: false,
         };
         let selection = content.selection;
+        // Fin du texte de chaque ligne visible, calculée seulement s'il y a une sélection.
+        let text_ends: Vec<usize> = match selection {
+            Some(_) => (0..rows)
+                .map(|row| self.text_end(Line(row as i32 - offset as i32)))
+                .collect(),
+            None => Vec::new(),
+        };
         let mut cells = vec![blank; cols * rows];
+        let hovered = self.hovered.as_ref().map(|(start, end, _)| (start, end));
+        let first_line = Line(-(offset as i32));
+        let last_line = Line(rows as i32 - 1 - offset as i32);
+        let link_hovered =
+            hovered.is_some_and(|(start, end)| start.line <= last_line && end.line >= first_line);
+        // Correspondances visibles (recalculées : justes même pendant un flot de sortie).
+        let first = Line(-(offset as i32));
+        let last = Line(rows as i32 - 1 - offset as i32);
+        let mut found = vec![None; cols * rows];
+        if let Some(s) = &self.search {
+            for m in s.visible(&self.term, first, last) {
+                let focused = s.focus() == Some(&m);
+                for (line, col) in search::cells(&m, cols, first, last) {
+                    found[(line.0 + offset as i32) as usize * cols + col] = Some(focused);
+                }
+            }
+        }
 
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + offset as i32;
@@ -372,7 +516,16 @@ impl Engine {
             if flags.contains(Flags::HIDDEN) {
                 fg = bg;
             }
-            let selected = selection.is_some_and(|range| range.contains(indexed.point));
+            match found[row as usize * cols + col] {
+                Some(true) => {
+                    bg = self.palette.search_focus;
+                    fg = self.palette.search_focus_text;
+                }
+                Some(false) => bg = self.palette.search_match,
+                None => {}
+            }
+            let selected = selection.is_some_and(|range| range.contains(indexed.point))
+                && col < text_ends[row as usize];
             if selected {
                 bg = self.palette.selection;
             }
@@ -382,7 +535,10 @@ impl Engine {
                 bg,
                 bold: flags.contains(Flags::BOLD),
                 italic: flags.contains(Flags::ITALIC),
-                underline: flags.intersects(Flags::ALL_UNDERLINES),
+                underline: flags.intersects(Flags::ALL_UNDERLINES)
+                    || hovered.is_some_and(|(start, end)| {
+                        *start <= indexed.point && indexed.point <= *end
+                    }),
                 wide: flags.contains(Flags::WIDE_CHAR),
                 spacer: flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER),
                 selected,
@@ -413,6 +569,8 @@ impl Engine {
             cursor,
             display_offset: offset,
             history_size: self.term.history_size(),
+            mouse_tracking: self.term.mode().intersects(TermMode::MOUSE_MODE),
+            link_hovered,
             background: self.palette.background,
             cursor_color: self.palette.cursor,
         }
@@ -463,6 +621,36 @@ fn indexed_color(i: u8, palette: &Palette) -> Rgb {
     }
 }
 
+/// Souris demandée par l'application, d'après les modes DECSET du terminal.
+fn mouse_protocol(mode: TermMode) -> crate::mouse::MouseProtocol {
+    use crate::mouse::{MouseEncoding, MouseTracking};
+    let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+        MouseTracking::Motion
+    } else if mode.contains(TermMode::MOUSE_DRAG) {
+        MouseTracking::Drag
+    } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+        MouseTracking::Click
+    } else {
+        MouseTracking::Off
+    };
+    let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+        MouseEncoding::Sgr
+    } else if mode.contains(TermMode::UTF8_MOUSE) {
+        MouseEncoding::Utf8
+    } else {
+        MouseEncoding::X10
+    };
+    crate::mouse::MouseProtocol { tracking, encoding }
+}
+
+/// Retire les espaces et tabulations en fin de chaque ligne d'un texte copié.
+fn trim_line_ends(text: &str) -> String {
+    text.split('\n')
+        .map(|line| line.trim_end_matches([' ', '\t']))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,6 +665,9 @@ mod tests {
             background: Rgb::new(1, 2, 3),
             cursor: Rgb::new(9, 9, 9),
             selection: Rgb::new(50, 60, 70),
+            search_match: Rgb::new(70, 60, 10),
+            search_focus: Rgb::new(250, 190, 40),
+            search_focus_text: Rgb::new(1, 2, 3),
             ansi,
         }
     }
@@ -485,6 +676,22 @@ mod tests {
         let mut e = Engine::new(20, 5, palette());
         e.feed(bytes);
         e
+    }
+
+    #[test]
+    fn mouse_modes_follow_decset() {
+        use crate::mouse::{MouseEncoding, MouseTracking};
+        let mut engine = Engine::new(10, 3, palette());
+        assert_eq!(engine.input_mode().mouse.tracking, MouseTracking::Off);
+        assert!(!engine.snapshot().mouse_tracking);
+        // Ce qu'envoie vim avec `:set mouse=a` (ttymouse=sgr) : 1002 puis 1006.
+        engine.feed(b"\x1b[?1002h\x1b[?1006h");
+        let mouse = engine.input_mode().mouse;
+        assert_eq!(mouse.tracking, MouseTracking::Drag);
+        assert_eq!(mouse.encoding, MouseEncoding::Sgr);
+        assert!(engine.snapshot().mouse_tracking);
+        engine.feed(b"\x1b[?1002l\x1b[?1006l");
+        assert_eq!(engine.input_mode().mouse.tracking, MouseTracking::Off);
     }
 
     #[test]
@@ -601,7 +808,8 @@ mod tests {
             InputMode {
                 app_cursor: true,
                 alt_screen: false,
-                bracketed_paste: true
+                bracketed_paste: true,
+                mouse: Default::default(),
             }
         );
         assert_eq!(e.title(), Some("vim"));
@@ -623,6 +831,40 @@ mod tests {
         e.clear_selection();
         assert_eq!(e.selection_text(), None);
         assert!(!e.snapshot().row(0)[6].selected);
+    }
+
+    #[test]
+    fn selection_stops_where_the_text_ends() {
+        // « ab » puis une ligne vide puis « cd » : glisser de (0,0) à (2,5).
+        let mut e = engine(b"ab\r\n\r\ncd");
+        e.start_selection(0, 0, false, SelectionKind::Simple);
+        e.update_selection(2, 5, true);
+        let s = e.snapshot();
+        assert!(s.row(0)[1].selected);
+        assert!(!s.row(0)[2].selected && !s.row(0)[10].selected);
+        assert!(!s.row(1)[0].selected, "ligne vide : rien de surligné");
+        assert!(s.row(2)[1].selected && !s.row(2)[2].selected);
+        assert_eq!(e.selection_text().as_deref(), Some("ab\n\ncd"));
+        // Une sélection entièrement dans le vide ne surligne rien.
+        e.start_selection(0, 5, false, SelectionKind::Simple);
+        e.update_selection(0, 9, true);
+        assert!(e.snapshot().row(0).iter().all(|cell| !cell.selected));
+        // Les espaces au milieu du texte restent sélectionnés.
+        let mut e = engine(b"a    b");
+        e.start_selection(0, 0, false, SelectionKind::Line);
+        assert!(e.snapshot().row(0)[3].selected);
+    }
+
+    #[test]
+    fn trailing_spaces_are_not_copied() {
+        // Espaces écrits sur fond coloré (comme une application plein écran) : alacritty les
+        // garde, la copie les retire ; une ligne repliée reste pleine.
+        let mut e = engine(b"\x1b[44mtitre     \x1b[0m\r\nsuite");
+        e.start_selection(0, 0, false, SelectionKind::Simple);
+        e.update_selection(1, 4, true);
+        assert_eq!(e.selection_text().as_deref(), Some("titre\nsuite"));
+        assert!(!e.snapshot().row(0)[7].selected);
+        assert_eq!(trim_line_ends("a \t\nb  \n"), "a\nb\n");
     }
 
     #[test]
@@ -656,5 +898,119 @@ mod tests {
         assert_eq!(e.snapshot().row_text(0), "alt");
         e.feed(b"\x1b[?1049l");
         assert_eq!(e.snapshot().row_text(0), "main");
+    }
+
+    #[test]
+    fn search_finds_a_word_in_ten_thousand_lines() {
+        let mut e = Engine::new(80, 24, palette());
+        let mut text = String::new();
+        for i in 0..10_000 {
+            if i == 123 {
+                text.push_str("ligne 123 aiguille\r\n");
+            } else {
+                text.push_str(&format!("ligne {i} foin\r\n"));
+            }
+        }
+        e.feed(text.as_bytes());
+        assert!(e.snapshot().history_size >= 9_000);
+
+        let started = std::time::Instant::now();
+        let status = e.search("aiguille");
+        let elapsed = started.elapsed();
+        assert_eq!(status.total, 1);
+        assert_eq!(status.current, Some(1));
+        assert!(!status.truncated);
+        // La vue a remonté jusqu'à la correspondance, surlignée comme courante.
+        let screen = e.snapshot();
+        let row = (0..screen.rows)
+            .find(|&r| screen.row_text(r).contains("aiguille"))
+            .expect("correspondance visible");
+        let col = screen.row_text(row).find("aiguille").unwrap();
+        assert_eq!(screen.row(row)[col].bg, palette().search_focus);
+        assert_eq!(screen.row(row)[col].fg, palette().search_focus_text);
+        assert_ne!(screen.row(row)[col - 1].bg, palette().search_focus);
+        eprintln!("recherche dans 10 000 lignes : {elapsed:?}");
+        assert!(elapsed.as_millis() < 2_000, "{elapsed:?}");
+    }
+
+    #[test]
+    fn search_steps_through_matches_and_wraps() {
+        let mut e = engine(b"un mot\r\ndeux\r\ntrois mot\r\nMOT quatre");
+        // Minuscules seulement : la casse est ignorée.
+        let status = e.search("mot");
+        assert_eq!((status.current, status.total), (Some(3), 3));
+        // Vers le haut (plus ancienne), puis retour au début par le bas.
+        assert_eq!(e.search_step(true).current, Some(2));
+        assert_eq!(e.search_step(true).current, Some(1));
+        assert_eq!(e.search_step(true).current, Some(3));
+        assert_eq!(e.search_step(false).current, Some(1));
+        // Une majuscule rend la recherche sensible à la casse.
+        assert_eq!(e.search("MOT").total, 1);
+        // Texte littéral : le point n'est pas un joker.
+        assert_eq!(e.search("m.t").total, 0);
+        // Texte vide = plus de surlignage.
+        assert_eq!(e.search(""), SearchStatus::default());
+        let screen = e.snapshot();
+        assert!(screen.cells.iter().all(|c| c.bg != palette().search_match));
+    }
+
+    #[test]
+    fn other_matches_are_highlighted_and_follow_new_output() {
+        let mut e = engine(b"abc x abc\r\n");
+        e.search("abc");
+        let s = e.snapshot();
+        // La plus récente (à droite) est la courante, l'autre est simplement surlignée.
+        assert_eq!(s.row(0)[0].bg, palette().search_match);
+        assert_eq!(s.row(0)[6].bg, palette().search_focus);
+        // Nouvelle sortie : le compte et le surlignage suivent.
+        e.feed(b"encore abc\r\n");
+        assert_eq!(e.search_status().total, 3);
+        let s = e.snapshot();
+        assert_eq!(s.row(1)[7].bg, palette().search_match);
+        // La courante n'a pas changé.
+        assert_eq!(s.row(0)[6].bg, palette().search_focus);
+        e.clear_search();
+        assert_eq!(e.snapshot().row(0)[0].bg, palette().background);
+    }
+
+    #[test]
+    fn plain_urls_are_found_trimmed_and_underlined() {
+        let mut e = Engine::new(60, 5, palette());
+        e.feed(b"voir https://example.org/doc. fin");
+        assert_eq!(e.hover_link(0, 4), None, "sur l'espace");
+        assert_eq!(e.hover_link(0, 10), Some("https://example.org/doc"));
+        let s = e.snapshot();
+        assert!(s.link_hovered);
+        assert!(s.row(0)[5].underline && s.row(0)[27].underline);
+        // Le point final n'en fait pas partie.
+        assert!(!s.row(0)[28].underline);
+        assert_eq!(e.hover_link(0, 28), None);
+        // Nouvelle sortie : le survol est oublié.
+        e.hover_link(0, 10);
+        e.feed(b"!");
+        assert!(!e.snapshot().link_hovered);
+    }
+
+    #[test]
+    fn wrapped_urls_and_osc8_links() {
+        // 20 colonnes : l'adresse passe à la ligne suivante.
+        let mut e = engine(b"xx https://example.org/longue");
+        assert_eq!(e.hover_link(1, 2), Some("https://example.org/longue"));
+        // Lien OSC 8 : le texte affiché n'est pas l'adresse.
+        let mut e = engine(b"\x1b]8;;https://example.org/osc\x1b\\cliquez\x1b]8;;\x1b\\ ici");
+        assert_eq!(e.hover_link(0, 3), Some("https://example.org/osc"));
+        let s = e.snapshot();
+        assert!((0..7).all(|c| s.row(0)[c].underline));
+        assert!(!s.row(0)[7].underline);
+        assert_eq!(e.hover_link(0, 9), None);
+    }
+
+    #[test]
+    fn dangerous_links_are_never_offered() {
+        let mut e = engine(b"\x1b]8;;file:///etc/passwd\x1b\\doc\x1b]8;;\x1b\\");
+        assert_eq!(e.hover_link(0, 1), None);
+        assert!(!e.snapshot().link_hovered);
+        let mut e = engine(b"javascript:alert(1)");
+        assert_eq!(e.hover_link(0, 3), None);
     }
 }

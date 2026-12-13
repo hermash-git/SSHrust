@@ -574,6 +574,24 @@ impl App {
             }
             Modal::ConfirmDelete(id) => {
                 let name = self.host(*id).map_or("cet hôte", |h| h.name.as_str());
+                let users: Vec<String> = self.store.as_ref().map_or(Vec::new(), |s| {
+                    s.used_as_jump_by(*id)
+                        .iter()
+                        .map(|h| format!("« {} »", h.name))
+                        .collect()
+                });
+                let mut warning = column![];
+                if !users.is_empty() {
+                    warning = warning.push(
+                        text(format!(
+                            "Cet hôte sert de rebond à {} : ils ne pourront plus se connecter \
+                             tant qu'un autre rebond n'est pas choisi.",
+                            users.join(", ")
+                        ))
+                        .size(t.text.md)
+                        .color(c.warning),
+                    );
+                }
                 column![
                     text(format!("Supprimer « {name} » ?"))
                         .size(t.text.h4)
@@ -581,6 +599,7 @@ impl App {
                     text("L'hôte sera retiré de la liste. Cette action est définitive.")
                         .size(t.text.md)
                         .color(c.text_muted),
+                    warning,
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
@@ -593,19 +612,42 @@ impl App {
             }
             Modal::ConfirmOverwrite {
                 direction,
-                local,
-                remote,
+                local_dir,
+                remote_dir,
+                conflicts,
                 ..
             } => {
-                let target = match direction {
-                    Direction::Upload => format!("le fichier distant {remote}"),
-                    Direction::Download => format!("le fichier local {}", local.display()),
+                let place = match direction {
+                    Direction::Upload => format!("sur le serveur ({remote_dir})"),
+                    Direction::Download => format!("sur cet ordinateur ({})", local_dir.display()),
+                };
+                let (title, body) = match conflicts.as_slice() {
+                    [one] => (
+                        "Remplacer l'élément ?".to_owned(),
+                        format!(
+                            "« {one} » existe déjà {place}. Un fichier sera remplacé ; \
+                             un dossier sera complété (ses fichiers de même nom remplacés)."
+                        ),
+                    ),
+                    many => {
+                        let mut list: Vec<String> =
+                            many.iter().take(5).map(|n| format!("« {n} »")).collect();
+                        if many.len() > 5 {
+                            list.push(format!("et {} autres", many.len() - 5));
+                        }
+                        (
+                            format!("Remplacer {} éléments ?", many.len()),
+                            format!(
+                                "{} existent déjà {place}. Les fichiers seront remplacés ; \
+                                 les dossiers complétés.",
+                                list.join(", ")
+                            ),
+                        )
+                    }
                 };
                 column![
-                    text("Remplacer le fichier ?").size(t.text.h4).color(c.text),
-                    text(format!("{target} existe déjà. Il sera remplacé."))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(title).size(t.text.h4).color(c.text),
+                    text(body).size(t.text.md).color(c.text_muted),
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
@@ -692,7 +734,7 @@ impl App {
                 key_type,
                 recorded,
                 removal,
-                replacement,
+                replacement: _,
                 confirm,
             } => {
                 let host = self.host(*host_id);
@@ -760,47 +802,36 @@ impl App {
                     .color(c.warning),
                 ]
                 .spacing(t.spacing.x(2.0));
-                // Remplacement VOLONTAIRE : seulement si l'ancienne clé est dans un fichier de
-                // SSHRUST, et après avoir retapé le nom exact de l'hôte.
-                let trust: Element<'a, Message> = if replacement.is_some() {
-                    let confirmed = crate::app::replace_confirmed(confirm, name);
+                // Remplacement VOLONTAIRE, après avoir retapé le nom exact de l'hôte. Si
+                // l'ancienne clé est chez OpenSSH, `removal` explique qu'elle y reste.
+                if !removal.is_empty() {
                     content = content.push(
-                        column![
-                            text(format!(
-                                "Pour faire confiance à la nouvelle clé, retapez le nom de \
-                                 l'hôte « {name} » :"
-                            ))
-                            .size(t.text.sm)
+                        text(removal.as_str())
+                            .font(fonts::MONO)
+                            .size(t.text.xs)
                             .color(c.text_muted),
-                            ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
-                        ]
-                        .spacing(t.spacing.x(1.0)),
                     );
-                    container(ui::danger_button(
-                        t,
-                        "Faire confiance à la nouvelle clé",
-                        confirmed.then_some(Message::ReplaceHostKey),
-                    ))
-                    .width(Length::Fill)
-                    .into()
-                } else {
-                    content = content.push(
-                        column![
-                            text(
-                                "L'ancienne clé est dans un fichier que SSHRUST ne modifie \
-                                 jamais (OpenSSH). Si le changement est légitime :"
-                            )
-                            .size(t.text.sm)
-                            .color(c.text_muted),
-                            text(removal.as_str())
-                                .font(fonts::MONO)
-                                .size(t.text.xs)
-                                .color(c.text_muted),
-                        ]
-                        .spacing(t.spacing.x(1.0)),
-                    );
-                    Space::new().width(Length::Fill).into()
-                };
+                }
+                let confirmed = crate::app::replace_confirmed(confirm, name);
+                content = content.push(
+                    column![
+                        text(format!(
+                            "Pour faire confiance à la nouvelle clé, retapez le nom de \
+                             l'hôte « {name} » :"
+                        ))
+                        .size(t.text.sm)
+                        .color(c.text_muted),
+                        ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                );
+                let trust: Element<'a, Message> = container(ui::danger_button(
+                    t,
+                    "Faire confiance à la nouvelle clé",
+                    confirmed.then_some(Message::ReplaceHostKey),
+                ))
+                .width(Length::Fill)
+                .into();
                 content
                     .push(
                         row![

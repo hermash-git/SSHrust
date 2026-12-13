@@ -1,14 +1,16 @@
-//! Onglet SFTP : deux volets (local / distant) et un transfert à la fois (écran 7, v1).
+//! Onglet SFTP : deux volets (local / distant) et un transfert à la fois (écran 7).
+//! Sélection multiple (Ctrl+clic, Maj+clic) ; un transfert peut contenir des dossiers entiers.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use iced::widget::{
     Space, column, container, mouse_area, progress_bar, row, scrollable, text, text_input,
 };
-use iced::{Alignment, Background, Border, Element, Length};
+use iced::{Alignment, Background, Border, Element, Length, keyboard};
 use sshrust_core::sftp::{list_local, remote_join, remote_parent};
-use sshrust_core::{CancelFlag, Entry, Progress};
+use sshrust_core::{BatchProgress, BatchSummary, CancelFlag, Entry};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session::{Connection, SecretSlot, TabId};
@@ -39,11 +41,13 @@ pub enum SftpMsg {
 /// Ce que l'application doit faire après un message ou un événement de l'onglet.
 pub enum SftpAction {
     None,
-    /// Demander confirmation avant d'écraser `target`, puis relancer le transfert.
+    /// Demander confirmation avant de remplacer `conflicts`, puis relancer le transfert.
     ConfirmOverwrite {
         direction: Direction,
-        local: PathBuf,
-        remote: String,
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
+        conflicts: Vec<String>,
     },
 }
 
@@ -61,22 +65,82 @@ pub struct Pane {
     pub path: String,
     pub path_input: String,
     pub entries: Vec<Entry>,
-    pub selected: Option<String>,
+    /// Noms sélectionnés, et point de départ d'une sélection par Maj+clic.
+    pub selected: BTreeSet<String>,
+    pub anchor: Option<String>,
     pub error: Option<String>,
 }
 
 impl Pane {
-    fn selected_file(&self) -> Option<&Entry> {
-        let name = self.selected.as_ref()?;
-        self.entries.iter().find(|e| &e.name == name && !e.is_dir())
+    /// Éléments sélectionnés, dans l'ordre affiché.
+    pub fn selection(&self) -> Vec<&Entry> {
+        self.entries
+            .iter()
+            .filter(|e| self.selected.contains(&e.name))
+            .collect()
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.selection().iter().map(|e| e.name.clone()).collect()
+    }
+
+    /// Clic sur `name` : seul (clic), ajouté ou retiré (Ctrl), plage depuis l'ancre (Maj).
+    fn click(&mut self, name: String, modifiers: keyboard::Modifiers) {
+        let position = |n: &str| self.entries.iter().position(|e| e.name == n);
+        if modifiers.shift()
+            && let Some(from) = self.anchor.as_deref().and_then(position)
+            && let Some(to) = position(&name)
+        {
+            let (a, b) = (from.min(to), from.max(to));
+            self.selected = self.entries[a..=b].iter().map(|e| e.name.clone()).collect();
+            return;
+        }
+        if modifiers.command() {
+            if !self.selected.remove(&name) {
+                self.selected.insert(name.clone());
+            }
+        } else {
+            self.selected = BTreeSet::from([name.clone()]);
+        }
+        self.anchor = Some(name);
+    }
+
+    fn set_entries(&mut self, path: String, entries: Vec<Entry>) {
+        self.entries = entries;
+        self.error = None;
+        self.path = path.clone();
+        self.path_input = path;
+        self.selected.clear();
+        self.anchor = None;
+    }
+
+    /// « 3 éléments · 12,0 Mo » (la taille des dossiers n'est connue qu'au transfert).
+    fn selection_label(&self) -> String {
+        let items = self.selection();
+        let dirs = items.iter().filter(|e| e.is_dir()).count();
+        let bytes: u64 = items.iter().filter(|e| !e.is_dir()).map(|e| e.size).sum();
+        match items.as_slice() {
+            [] => "Aucun élément sélectionné".to_owned(),
+            [one] if one.is_dir() => format!("{}/ · dossier entier", one.name),
+            [one] => format!("{} · {}", one.name, human_size(one.size)),
+            many => {
+                let folders = match dirs {
+                    0 => String::new(),
+                    1 => " dont 1 dossier".to_owned(),
+                    n => format!(" dont {n} dossiers"),
+                };
+                format!("{} éléments{folders} · {}", many.len(), human_size(bytes))
+            }
+        }
     }
 }
 
 /// Transfert en cours.
 pub struct Transfer {
     pub direction: Direction,
+    /// Nom de l'élément, ou « 3 éléments ».
     pub name: String,
-    pub progress: Progress,
+    pub progress: BatchProgress,
     pub started: Instant,
     pub cancel: CancelFlag,
     /// Dossier de destination (affiché dans le panneau des transferts).
@@ -88,8 +152,8 @@ pub struct Finished {
     pub direction: Direction,
     pub name: String,
     pub destination: String,
-    /// Octets transférés, ou erreur.
-    pub result: Result<u64, String>,
+    /// Bilan, ou erreur.
+    pub result: Result<BatchSummary, String>,
 }
 
 /// Transferts terminés gardés à l'écran.
@@ -159,8 +223,8 @@ impl SftpTab {
     }
 
     /// Relance la connexion (nouvel emplacement de secret = nouvel abonnement).
-    pub fn restart(&mut self, secret: Option<sshrust_core::Zeroizing<String>>) {
-        self.secret = SecretSlot::new(secret);
+    pub fn restart(&mut self, secret: SecretSlot) {
+        self.secret = secret;
         self.state = SftpState::Connecting;
         self.commands = None;
         self.transfer = None;
@@ -172,13 +236,7 @@ impl SftpTab {
 
     fn list_local(&mut self, path: String) {
         match list_local(Path::new(&path)) {
-            Ok(entries) => {
-                self.local.entries = entries;
-                self.local.error = None;
-                self.local.path = path.clone();
-                self.local.path_input = path;
-                self.local.selected = None;
-            }
+            Ok(entries) => self.local.set_entries(path, entries),
             Err(e) => {
                 self.local.error = Some(e.to_string());
                 self.local.path_input = self.local.path.clone();
@@ -200,50 +258,67 @@ impl SftpTab {
         }
     }
 
-    /// Lance un transfert (sans vérifier l'écrasement : déjà confirmé ou inutile).
+    /// Lance le transfert de `names` entre les deux dossiers. Ce qui existe déjà à la
+    /// destination est vérifié par la tâche (confirmation), sauf si `overwrite`.
     pub fn start_transfer(
         &mut self,
         direction: Direction,
-        local: PathBuf,
-        remote: String,
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
         overwrite: bool,
     ) {
-        if self.transfer.is_some() {
+        if self.transfer.is_some() || names.is_empty() {
             return;
         }
-        let name = match direction {
-            Direction::Upload => local.file_name().map(|n| n.to_string_lossy().into_owned()),
-            Direction::Download => remote.rsplit('/').next().map(str::to_owned),
-        }
-        .unwrap_or_default();
+        let name = match names.as_slice() {
+            [one] => one.clone(),
+            many => format!("{} éléments", many.len()),
+        };
         let cancel = CancelFlag::default();
         let destination = match direction {
-            Direction::Upload => remote_parent(&remote),
-            Direction::Download => local
-                .parent()
-                .map_or_else(String::new, |p| p.display().to_string()),
+            Direction::Upload => remote_dir.clone(),
+            Direction::Download => local_dir.display().to_string(),
         };
         self.transfer = Some(Transfer {
             direction,
             destination,
             name,
-            progress: Progress { done: 0, total: 0 },
+            progress: BatchProgress {
+                done: 0,
+                total: 0,
+                index: 0,
+                count: 0,
+                current: String::new(),
+            },
             started: Instant::now(),
             cancel: cancel.clone(),
         });
         self.last_result = None;
         self.send(SftpCommand::Transfer {
             direction,
-            local,
-            remote,
+            local_dir,
+            remote_dir,
+            names,
             overwrite,
             cancel,
         });
     }
 
-    pub fn update(&mut self, message: SftpMsg) -> SftpAction {
+    /// Transfère la sélection d'un volet vers l'autre.
+    fn transfer_selection(&mut self, direction: Direction) {
+        let names = match direction {
+            Direction::Upload => self.local.names(),
+            Direction::Download => self.remote.names(),
+        };
+        let (local_dir, remote_dir) = (PathBuf::from(&self.local.path), self.remote.path.clone());
+        self.start_transfer(direction, local_dir, remote_dir, names, false);
+    }
+
+    /// `modifiers` : touches tenues pendant un clic (sélection multiple).
+    pub fn update(&mut self, message: SftpMsg, modifiers: keyboard::Modifiers) -> SftpAction {
         match message {
-            SftpMsg::Select(side, name) => self.pane(side).selected = Some(name),
+            SftpMsg::Select(side, name) => self.pane(side).click(name, modifiers),
             SftpMsg::Open(side, name) => {
                 let pane = self.pane(side);
                 let is_dir = pane.entries.iter().any(|e| e.name == name && e.is_dir());
@@ -275,28 +350,8 @@ impl SftpTab {
                     self.list(side, path);
                 }
             }
-            SftpMsg::Upload => {
-                if let Some(file) = self.local.selected_file() {
-                    let local = Path::new(&self.local.path).join(&file.name);
-                    let remote = remote_join(&self.remote.path, &file.name);
-                    // L'existence distante est vérifiée par la tâche (confirmation si besoin).
-                    self.start_transfer(Direction::Upload, local, remote, false);
-                }
-            }
-            SftpMsg::Download => {
-                if let Some(file) = self.remote.selected_file() {
-                    let remote = remote_join(&self.remote.path, &file.name);
-                    let local = Path::new(&self.local.path).join(&file.name);
-                    if local.exists() {
-                        return SftpAction::ConfirmOverwrite {
-                            direction: Direction::Download,
-                            local,
-                            remote,
-                        };
-                    }
-                    self.start_transfer(Direction::Download, local, remote, false);
-                }
-            }
+            SftpMsg::Upload => self.transfer_selection(Direction::Upload),
+            SftpMsg::Download => self.transfer_selection(Direction::Download),
             SftpMsg::Cancel => {
                 if let Some(transfer) = &self.transfer {
                     transfer.cancel.cancel();
@@ -315,13 +370,7 @@ impl SftpTab {
                 self.remote.path_input = home;
             }
             SftpEvent::Listing { path, result } => match result {
-                Ok(entries) => {
-                    self.remote.entries = entries;
-                    self.remote.error = None;
-                    self.remote.path = path.clone();
-                    self.remote.path_input = path;
-                    self.remote.selected = None;
-                }
+                Ok(entries) => self.remote.set_entries(path, entries),
                 Err(error) => {
                     self.remote.error = Some(error);
                     self.remote.path_input = self.remote.path.clone();
@@ -332,12 +381,20 @@ impl SftpTab {
                     transfer.progress = progress;
                 }
             }
-            SftpEvent::NeedsOverwrite { local, remote } => {
+            SftpEvent::NeedsOverwrite {
+                direction,
+                local_dir,
+                remote_dir,
+                names,
+                conflicts,
+            } => {
                 self.transfer = None;
                 return SftpAction::ConfirmOverwrite {
-                    direction: Direction::Upload,
-                    local,
-                    remote,
+                    direction,
+                    local_dir,
+                    remote_dir,
+                    names,
+                    conflicts,
                 };
             }
             SftpEvent::TransferDone(result) => {
@@ -356,8 +413,8 @@ impl SftpTab {
                     self.history.truncate(HISTORY);
                 }
                 self.last_result = Some(match result {
-                    Ok(bytes) => (
-                        format!("« {name} » transféré ({})", human_size(bytes)),
+                    Ok(summary) => (
+                        format!("« {name} » transféré ({})", summary_text(&summary)),
                         false,
                     ),
                     Err(error) => (format!("« {name} » : {error}"), true),
@@ -427,19 +484,15 @@ impl SftpTab {
         .spacing(t.spacing.x(2.0))
         .height(Length::Fill);
 
-        let selection = |pane: &Pane| match pane.selected_file() {
-            Some(file) => format!("{} · {}", file.name, human_size(file.size)),
-            None => "Aucun fichier sélectionné".to_owned(),
-        };
         let actions = row![
             row![
                 ui::primary_button(
                     t,
                     "Envoyer →",
-                    (connected && !busy && self.local.selected_file().is_some())
+                    (connected && !busy && !self.local.selected.is_empty())
                         .then_some(SftpMsg::Upload)
                 ),
-                ui::caption(t, selection(&self.local)),
+                ui::caption(t, self.local.selection_label()),
             ]
             .spacing(t.spacing.x(2.0))
             .align_y(Alignment::Center)
@@ -448,10 +501,10 @@ impl SftpTab {
                 ui::secondary_button(
                     t,
                     "← Télécharger",
-                    (connected && !busy && self.remote.selected_file().is_some())
+                    (connected && !busy && !self.remote.selected.is_empty())
                         .then_some(SftpMsg::Download)
                 ),
-                ui::caption(t, selection(&self.remote)),
+                ui::caption(t, self.remote.selection_label()),
             ]
             .spacing(t.spacing.x(2.0))
             .align_y(Alignment::Center)
@@ -502,7 +555,13 @@ impl SftpTab {
 
         let mut rows = column![].spacing(t.spacing.x(2.0));
         if let Some(transfer) = &self.transfer {
-            let Progress { done, total } = transfer.progress;
+            let BatchProgress {
+                done,
+                total,
+                index,
+                count,
+                ref current,
+            } = transfer.progress;
             let ratio = if total == 0 {
                 0.0
             } else {
@@ -518,10 +577,16 @@ impl SftpTab {
             } else {
                 String::new()
             };
+            // Plusieurs fichiers : le fichier en cours suit le nom du lot.
+            let name = if count > 1 {
+                format!("{} · fichier {index}/{count} : {current}", transfer.name)
+            } else {
+                transfer.name.clone()
+            };
             rows = rows.push(transfer_row(
                 t,
                 transfer.direction,
-                &transfer.name,
+                name,
                 &transfer.destination,
                 ratio,
                 c.primary,
@@ -535,10 +600,10 @@ impl SftpTab {
         }
         for finished in &self.history {
             let (ratio, bar, label, color) = match &finished.result {
-                Ok(bytes) => (
+                Ok(summary) => (
                     1.0,
                     c.success,
-                    format!("Terminé · {}", human_size(*bytes)),
+                    format!("Terminé · {}", summary_text(summary)),
                     c.success,
                 ),
                 Err(error) => (0.0, c.error, error.clone(), c.error),
@@ -546,7 +611,7 @@ impl SftpTab {
             rows = rows.push(transfer_row(
                 t,
                 finished.direction,
-                &finished.name,
+                finished.name.clone(),
                 &finished.destination,
                 ratio,
                 bar,
@@ -557,8 +622,8 @@ impl SftpTab {
         if self.transfer.is_none() && self.history.is_empty() {
             rows = rows.push(ui::caption(
                 t,
-                "Aucun transfert pour l'instant : sélectionnez un fichier, puis « Envoyer → » \
-                 ou « ← Télécharger ».",
+                "Aucun transfert pour l'instant : sélectionnez des fichiers ou dossiers \
+                 (Ctrl+clic, Maj+clic pour plusieurs), puis « Envoyer → » ou « ← Télécharger ».",
             ));
         }
         let rows = container(rows).padding(iced::Padding {
@@ -582,7 +647,7 @@ const TRANSFERS_HEIGHT: f32 = 220.0;
 fn transfer_row<'a>(
     t: &'a Theme,
     direction: Direction,
-    name: &'a str,
+    name: String,
     destination: &'a str,
     ratio: f32,
     bar: iced::Color,
@@ -679,7 +744,7 @@ fn pane_view<'a>(
         list = list.push(text(error.as_str()).size(t.text.sm).color(c.error));
     }
     for entry in &pane.entries {
-        let selected = pane.selected.as_deref() == Some(entry.name.as_str());
+        let selected = pane.selected.contains(&entry.name);
         let radius = t.radius.sm;
         let (name, size, name_color) = if entry.is_dir() {
             (format!("{}/", entry.name), "—".to_owned(), c.accent)
@@ -776,6 +841,24 @@ pub fn human_size(bytes: u64) -> String {
     }
 }
 
+/// « 12,0 Mo », « 3 fichiers · 12,0 Mo · 1 ignoré ».
+fn summary_text(summary: &BatchSummary) -> String {
+    let mut parts = Vec::new();
+    if summary.files != 1 || summary.dirs > 0 {
+        parts.push(match summary.files {
+            n @ (0 | 1) => format!("{n} fichier"),
+            n => format!("{n} fichiers"),
+        });
+    }
+    parts.push(human_size(summary.bytes));
+    match summary.skipped {
+        0 => {}
+        1 => parts.push("1 ignoré".to_owned()),
+        n => parts.push(format!("{n} ignorés")),
+    }
+    parts.join(" · ")
+}
+
 /// « 42 s », « 3 min 05 s ».
 pub fn human_duration(secs: f64) -> String {
     let s = secs.ceil() as u64;
@@ -815,6 +898,7 @@ mod tests {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:x".into()),
             },
             auth: HostAuth::Password,
+            jumps: Vec::new(),
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }
@@ -829,56 +913,99 @@ mod tests {
         }
     }
 
+    const NONE: keyboard::Modifiers = keyboard::Modifiers::empty();
+
+    fn summary(files: usize, bytes: u64) -> BatchSummary {
+        BatchSummary {
+            files,
+            bytes,
+            ..BatchSummary::default()
+        }
+    }
+
     #[test]
     fn local_pane_starts_at_home_and_navigates() {
         let home = temp_home();
         let mut t = tab(&home);
         assert_eq!(t.local.path, home.display().to_string());
         assert_eq!(t.local.entries[0].name, "dossier", "dossiers d'abord");
-        t.update(SftpMsg::Open(Side::Local, "dossier".into()));
+        t.update(SftpMsg::Open(Side::Local, "dossier".into()), NONE);
         assert!(t.local.path.ends_with("dossier"));
-        t.update(SftpMsg::Parent(Side::Local));
+        t.update(SftpMsg::Parent(Side::Local), NONE);
         assert_eq!(t.local.path, home.display().to_string());
     }
 
     #[test]
-    fn remote_listing_and_download_confirmation() {
+    fn ctrl_and_shift_select_several_items() {
         let home = temp_home();
         let mut t = tab(&home);
+        let names = ["a", "b", "c", "d"];
         t.on_event(SftpEvent::Listing {
-            path: "/config".into(),
-            result: Ok(vec![file("local.txt"), file("nouveau.txt")]),
+            path: "/srv".into(),
+            result: Ok(names.iter().map(|n| file(n)).collect()),
         });
-        assert_eq!(t.remote.path, "/config");
-        // Fichier local déjà présent : confirmation demandée, aucun transfert lancé.
-        t.update(SftpMsg::Select(Side::Remote, "local.txt".into()));
-        let action = t.update(SftpMsg::Download);
-        assert!(matches!(
-            action,
-            SftpAction::ConfirmOverwrite {
-                direction: Direction::Download,
-                ..
-            }
-        ));
-        assert!(t.transfer.is_none());
-        // Fichier absent localement : le transfert démarre directement.
-        t.update(SftpMsg::Select(Side::Remote, "nouveau.txt".into()));
-        assert!(matches!(t.update(SftpMsg::Download), SftpAction::None));
-        assert_eq!(
-            t.transfer.as_ref().map(|x| x.name.as_str()),
-            Some("nouveau.txt")
+        let click = |t: &mut SftpTab, name: &str, m| {
+            t.update(SftpMsg::Select(Side::Remote, name.into()), m);
+            t.remote.names()
+        };
+        assert_eq!(click(&mut t, "b", NONE), ["b"]);
+        assert_eq!(click(&mut t, "d", keyboard::Modifiers::COMMAND), ["b", "d"]);
+        assert_eq!(click(&mut t, "b", keyboard::Modifiers::COMMAND), ["d"]);
+        // Maj+clic : plage depuis le dernier clic (« b »), dans l'ordre affiché.
+        assert_eq!(click(&mut t, "a", keyboard::Modifiers::SHIFT), ["a", "b"]);
+        assert_eq!(click(&mut t, "c", NONE), ["c"]);
+        assert_eq!(t.remote.selection_label(), "c · 10 o");
+        click(&mut t, "d", keyboard::Modifiers::SHIFT);
+        assert_eq!(t.remote.selection_label(), "2 éléments · 20 o");
+        // Une nouvelle liste efface la sélection.
+        t.on_event(SftpEvent::Listing {
+            path: "/srv".into(),
+            result: Ok(vec![file("a")]),
+        });
+        assert!(t.remote.selected.is_empty());
+    }
+
+    #[test]
+    fn a_selection_with_folders_is_sent_as_one_transfer() {
+        let home = temp_home();
+        let mut t = tab(&home);
+        // Le dossier et le fichier locaux sont choisis ensemble.
+        t.update(SftpMsg::Select(Side::Local, "dossier".into()), NONE);
+        t.update(
+            SftpMsg::Select(Side::Local, "local.txt".into()),
+            keyboard::Modifiers::COMMAND,
         );
+        assert_eq!(t.local.selection_label(), "2 éléments dont 1 dossier · 3 o");
+        t.remote.path = "/srv".into();
+        t.update(SftpMsg::Upload, NONE);
+        let transfer = t.transfer.as_ref().expect("transfert lancé");
+        assert_eq!(transfer.name, "2 éléments");
+        assert_eq!(transfer.destination, "/srv");
         // Un seul transfert à la fois.
         t.start_transfer(
-            Direction::Upload,
-            home.join("local.txt"),
-            "/config/x".into(),
+            Direction::Download,
+            home.clone(),
+            "/srv".into(),
+            vec!["x".into()],
             false,
         );
         assert_eq!(
             t.transfer.as_ref().map(|x| x.direction),
-            Some(Direction::Download)
+            Some(Direction::Upload)
         );
+        // La tâche signale des éléments existants : confirmation, transfert arrêté.
+        let action = t.on_event(SftpEvent::NeedsOverwrite {
+            direction: Direction::Upload,
+            local_dir: home.clone(),
+            remote_dir: "/srv".into(),
+            names: vec!["dossier".into(), "local.txt".into()],
+            conflicts: vec!["dossier".into()],
+        });
+        assert!(matches!(
+            action,
+            SftpAction::ConfirmOverwrite { ref conflicts, .. } if conflicts == &["dossier"]
+        ));
+        assert!(t.transfer.is_none());
     }
 
     #[test]
@@ -887,11 +1014,18 @@ mod tests {
         let mut t = tab(&home);
         t.start_transfer(
             Direction::Upload,
-            home.join("local.txt"),
-            "/tmp/local.txt".into(),
+            home.clone(),
+            "/tmp".into(),
+            vec!["local.txt".into()],
             false,
         );
-        t.on_event(SftpEvent::Progress(Progress { done: 1, total: 3 }));
+        t.on_event(SftpEvent::Progress(BatchProgress {
+            done: 1,
+            total: 3,
+            index: 1,
+            count: 1,
+            current: "local.txt".into(),
+        }));
         assert_eq!(t.transfer.as_ref().unwrap().progress.done, 1);
         t.on_event(SftpEvent::TransferDone(Err("transfert annulé".into())));
         assert!(t.transfer.is_none());
@@ -909,6 +1043,21 @@ mod tests {
         });
         assert_eq!(t.state, SftpState::Failed("réseau".into()));
         assert_eq!(t.status(), Status::Error);
+    }
+
+    #[test]
+    fn summaries_name_files_and_skipped_items() {
+        assert_eq!(summary_text(&summary(1, 2048)), "2,0 Ko");
+        assert_eq!(
+            summary_text(&BatchSummary {
+                files: 3,
+                dirs: 1,
+                bytes: 512,
+                skipped: 2,
+            }),
+            "3 fichiers · 512 o · 2 ignorés"
+        );
+        assert_eq!(summary_text(&summary(0, 0)), "0 fichier · 0 o");
     }
 
     #[test]

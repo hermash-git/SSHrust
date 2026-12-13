@@ -1,0 +1,4 @@
+#!/usr/bin/with-contenv bash
+# Étape 11 (tunnels) : autorise les redirections TCP (-L / -R) sur le serveur de TEST.
+# GatewayPorts reste à « no » : un tunnel -R n'écoute que sur la boucle locale du conteneur.
+sed -i 's/^AllowTcpForwarding no/AllowTcpForwarding yes/' /config/sshd/sshd_config

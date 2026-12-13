@@ -16,8 +16,12 @@ Les identifiants ci-dessous sont jetables et ne servent nulle part ailleurs.
 ## Démarrer
 
 ```bash
-docker compose -f docker/compose.yml up -d
+docker compose -f docker/compose.yml up -d --build
 ```
+
+L'image est construite localement (`docker/Dockerfile`) à partir de l'image fixée : elle ajoute
+seulement `cont-init/50-tunnels`, qui autorise les redirections TCP (`AllowTcpForwarding yes`)
+pour les tests de tunnels (étape 11). `GatewayPorts` reste à `no`.
 
 vim, htop et tmux sont installés par un mod au démarrage : comptez quelques dizaines de secondes
 (`docker logs -f sshrust-test` jusqu'à `[ls.io-init] done.`).

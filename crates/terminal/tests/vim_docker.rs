@@ -9,7 +9,10 @@ use std::time::Duration;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use sshrust_core::{Auth, HostKeyPolicy, Session, Shell, ShellEvent, Target, Zeroizing};
-use sshrust_terminal::{Engine, Palette, Rgb, Screen, encode_key, encode_paste};
+use sshrust_terminal::{
+    Engine, MouseAction, MouseButton, MouseTracking, Palette, Rgb, Screen, encode_key,
+    encode_mouse, encode_paste,
+};
 
 const COLS: usize = 90;
 const ROWS: usize = 26;
@@ -34,6 +37,9 @@ fn palette() -> Palette {
         background: Rgb::new(7, 10, 16),
         cursor: Rgb::new(45, 212, 191),
         selection: Rgb::new(18, 51, 47),
+        search_match: Rgb::new(58, 47, 18),
+        search_focus: Rgb::new(251, 191, 36),
+        search_focus_text: Rgb::new(7, 10, 16),
         ansi: [Rgb::new(128, 128, 128); 16],
     }
 }
@@ -203,4 +209,160 @@ async fn bracketed_paste_round_trip() {
     .await;
     println!("{}", dump(&t.engine.snapshot()));
     session.disconnect().await.unwrap();
+}
+
+/// Le curseur est sur une invite du shell (ligne terminée par `$`) : on peut taper.
+fn at_prompt(screen: &Screen) -> bool {
+    screen
+        .cursor
+        .is_some_and(|c| screen.row_text(c.row).trim_end().ends_with('$'))
+}
+
+impl Term {
+    /// Clic gauche (appui + relâchement) sur la cellule (`row`, `col`), encodé comme le fait
+    /// l'application à partir du protocole demandé par le programme distant.
+    async fn click(&mut self, row: usize, col: usize) {
+        let protocol = self.engine.input_mode().mouse;
+        for action in [
+            MouseAction::Press(MouseButton::Left),
+            MouseAction::Release(MouseButton::Left),
+        ] {
+            let bytes = encode_mouse(action, col, row, Modifiers::empty(), protocol)
+                .expect("la souris doit être demandée par le programme");
+            self.shell.write(&bytes).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn mouse_reaches_vim_tmux_and_htop() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+
+    // vim avec la souris : un clic sur la 4e ligne, 3e colonne, puis `x` doit y supprimer
+    // le caractère — preuve que le rapport souris est compris par vim.
+    t.type_text("printf 'aaaa\\nbbbb\\ncccc\\ndXdd\\n' > /tmp/souris.txt\r")
+        .await;
+    t.type_text("vim -N -u NONE -c 'set mouse=a ttymouse=sgr' /tmp/souris.txt\r")
+        .await;
+    t.wait_for("vim", |s| s.row_text(3) == "dXdd").await;
+    t.wait_for("souris demandée par vim", |s| s.mouse_tracking)
+        .await;
+    assert_ne!(t.engine.input_mode().mouse.tracking, MouseTracking::Off);
+    t.click(3, 1).await;
+    t.type_text("x").await;
+    t.wait_for("clic + x dans vim", |s| s.row_text(3) == "ddd")
+        .await;
+    t.type_text(":q!\r").await;
+    t.wait_for("retour au shell", |s| !s.mouse_tracking && at_prompt(s))
+        .await;
+
+    // tmux et htop activent eux aussi le suivi de la souris.
+    t.type_text("printf 'set -g mouse on\\n' > /tmp/tmux-souris.conf\r")
+        .await;
+    t.type_text("tmux -f /tmp/tmux-souris.conf new -s souris\r")
+        .await;
+    t.wait_for("souris demandée par tmux", |s| s.mouse_tracking)
+        .await;
+    t.type_text("tmux kill-server\r").await;
+    t.wait_for("tmux fermé", |s| !s.mouse_tracking && at_prompt(s))
+        .await;
+
+    t.type_text("htop\r").await;
+    t.wait_for("souris demandée par htop", |s| s.mouse_tracking)
+        .await;
+    t.type_text("q").await;
+    t.wait_for("htop fermé", |s| !s.mouse_tracking).await;
+    println!("{}", dump(&t.engine.snapshot()));
+    session.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn search_finds_server_output_in_ten_thousand_lines() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    // 10 000 lignes, dont une seule contient le mot cherché (la commande tapée ne le
+    // contient pas : il est construit par le shell).
+    t.type_text("seq 1 10000 | sed 's/^4321$/aig''uille/'\r")
+        .await;
+    t.wait_for("fin de seq", |s| contains(s, "10000") && at_prompt(s))
+        .await;
+    assert!(t.engine.snapshot().history_size >= 9_000);
+    let status = t.engine.search("aiguille");
+    assert_eq!((status.current, status.total), (Some(1), 1), "{status:?}");
+    let screen = t.engine.snapshot();
+    assert!(screen.display_offset > 0, "la vue doit remonter");
+    assert!(contains(&screen, "aiguille"), "{}", dump(&screen));
+    assert!(contains(&screen, "4320"), "{}", dump(&screen));
+    // Un nombre présent plusieurs fois : 777, 1777, 2777… 7770…7779, 9777…
+    let status = t.engine.search("777");
+    assert!(status.total > 10, "{status:?}");
+    let first = status.current;
+    assert_ne!(t.engine.search_step(true).current, first);
+}
+
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn links_sent_by_the_server_are_found() {
+    let auth = Auth::Password(Zeroizing::new("sshrust-test".into()));
+    let session = Session::connect(&target(), &auth).await.expect("connexion");
+    let shell = session
+        .open_shell(COLS as u32, ROWS as u32)
+        .await
+        .expect("shell");
+    let mut t = Term {
+        shell,
+        engine: Engine::new(COLS, ROWS, palette()),
+    };
+    t.wait_for("prompt", |s| contains(s, "$")).await;
+    t.type_text("clear\r").await;
+    t.wait_for("écran vide", |s| {
+        at_prompt(s) && s.cursor.is_some_and(|c| c.row == 0)
+    })
+    .await;
+    // Lien OSC 8 (texte « documentation »), adresse en clair, puis lien file:// refusé.
+    t.type_text(
+        "printf '\\033]8;;https://example.org/osc8\\033\\\\documentation\\033]8;;\\033\\\\\\n\
+         voir https://example.org/clair.\\n\
+         \\033]8;;file:///etc/passwd\\033\\\\local\\033]8;;\\033\\\\\\n'\r",
+    )
+    .await;
+    t.wait_for("liens affichés", |s| contains(s, "local") && at_prompt(s))
+        .await;
+    let screen = t.engine.snapshot();
+    let row_of = |needle: &str| {
+        (0..screen.rows)
+            .find(|&r| screen.row_text(r).starts_with(needle))
+            .unwrap_or_else(|| panic!("{needle} absent :\n{}", dump(&screen)))
+    };
+    let (osc, plain, local) = (row_of("documentation"), row_of("voir "), row_of("local"));
+    assert_eq!(
+        t.engine.hover_link(osc, 3),
+        Some("https://example.org/osc8")
+    );
+    assert_eq!(
+        t.engine.hover_link(plain, 10),
+        Some("https://example.org/clair")
+    );
+    assert_eq!(t.engine.hover_link(local, 2), None);
 }

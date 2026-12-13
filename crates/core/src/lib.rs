@@ -6,15 +6,22 @@ pub mod known_hosts;
 mod session;
 pub mod sftp;
 mod shell;
+pub mod tunnel;
 
 pub use error::{Error, Result};
-pub use hosts::{Host, HostAuth, HostStore, ImportError, StoreError, import_ssh_config};
+pub use hosts::{
+    Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, Snippet, StoreError,
+    import_ssh_config,
+};
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;
 pub use session::{
     Algorithms, Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX, Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
-pub use sftp::{CancelFlag, Entry, EntryKind, Progress, Sftp};
+pub use sftp::{
+    BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,
+};
 pub use shell::{CloseReason, Shell, ShellEvent};
+pub use tunnel::{Tunnel, TunnelKind, TunnelSpec, TunnelStats};
 pub use zeroize::Zeroizing;

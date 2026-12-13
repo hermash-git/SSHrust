@@ -20,7 +20,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 11] = [
+pub const SCENES: [&str; 15] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -32,6 +32,10 @@ pub const SCENES: [&str; 11] = [
     "09-accueil-clair",
     "10-terminal-clair",
     "11-trousseau",
+    "12-tunnels",
+    "13-snippets",
+    "14-palette",
+    "15-mises-a-jour",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -63,6 +67,9 @@ fn demo_host(
         tags: tags.iter().map(|t| (*t).to_owned()).collect(),
         fingerprint: None,
         last_connected: (ago > 0).then(|| now_secs().saturating_sub(ago)),
+        tunnels: Vec::new(),
+        jump: None,
+        import_jump: None,
     }
 }
 
@@ -178,6 +185,7 @@ impl App {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:démonstration".into()),
             },
             auth: HostAuth::Agent,
+            jumps: Vec::new(),
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -218,7 +226,8 @@ impl App {
             entry("deploy.sh", EntryKind::File, 2_316, 2 * 86_400),
             entry("notes.md", EntryKind::File, 4_120, 5 * 86_400),
         ];
-        sftp.local.selected = Some("app-1.4.2.tar.gz".into());
+        // Sélection multiple : une archive et un dossier entier.
+        sftp.local.selected = ["app-1.4.2.tar.gz".to_owned(), "assets".to_owned()].into();
         sftp.remote.path = "/home/deploy/releases".into();
         sftp.remote.path_input = sftp.remote.path.clone();
         sftp.remote.entries = vec![
@@ -229,14 +238,18 @@ impl App {
         ];
         sftp.start_transfer(
             crate::sftp_session::Direction::Upload,
-            "/home/demo/Projets/app/app-1.4.2.tar.gz".into(),
-            "/home/deploy/releases/app-1.4.2.tar.gz".into(),
+            "/home/demo/Projets/app".into(),
+            "/home/deploy/releases".into(),
+            vec!["app-1.4.2.tar.gz".into(), "assets".into()],
             false,
         );
         if let Some(transfer) = &mut sftp.transfer {
-            transfer.progress = sshrust_core::Progress {
+            transfer.progress = sshrust_core::BatchProgress {
                 done: 31_000_000,
-                total: 48_234_000,
+                total: 52_400_000,
+                index: 1,
+                count: 14,
+                current: "app-1.4.2.tar.gz".into(),
             };
             transfer.started = Instant::now() - Duration::from_millis(1_400);
         }
@@ -247,13 +260,21 @@ impl App {
                 direction: Direction::Upload,
                 name: "deploy.sh".into(),
                 destination: "/home/deploy/releases".into(),
-                result: Ok(2_316),
+                result: Ok(sshrust_core::BatchSummary {
+                    files: 1,
+                    bytes: 2_316,
+                    ..Default::default()
+                }),
             },
             Finished {
                 direction: Direction::Download,
                 name: "CHANGELOG.md".into(),
                 destination: "/home/demo/Projets/app".into(),
-                result: Ok(9_870),
+                result: Ok(sshrust_core::BatchSummary {
+                    files: 1,
+                    bytes: 9_870,
+                    ..Default::default()
+                }),
             },
         ];
         app.sftp_tabs.push(sftp);
@@ -310,7 +331,7 @@ impl App {
                             "ssh-ed25519".into(),
                         ),
                         removal: String::new(),
-                        replacement: Some(key),
+                        replacement: key,
                         confirm: "web-0".into(),
                     });
                 }
@@ -336,6 +357,136 @@ impl App {
                 let page = self.settings_page.get_or_insert_with(SettingsPage::default);
                 page.section = Section::Terminal;
                 page.system_fonts = Some(vec!["DejaVu Sans Mono".into(), "Fira Code".into()]);
+            }
+            "12-tunnels" => {
+                use crate::tunnels::{Run, RunState};
+                use sshrust_core::{TunnelKind, TunnelSpec};
+                let named = |name: &str, spec: TunnelSpec| TunnelSpec {
+                    name: name.into(),
+                    ..spec
+                };
+                let demo = [
+                    (
+                        3,
+                        named(
+                            "Base de données",
+                            TunnelSpec::new(TunnelKind::Local, 5432, "localhost", 5432),
+                        ),
+                    ),
+                    (
+                        1,
+                        named(
+                            "Webhook de test",
+                            TunnelSpec::new(TunnelKind::Remote, 9000, "localhost", 3000),
+                        ),
+                    ),
+                    (
+                        5,
+                        named(
+                            "Grafana",
+                            TunnelSpec::new(TunnelKind::Local, 3000, "monitoring", 3000),
+                        ),
+                    ),
+                ];
+                if let Ok(store) = &mut self.store {
+                    for (host_id, spec) in demo {
+                        if let Some(mut host) = store.get(host_id).cloned() {
+                            host.tunnels.push(spec);
+                            store.upsert(host);
+                        }
+                    }
+                }
+                let mut running = Run::new(RunState::Running {
+                    since: std::time::Instant::now() - std::time::Duration::from_secs(7_300),
+                    bound: "127.0.0.1:5432".parse().expect("adresse fixe"),
+                });
+                running.counters.active = 2;
+                running.counters.total = 14;
+                running.rate = (3 * 1024, 12 * 1024);
+                self.tunnels.runs.insert((3, 0), running);
+                self.tunnels.runs.insert(
+                    (5, 0),
+                    Run::new(RunState::Failed(
+                        "écoute sur 127.0.0.1:3000 impossible : adresse déjà utilisée".into(),
+                    )),
+                );
+                self.tunnels.selected = Some((3, 0));
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Tunnels);
+            }
+            "13-snippets" => {
+                if let Ok(store) = &mut self.store {
+                    for (name, command) in [
+                        (
+                            "Redémarrer l'API",
+                            "sudo systemctl restart api\nsystemctl status api --no-pager",
+                        ),
+                        ("Logs en direct", "tail -f /var/log/app.log"),
+                        (
+                            "Mise à jour système",
+                            "sudo apt update && sudo apt upgrade -y",
+                        ),
+                        (
+                            "Démarrer la stack Docker",
+                            "cd /srv/app && docker compose up -d",
+                        ),
+                        ("Espace disque", "df -h && du -sh /var/* | sort -h"),
+                    ] {
+                        store.upsert_snippet(sshrust_core::Snippet {
+                            id: 0,
+                            name: name.into(),
+                            command: command.into(),
+                            run: true,
+                        });
+                    }
+                }
+                // Deuxième session ouverte, pour montrer le choix des cibles.
+                if let Some(first) = self.tabs.first() {
+                    let mut second = Tab::new(
+                        102,
+                        "web-02".into(),
+                        first.connection.clone(),
+                        SecretSlot::default(),
+                        self.demo_grid(),
+                        self.theme.terminal_palette(),
+                    );
+                    second.state = TabState::Connected {
+                        since: Instant::now(),
+                    };
+                    second.demo = true;
+                    self.tabs.push(second);
+                }
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Snippets);
+                self.snippets.targets.insert(102);
+            }
+            "14-palette" => {
+                // Après la scène 13 : snippets et deuxième session existent déjà.
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                let _ = self.open_palette();
+                if let Some(palette) = &mut self.palette {
+                    palette.query = "web".into();
+                }
+            }
+            "15-mises-a-jour" => {
+                self.palette = None;
+                self.update = crate::update_view::UpdateState::Available(crate::update::Release {
+                    version: crate::update::Version(0, 2, 1),
+                    page: "https://github.com/hermash-git/SSHrust/releases/tag/v0.2.1".into(),
+                    package: Some(crate::update::Package {
+                        kind: crate::update::Kind::AppImage,
+                        name: "sshrust_0.2.1_x86_64.AppImage".into(),
+                        url: String::new(),
+                        signature_url: String::new(),
+                        size: 12_400_000,
+                    }),
+                });
+                self.settings.check_updates = true;
+                let _ = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = crate::settings_view::Section::Updates;
+                }
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}

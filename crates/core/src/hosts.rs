@@ -41,10 +41,43 @@ pub struct Host {
     /// Dernière connexion réussie (secondes depuis l'époque Unix).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_connected: Option<u64>,
+    /// Tunnels enregistrés pour cet hôte (`[[hosts.tunnel]]` dans le fichier ; aucun secret).
+    #[serde(default, rename = "tunnel", skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<crate::TunnelSpec>,
+    /// Rebond (`ProxyJump`) : identifiant d'un AUTRE hôte enregistré, qui peut lui-même
+    /// avoir un rebond (chaîne de rebonds, voir [`HostStore::jump_chain`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<u64>,
+    /// `ProxyJump` lu dans `~/.ssh/config`, résolu par [`HostStore::import`] ; jamais écrit.
+    #[serde(skip)]
+    pub import_jump: Option<String>,
 }
 
 fn default_port() -> u16 {
     22
+}
+
+/// Nombre maximal de rebonds avant la cible (garde-fou contre une chaîne absurde).
+pub const MAX_JUMPS: usize = 8;
+
+/// Chaîne de rebonds inutilisable.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum JumpError {
+    #[error("le rebond de « {host} » n'existe plus (hôte supprimé) : choisissez-en un autre")]
+    Missing { host: String },
+    #[error("les rebonds de « {host} » forment une boucle")]
+    Loop { host: String },
+    #[error("plus de {MAX_JUMPS} rebonds pour « {host} »")]
+    TooLong { host: String },
+}
+
+/// Résultat d'un import de `~/.ssh/config`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    pub added: usize,
+    /// Hôtes ajoutés dont le `ProxyJump` n'a pas été repris (forme `user@hôte:port`, liste
+    /// de rebonds, hôte inconnu) : à régler à la main.
+    pub unresolved_jumps: Vec<String>,
 }
 
 impl Host {
@@ -69,6 +102,31 @@ impl Host {
         query.is_empty()
             || self.name.to_lowercase().contains(&query)
             || self.address.to_lowercase().contains(&query)
+    }
+}
+
+/// Commande enregistrée (snippet), envoyée telle quelle dans une ou plusieurs sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snippet {
+    pub id: u64,
+    pub name: String,
+    pub command: String,
+    /// Appuyer sur Entrée après l'envoi (sinon la commande attend dans le shell).
+    #[serde(default = "default_run")]
+    pub run: bool,
+}
+
+fn default_run() -> bool {
+    true
+}
+
+impl Snippet {
+    /// Recherche simple (nom ou commande), casse ignorée.
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.is_empty()
+            || self.name.to_lowercase().contains(&query)
+            || self.command.to_lowercase().contains(&query)
     }
 }
 
@@ -98,6 +156,9 @@ struct HostFile {
     version: u32,
     #[serde(default)]
     hosts: Vec<Host>,
+    /// `[[snippet]]` : commandes enregistrées (sans lien avec un hôte).
+    #[serde(default, rename = "snippet", skip_serializing_if = "Vec::is_empty")]
+    snippets: Vec<Snippet>,
 }
 
 /// Liste d'hôtes persistée dans un fichier TOML.
@@ -105,6 +166,7 @@ struct HostFile {
 pub struct HostStore {
     path: PathBuf,
     hosts: Vec<Host>,
+    snippets: Vec<Snippet>,
 }
 
 impl HostStore {
@@ -118,6 +180,7 @@ impl HostStore {
                 return Ok(Self {
                     path,
                     hosts: Vec::new(),
+                    snippets: Vec::new(),
                 });
             }
             Err(source) => return Err(StoreError::Io { path, source }),
@@ -132,6 +195,7 @@ impl HostStore {
         Ok(Self {
             path,
             hosts: file.hosts,
+            snippets: file.snippets,
         })
     }
 
@@ -141,6 +205,7 @@ impl HostStore {
         let text = toml::to_string_pretty(&HostFile {
             version: FORMAT_VERSION,
             hosts: self.hosts.clone(),
+            snippets: self.snippets.clone(),
         })?;
         let io = |source| StoreError::Io {
             path: self.path.clone(),
@@ -189,6 +254,35 @@ impl HostStore {
         id
     }
 
+    pub fn snippets(&self) -> &[Snippet] {
+        &self.snippets
+    }
+
+    pub fn snippet(&self, id: u64) -> Option<&Snippet> {
+        self.snippets.iter().find(|s| s.id == id)
+    }
+
+    /// Ajoute (`id` 0 ou inconnu) ou remplace un snippet ; renvoie son identifiant.
+    pub fn upsert_snippet(&mut self, mut snippet: Snippet) -> u64 {
+        if let Some(existing) = self
+            .snippets
+            .iter_mut()
+            .find(|s| s.id == snippet.id && snippet.id != 0)
+        {
+            *existing = snippet;
+            return existing.id;
+        }
+        snippet.id = self.snippets.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let id = snippet.id;
+        self.snippets.push(snippet);
+        id
+    }
+
+    pub fn remove_snippet(&mut self, id: u64) -> Option<Snippet> {
+        let index = self.snippets.iter().position(|s| s.id == id)?;
+        Some(self.snippets.remove(index))
+    }
+
     pub fn remove(&mut self, id: u64) -> Option<Host> {
         let index = self.hosts.iter().position(|h| h.id == id)?;
         Some(self.hosts.remove(index))
@@ -210,16 +304,88 @@ impl HostStore {
         }
     }
 
-    /// Ajoute les hôtes dont le nom n'existe pas encore ; renvoie le nombre d'ajouts.
-    pub fn import(&mut self, hosts: Vec<Host>) -> usize {
-        let mut added = 0;
+    /// Ajoute les hôtes dont le nom n'existe pas encore. Leur `ProxyJump` devient un rebond
+    /// s'il nomme UN hôte connu (déjà enregistré ou importé) ; sinon il est signalé.
+    pub fn import(&mut self, hosts: Vec<Host>) -> ImportReport {
+        let mut report = ImportReport::default();
+        let mut pending = Vec::new();
         for host in hosts {
             if !self.hosts.iter().any(|h| h.name == host.name) {
-                self.upsert(Host { id: 0, ..host });
-                added += 1;
+                let jump = host.import_jump.clone();
+                let id = self.upsert(Host {
+                    id: 0,
+                    jump: None,
+                    import_jump: None,
+                    ..host
+                });
+                report.added += 1;
+                if let Some(jump) = jump.filter(|j| !j.eq_ignore_ascii_case("none")) {
+                    pending.push((id, jump));
+                }
             }
         }
-        added
+        for (id, jump) in pending {
+            let found = self.hosts.iter().find(|h| h.name == jump).map(|h| h.id);
+            match found.filter(|&jump_id| !self.would_loop(id, jump_id)) {
+                Some(jump_id) => {
+                    if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
+                        host.jump = Some(jump_id);
+                    }
+                }
+                None => report
+                    .unresolved_jumps
+                    .extend(self.get(id).map(|h| h.name.clone())),
+            }
+        }
+        report
+    }
+
+    /// Rebonds à traverser pour joindre `id`, du premier (joint en direct) au dernier.
+    /// Vide = connexion directe.
+    pub fn jump_chain(&self, id: u64) -> Result<Vec<&Host>, JumpError> {
+        let Some(target) = self.get(id) else {
+            return Ok(Vec::new());
+        };
+        let mut chain = Vec::new();
+        let mut seen = vec![id];
+        let mut next = target.jump;
+        while let Some(jump_id) = next {
+            let named = || target.name.clone();
+            let Some(jump) = self.get(jump_id) else {
+                return Err(JumpError::Missing { host: named() });
+            };
+            if seen.contains(&jump_id) {
+                return Err(JumpError::Loop { host: named() });
+            }
+            if chain.len() == MAX_JUMPS {
+                return Err(JumpError::TooLong { host: named() });
+            }
+            seen.push(jump_id);
+            chain.push(jump);
+            next = jump.jump;
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    /// Vrai si passer par `jump` pour joindre `host` créerait une boucle (`jump` est `host`
+    /// ou passe lui-même par `host`). `host` = 0 pour un hôte pas encore enregistré.
+    pub fn would_loop(&self, host: u64, jump: u64) -> bool {
+        let mut next = Some(jump);
+        let mut steps = 0;
+        while let Some(id) = next {
+            if id == host || steps > self.hosts.len() {
+                return true;
+            }
+            next = self.get(id).and_then(|h| h.jump);
+            steps += 1;
+        }
+        false
+    }
+
+    /// Hôtes qui passent par `id` comme rebond (à signaler avant de le supprimer).
+    pub fn used_as_jump_by(&self, id: u64) -> Vec<&Host> {
+        self.hosts.iter().filter(|h| h.jump == Some(id)).collect()
     }
 }
 
@@ -290,6 +456,10 @@ pub fn import_ssh_config(
             tags: Vec::new(),
             fingerprint: None,
             last_connected: None,
+            tunnels: Vec::new(),
+            jump: None,
+            // ssh2-config découpe la liste « a,b » ; on la recolle pour la signaler telle quelle.
+            import_jump: params.proxy_jump.as_ref().map(|jumps| jumps.join(",")),
             name: alias,
         });
     }
@@ -335,7 +505,111 @@ pub(crate) mod tests {
             tags: vec!["test".into()],
             fingerprint: Some("SHA256:abc".into()),
             last_connected: None,
+            tunnels: Vec::new(),
+            jump: None,
+            import_jump: None,
         }
+    }
+
+    #[test]
+    fn jump_chain_is_ordered_saved_and_checked() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let bastion = store.upsert(host("bastion"));
+        let inner = store.upsert(Host {
+            jump: Some(bastion),
+            ..host("inner")
+        });
+        let target = store.upsert(Host {
+            jump: Some(inner),
+            ..host("db")
+        });
+        let names = |store: &HostStore, id| -> Vec<String> {
+            let chain = store.jump_chain(id).unwrap();
+            chain.iter().map(|h| h.name.clone()).collect()
+        };
+        // Du premier rebond (joint en direct) au dernier.
+        assert_eq!(names(&store, target), ["bastion", "inner"]);
+        assert!(store.jump_chain(bastion).unwrap().is_empty());
+        store.save().unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("jump = 2"));
+        let store = HostStore::load(&path).unwrap();
+        assert_eq!(names(&store, target), ["bastion", "inner"]);
+
+        // Boucles refusées à la saisie (would_loop) et à la connexion (jump_chain).
+        assert!(
+            store.would_loop(bastion, target),
+            "bastion → db → inner → bastion"
+        );
+        assert!(store.would_loop(target, target));
+        assert!(!store.would_loop(target, bastion));
+        assert!(!store.would_loop(0, target), "nouvel hôte");
+        let mut looped = HostStore::load(&path).unwrap();
+        let mut b = looped.get(bastion).unwrap().clone();
+        b.jump = Some(target);
+        looped.upsert(b);
+        assert_eq!(
+            looped.jump_chain(target).unwrap_err(),
+            JumpError::Loop { host: "db".into() }
+        );
+
+        // Rebond supprimé : erreur claire, jamais une connexion directe silencieuse.
+        let mut store = store;
+        assert_eq!(store.used_as_jump_by(inner).len(), 1);
+        store.remove(inner);
+        assert_eq!(
+            store.jump_chain(target).unwrap_err(),
+            JumpError::Missing { host: "db".into() }
+        );
+    }
+
+    #[test]
+    fn too_many_jumps_are_refused() {
+        let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+        let mut previous = None;
+        for i in 0..=MAX_JUMPS + 1 {
+            previous = Some(store.upsert(Host {
+                jump: previous,
+                ..host(&format!("h{i}"))
+            }));
+        }
+        assert!(matches!(
+            store.jump_chain(previous.unwrap()),
+            Err(JumpError::TooLong { .. })
+        ));
+    }
+
+    #[test]
+    fn import_resolves_simple_proxy_jumps() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        std::fs::write(
+            &path,
+            "Host bastion\n    HostName 203.0.113.1\n\
+             Host db\n    HostName 10.0.0.5\n    ProxyJump bastion\n\
+             Host chain\n    HostName 10.0.0.6\n    ProxyJump bastion,db\n\
+             Host spec\n    HostName 10.0.0.7\n    ProxyJump admin@203.0.113.9:2200\n\
+             Host direct\n    HostName 10.0.0.8\n    ProxyJump none\n\
+             Host known\n    HostName 10.0.0.9\n    ProxyJump existing\n",
+        )
+        .unwrap();
+        let mut store = HostStore::load(dir.join("h.toml")).unwrap();
+        let existing = store.upsert(host("existing"));
+        let hosts = import_ssh_config(&path, Path::new("/home/u"), "u").unwrap();
+        let report = store.import(hosts);
+        assert_eq!(report.added, 6);
+        assert_eq!(report.unresolved_jumps, ["chain", "spec"]);
+        let jump_of = |name: &str| {
+            let h = store.hosts().iter().find(|h| h.name == name).unwrap();
+            h.jump.and_then(|id| store.get(id)).map(|j| j.name.clone())
+        };
+        assert_eq!(jump_of("db").as_deref(), Some("bastion"));
+        assert_eq!(jump_of("chain"), None);
+        assert_eq!(jump_of("spec"), None);
+        assert_eq!(jump_of("direct"), None);
+        assert_eq!(jump_of("known").as_deref(), Some("existing"));
+        assert_eq!(store.get(existing).unwrap().jump, None);
     }
 
     #[test]
@@ -373,6 +647,44 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn snippets_are_saved_edited_and_removed() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let snippet = |name: &str, command: &str| Snippet {
+            id: 0,
+            name: name.into(),
+            command: command.into(),
+            run: true,
+        };
+        let disk = store.upsert_snippet(snippet("Disque", "df -h"));
+        let logs = store.upsert_snippet(snippet("Journaux", "journalctl -fu app\nexit"));
+        assert_eq!((disk, logs), (1, 2));
+        let mut edited = store.snippet(disk).cloned().unwrap();
+        edited.run = false;
+        store.upsert_snippet(edited);
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[snippet]]"), "{text}");
+
+        let mut reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.snippets(), store.snippets());
+        assert!(!reloaded.snippet(disk).unwrap().run);
+        assert!(reloaded.snippet(logs).unwrap().matches("JOURNAL"));
+        assert!(reloaded.snippet(logs).unwrap().matches("journalctl"));
+        assert!(reloaded.remove_snippet(disk).is_some());
+        assert_eq!(reloaded.snippets().len(), 1);
+        // Un fichier sans snippet reste sans section « snippet ».
+        let mut empty = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        empty.upsert(host("a"));
+        empty.save().unwrap();
+        assert!(
+            !std::fs::read_to_string(empty.path())
+                .unwrap()
+                .contains("snippet")
+        );
+    }
+
+    #[test]
     fn file_format_is_readable_toml() {
         let path = temp_dir().join("hosts.toml");
         let mut store = HostStore::load(&path).unwrap();
@@ -382,6 +694,28 @@ pub(crate) mod tests {
         assert!(text.contains("version = 1"), "{text}");
         assert!(text.contains("name = \"docker\""), "{text}");
         assert!(text.contains("method = \"password\""), "{text}");
+    }
+
+    #[test]
+    fn tunnels_are_saved_with_their_host() {
+        use crate::{TunnelKind, TunnelSpec};
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let mut h = host("docker");
+        h.tunnels = vec![
+            TunnelSpec::new(TunnelKind::Local, 8080, "db", 5432),
+            TunnelSpec {
+                bind_address: "0.0.0.0".into(),
+                ..TunnelSpec::new(TunnelKind::Remote, 9000, "localhost", 3000)
+            },
+        ];
+        let id = store.upsert(h.clone());
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[hosts.tunnel]]"), "{text}");
+        assert!(text.contains("kind = \"remote\""), "{text}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(id).unwrap().tunnels, h.tunnels);
     }
 
     #[test]
@@ -424,7 +758,7 @@ pub(crate) mod tests {
     fn import_skips_existing_names() {
         let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
         store.upsert(host("a"));
-        assert_eq!(store.import(vec![host("a"), host("b")]), 1);
+        assert_eq!(store.import(vec![host("a"), host("b")]).added, 1);
         assert_eq!(store.hosts().len(), 2);
     }
 

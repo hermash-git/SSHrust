@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
-use sshrust_core::Zeroizing;
 use sshrust_terminal::{
-    Engine, Palette, Screen, TerminalEvent, encode_key, encode_paste, key_for_terminal,
+    Engine, MouseAction, Palette, Screen, SearchStatus, TerminalEvent, encode_key, encode_mouse,
+    encode_paste, key_for_terminal,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -74,6 +74,16 @@ pub struct Tab {
     reconnecting: bool,
     /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
     pub demo: bool,
+    /// Barre de recherche ouverte (Ctrl+Maj+F) : texte cherché et compteur.
+    pub search: Option<SearchBar>,
+}
+
+/// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
+/// (pas à chaque octet reçu : lister 10 000 lignes coûte quelques dizaines de ms).
+#[derive(Debug, Clone, Default)]
+pub struct SearchBar {
+    pub text: String,
+    pub status: SearchStatus,
 }
 
 impl Tab {
@@ -101,6 +111,7 @@ impl Tab {
             attempts: 0,
             reconnecting: false,
             demo: false,
+            search: None,
         }
     }
 
@@ -244,7 +255,7 @@ impl Tab {
 
     /// Relance la session dans le même onglet (le terminal garde son contenu).
     /// `automatic` : compte comme un essai automatique.
-    pub fn restart(&mut self, secret: Option<Zeroizing<String>>, automatic: bool) {
+    pub fn restart(&mut self, secret: SecretSlot, automatic: bool) {
         if automatic {
             self.attempts += 1;
         } else {
@@ -256,7 +267,7 @@ impl Tab {
         self.state = TabState::Connecting;
         // Nouvel emplacement de secret = nouvelle identité d'abonnement : iced lance une
         // nouvelle tâche de session.
-        self.secret = SecretSlot::new(secret);
+        self.secret = secret;
         self.engine
             .feed(b"\r\n\x1b[0m\xe2\x94\x80\xe2\x94\x80 reconnexion \xe2\x94\x80\xe2\x94\x80\r\n");
         self.refresh();
@@ -308,10 +319,50 @@ impl Tab {
         KeyOutcome::Handled
     }
 
+    /// Ouvre la barre de recherche (ou la garde ouverte avec son texte).
+    pub fn open_search(&mut self) {
+        if self.search.is_none() {
+            self.search = Some(SearchBar::default());
+        }
+    }
+
+    /// Nouveau texte cherché : la correspondance la plus récente devient la courante.
+    pub fn set_search_text(&mut self, text: String) {
+        let status = self.engine.search(&text);
+        self.search = Some(SearchBar { text, status });
+        self.refresh();
+    }
+
+    /// Correspondance suivante : `older` = vers le haut (plus ancienne).
+    pub fn search_step(&mut self, older: bool) {
+        if let Some(bar) = self.search.as_mut() {
+            bar.status = self.engine.search_step(older);
+            self.refresh();
+        }
+    }
+
+    /// Ferme la recherche et revient en bas (là où le shell écrit).
+    pub fn close_search(&mut self) {
+        if self.search.take().is_some() {
+            self.engine.clear_search();
+            self.engine.scroll_to_bottom();
+            self.refresh();
+        }
+    }
+
     fn scroll(&mut self, lines: i32) -> KeyOutcome {
         self.engine.scroll(lines);
         self.refresh();
         KeyOutcome::Handled
+    }
+
+    /// Tape un snippet dans la session (`encode_snippet` : sans séquence de contrôle).
+    pub fn send_snippet(&mut self, command: &str, run: bool) {
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.send(Command::Write(sshrust_terminal::encode_snippet(
+            command, run,
+        )));
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -321,8 +372,29 @@ impl Tab {
         self.send(Command::Write(bytes));
     }
 
-    pub fn terminal_event(&mut self, event: TerminalEvent) {
+    /// Applique un événement du widget. Renvoie le lien à ouvrir (Ctrl+clic), déjà filtré
+    /// par `is_openable` : seulement `http(s)://` et `mailto:`.
+    pub fn terminal_event(&mut self, event: TerminalEvent) -> Option<String> {
         match event {
+            TerminalEvent::LinkHover { row, col } => {
+                let before = self.engine.hovered_link().map(str::to_owned);
+                if self.engine.hover_link(row, col).map(str::to_owned) != before {
+                    self.refresh();
+                }
+            }
+            TerminalEvent::LinkLeave => {
+                if self.engine.hovered_link().is_some() {
+                    self.engine.clear_link_hover();
+                    self.refresh();
+                }
+            }
+            TerminalEvent::OpenLink => {
+                return self
+                    .engine
+                    .hovered_link()
+                    .filter(|uri| sshrust_terminal::is_openable(uri))
+                    .map(str::to_owned);
+            }
             TerminalEvent::SelectionStart {
                 row,
                 col,
@@ -359,17 +431,48 @@ impl Tab {
                     self.scroll(lines);
                 }
             }
+            TerminalEvent::Mouse {
+                action,
+                row,
+                col,
+                modifiers,
+            } => {
+                let protocol = self.engine.input_mode().mouse;
+                if let Some(bytes) = encode_mouse(action, col, row, modifiers, protocol) {
+                    // L'application gère la souris : la sélection locale n'a plus de sens.
+                    self.engine.clear_selection();
+                    self.refresh();
+                    self.send(Command::Write(bytes));
+                }
+            }
+            TerminalEvent::MouseWheel {
+                lines,
+                row,
+                col,
+                modifiers,
+            } => {
+                let protocol = self.engine.input_mode().mouse;
+                let action = if lines > 0 {
+                    MouseAction::WheelUp
+                } else {
+                    MouseAction::WheelDown
+                };
+                if let Some(bytes) = encode_mouse(action, col, row, modifiers, protocol) {
+                    self.send(Command::Write(bytes.repeat(lines.unsigned_abs() as usize)));
+                }
+            }
         }
+        None
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use sshrust_core::{CloseReason, HostAuth, HostKeyPolicy, Target};
 
-    fn tab() -> Tab {
+    pub(crate) fn tab() -> Tab {
         let connection = Connection {
             host_id: 1,
             target: Target {
@@ -379,12 +482,16 @@ mod tests {
                 host_key: HostKeyPolicy::Fingerprint("SHA256:x".into()),
             },
             auth: HostAuth::Password,
+            jumps: Vec::new(),
         };
         let palette = Palette {
             foreground: Default::default(),
             background: Default::default(),
             cursor: Default::default(),
             selection: Default::default(),
+            search_match: Default::default(),
+            search_focus: Default::default(),
+            search_focus_text: Default::default(),
             ansi: Default::default(),
         };
         Tab::new(
@@ -409,6 +516,29 @@ mod tests {
     }
 
     #[test]
+    fn search_bar_counts_steps_and_returns_to_the_bottom() {
+        let mut t = tab();
+        let lines: String = (0..200).map(|i| format!("ligne {i}\r\n")).collect();
+        t.engine.feed(lines.as_bytes());
+        t.open_search();
+        t.set_search_text("ligne 1".into());
+        // « ligne 1 », « ligne 10 »…« ligne 19 », « ligne 100 »…« ligne 199 » : 111.
+        let bar = t.search.clone().unwrap();
+        assert_eq!((bar.status.current, bar.status.total), (Some(111), 111));
+        t.search_step(true);
+        assert_eq!(t.search.as_ref().unwrap().status.current, Some(110));
+        // Texte absent : aucun résultat.
+        t.set_search_text("ligne 1000".into());
+        assert_eq!(t.search.as_ref().unwrap().status.total, 0);
+        t.set_search_text("ligne 12".into());
+        t.search_step(true);
+        assert!(t.screen.display_offset > 0);
+        t.close_search();
+        assert!(t.search.is_none());
+        assert_eq!(t.screen.display_offset, 0);
+    }
+
+    #[test]
     fn auto_reconnect_only_after_an_unexpected_loss() {
         let mut t = tab();
         assert!(t.wants_auto_reconnect(&lost()));
@@ -416,7 +546,7 @@ mod tests {
         // Échec réseau à la PREMIÈRE connexion : bandeau, pas de boucle automatique.
         assert!(!t.wants_auto_reconnect(&network_failure()));
         // Pendant une reconnexion : un échec passager relance, un refus non.
-        t.restart(None, true);
+        t.restart(SecretSlot::new(None), true);
         assert!(t.wants_auto_reconnect(&network_failure()));
         let refused = SessionEvent::Failed {
             message: "clé d'hôte modifiée".into(),
@@ -440,7 +570,7 @@ mod tests {
                     at: now + Duration::from_secs(delay)
                 })
             );
-            t.restart(None, true);
+            t.restart(SecretSlot::new(None), true);
             assert_eq!(t.state, TabState::Connecting);
             t.on_session(network_failure());
         }
@@ -454,9 +584,9 @@ mod tests {
     #[test]
     fn manual_restart_resets_the_attempt_counter() {
         let mut t = tab();
-        t.restart(None, true);
-        t.restart(None, true);
-        t.restart(None, false);
+        t.restart(SecretSlot::new(None), true);
+        t.restart(SecretSlot::new(None), true);
+        t.restart(SecretSlot::new(None), false);
         assert!(t.schedule_retry(Instant::now()));
         assert_eq!(t.retry.map(|r| r.attempt), Some(1));
     }

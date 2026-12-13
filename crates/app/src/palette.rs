@@ -1,0 +1,740 @@
+//! Palette de commandes (cadre 224 de la maquette) : Ctrl+K hors terminal, Ctrl+Maj+K
+//! partout (Ctrl+K efface la fin de ligne dans bash et emacs). Hôtes, actions (onglets,
+//! pages, créations) et snippets, avec recherche approximative ; tout se fait au clavier :
+//! ↑ ↓ pour choisir, Entrée pour ouvrir, Tab pour changer de filtre, Échap pour fermer.
+
+use iced::widget::{
+    Space, column, container, mouse_area, opaque, row, scrollable, stack, text, text_input,
+};
+use iced::{Alignment, Background, Border, Color, Element, Length, Task};
+
+use crate::app::{App, Message, Page, TabKind};
+use crate::fuzzy;
+use crate::session::TabId;
+use crate::ui::{self, Status};
+
+pub(crate) const PALETTE_INPUT: &str = "palette-input";
+const PALETTE_LIST: &str = "palette-list";
+/// Résultats par groupe avec le filtre « Tout » (les autres filtres montrent tout).
+const PER_GROUP: usize = 5;
+
+/// Filtre (et groupe) de la palette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Hosts,
+    Actions,
+    Snippets,
+}
+
+impl Filter {
+    const ORDER: [Filter; 4] = [Self::All, Self::Hosts, Self::Actions, Self::Snippets];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Tout",
+            Self::Hosts => "Hôtes",
+            Self::Actions => "Actions",
+            Self::Snippets => "Snippets",
+        }
+    }
+
+    fn cycle(self, forward: bool) -> Self {
+        let i = Self::ORDER.iter().position(|f| *f == self).unwrap_or(0);
+        let n = Self::ORDER.len();
+        Self::ORDER[if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        }]
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum PaletteMsg {
+    Query(String),
+    Filter(Filter),
+    /// Clic sur un résultat (rang dans la liste affichée).
+    Pick(usize),
+    /// Entrée dans le champ : ouvre le résultat choisi.
+    Submit,
+}
+
+/// Ce que fait un résultat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Connect(u64),
+    Sftp(u64),
+    Tab(TabId),
+    Page(Page),
+    Snippet(u64),
+    NewHost,
+    NewSnippet,
+    NewTunnel,
+    Import,
+    Lock,
+}
+
+/// Un résultat affiché.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub group: Filter,
+    pub title: String,
+    pub detail: String,
+    /// Texte à droite : raccourci ou effet d'Entrée.
+    pub hint: String,
+    pub status: Option<Status>,
+    pub action: Action,
+}
+
+pub struct PaletteState {
+    pub query: String,
+    pub filter: Filter,
+    pub selected: usize,
+    /// Session de terminal affichée à l'ouverture (cible d'un snippet).
+    pub origin: Option<TabId>,
+}
+
+impl App {
+    /// Ouvre la palette (champ focalisé) ; la session affichée devient la cible des snippets.
+    pub(crate) fn open_palette(&mut self) -> Task<Message> {
+        let origin = self
+            .active
+            .filter(|id| matches!(self.kind_of(*id), Some(TabKind::Terminal)));
+        self.palette = Some(PaletteState {
+            query: String::new(),
+            filter: Filter::All,
+            selected: 0,
+            origin,
+        });
+        iced::widget::operation::focus(PALETTE_INPUT)
+    }
+
+    /// Tous les résultats possibles, dans l'ordre naturel (avant recherche).
+    fn palette_items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        let hosts = self.store.as_ref().map(|s| s.hosts()).unwrap_or(&[]);
+        for host in hosts {
+            let mut detail = format!("{}@{}", host.user, host.address);
+            if host.port != 22 {
+                detail.push_str(&format!(":{}", host.port));
+            }
+            if let Some(group) = &host.group {
+                detail.push_str(&format!(" · groupe {group}"));
+            }
+            if let Some(jump) = host.jump.and_then(|id| self.host(id)) {
+                detail.push_str(&format!(" · via {}", jump.name));
+            }
+            items.push(Item {
+                group: Filter::Hosts,
+                title: host.name.clone(),
+                detail,
+                hint: "Connecter  ↵".into(),
+                status: Some(if self.host_online(host.id) {
+                    Status::Ok
+                } else {
+                    Status::Idle
+                }),
+                action: Action::Connect(host.id),
+            });
+        }
+
+        let action = |title: String, detail: &str, hint: &str, action| Item {
+            group: Filter::Actions,
+            title,
+            detail: detail.into(),
+            hint: hint.into(),
+            status: None,
+            action,
+        };
+        for tab in &self.tabs {
+            items.push(action(
+                format!("Aller au terminal « {} »", tab.title),
+                "onglet ouvert",
+                "",
+                Action::Tab(tab.id),
+            ));
+        }
+        for tab in &self.sftp_tabs {
+            items.push(action(
+                format!("Aller à « {} »", tab.title),
+                "onglet ouvert",
+                "",
+                Action::Tab(tab.id),
+            ));
+        }
+        items.push(action("Nouvel hôte".into(), "", "", Action::NewHost));
+        items.push(action("Nouveau snippet".into(), "", "", Action::NewSnippet));
+        items.push(action("Nouveau tunnel".into(), "", "", Action::NewTunnel));
+        items.push(action(
+            "Importer ~/.ssh/config".into(),
+            "",
+            "",
+            Action::Import,
+        ));
+        if self.can_lock() {
+            items.push(action(
+                "Verrouiller le trousseau".into(),
+                "",
+                "Ctrl Maj L",
+                Action::Lock,
+            ));
+        }
+        for (page, name) in [
+            (Page::Hosts, "Hôtes"),
+            (Page::Terminal, "Terminal"),
+            (Page::Sftp, "Fichiers SFTP"),
+            (Page::Tunnels, "Tunnels"),
+            (Page::Snippets, "Snippets"),
+            (Page::Keychain, "Trousseau"),
+            (Page::Settings, "Réglages"),
+        ] {
+            items.push(action(format!("Page {name}"), "", "", Action::Page(page)));
+        }
+        for host in hosts {
+            items.push(action(
+                format!("Ouvrir le SFTP sur {}", host.name),
+                "",
+                "",
+                Action::Sftp(host.id),
+            ));
+        }
+
+        let target = self
+            .palette
+            .as_ref()
+            .and_then(|p| p.origin)
+            .and_then(|id| self.tabs.iter().find(|t| t.id == id && t.is_connected()));
+        let snippets = self.store.as_ref().map(|s| s.snippets()).unwrap_or(&[]);
+        for snippet in snippets {
+            items.push(Item {
+                group: Filter::Snippets,
+                title: snippet.name.clone(),
+                detail: snippet
+                    .command
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+                hint: match target {
+                    Some(tab) => format!("Exécuter dans {}  ↵", tab.title),
+                    None => "Ouvrir  ↵".into(),
+                },
+                status: None,
+                action: Action::Snippet(snippet.id),
+            });
+        }
+        items
+    }
+
+    /// Résultats affichés : filtrés, triés par pertinence dans chaque groupe.
+    pub(crate) fn palette_results(&self) -> Vec<Item> {
+        let Some(state) = &self.palette else {
+            return Vec::new();
+        };
+        let mut scored: Vec<(u32, usize, Item)> = self
+            .palette_items()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, item)| state.filter == Filter::All || item.group == state.filter)
+            .filter_map(|(i, item)| {
+                let title = fuzzy::score(&state.query, &item.title);
+                let detail = fuzzy::score_exact(&state.query, &item.detail).map(|s| s / 2);
+                let best = title.max(detail)?;
+                Some((best, i, item))
+            })
+            .collect();
+        // Groupes dans l'ordre des filtres, puis meilleur score, puis ordre naturel.
+        let rank = |g: Filter| Filter::ORDER.iter().position(|f| *f == g).unwrap_or(0);
+        scored.sort_by(|a, b| {
+            rank(a.2.group)
+                .cmp(&rank(b.2.group))
+                .then(b.0.cmp(&a.0))
+                .then(a.1.cmp(&b.1))
+        });
+        let mut shown: Vec<Item> = Vec::new();
+        for (_, _, item) in scored {
+            let in_group = shown.iter().filter(|i| i.group == item.group).count();
+            if state.filter != Filter::All || in_group < PER_GROUP {
+                shown.push(item);
+            }
+        }
+        shown
+    }
+
+    pub(crate) fn palette_update(&mut self, message: PaletteMsg) -> Task<Message> {
+        let Some(state) = &mut self.palette else {
+            return Task::none();
+        };
+        match message {
+            PaletteMsg::Query(query) => {
+                state.query = query;
+                state.selected = 0;
+            }
+            PaletteMsg::Filter(filter) => {
+                state.filter = filter;
+                state.selected = 0;
+            }
+            PaletteMsg::Pick(index) => {
+                if let Some(item) = self.palette_results().into_iter().nth(index) {
+                    return self.run_palette(item.action);
+                }
+            }
+            PaletteMsg::Submit => {
+                let index = state.selected;
+                if let Some(item) = self.palette_results().into_iter().nth(index) {
+                    return self.run_palette(item.action);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Touches de navigation quand la palette est ouverte (le champ garde le texte).
+    pub(crate) fn palette_key(&mut self, key: &iced::keyboard::Key, shift: bool) -> Task<Message> {
+        use iced::keyboard::{Key, key::Named};
+        let count = self.palette_results().len();
+        let Some(state) = &mut self.palette else {
+            return Task::none();
+        };
+        match key {
+            Key::Named(Named::Escape) => {
+                self.palette = None;
+                return Task::none();
+            }
+            Key::Named(Named::ArrowDown) if count > 0 => {
+                state.selected = (state.selected + 1) % count;
+            }
+            Key::Named(Named::ArrowUp) if count > 0 => {
+                state.selected = (state.selected + count - 1) % count;
+            }
+            Key::Named(Named::Tab) => {
+                state.filter = state.filter.cycle(!shift);
+                state.selected = 0;
+                return iced::widget::operation::focus(PALETTE_INPUT);
+            }
+            _ => return Task::none(),
+        }
+        // Le choix reste visible dans la liste (proportionnellement à sa place).
+        let y = if count > 1 {
+            state.selected as f32 / (count - 1) as f32
+        } else {
+            0.0
+        };
+        iced::widget::operation::snap_to(PALETTE_LIST, scrollable::RelativeOffset { x: 0.0, y })
+    }
+
+    fn run_palette(&mut self, action: Action) -> Task<Message> {
+        let origin = self.palette.take().and_then(|p| p.origin);
+        match action {
+            Action::Connect(id) => self.update(Message::OpenHost(id)),
+            Action::Sftp(id) => self.update(Message::OpenSftp(id)),
+            Action::Tab(id) => self.update(Message::Select(id)),
+            Action::Page(page) => self.update(Message::ShowPage(page)),
+            Action::NewHost => self.update(Message::NewHost),
+            Action::Import => self.update(Message::ImportSshConfig),
+            Action::Lock => self.lock(),
+            Action::NewSnippet => {
+                let _ = self.update(Message::ShowPage(Page::Snippets));
+                self.update(Message::Snippets(crate::snippets::SnippetMsg::New))
+            }
+            Action::NewTunnel => {
+                let _ = self.update(Message::ShowPage(Page::Tunnels));
+                self.update(Message::Tunnels(crate::tunnels::TunnelMsg::New))
+            }
+            Action::Snippet(id) => {
+                let snippet = self
+                    .store
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.snippet(id))
+                    .cloned();
+                let target = origin.and_then(|id| {
+                    self.tabs
+                        .iter_mut()
+                        .find(|t| t.id == id && t.is_connected())
+                });
+                match (snippet, target) {
+                    // UNE session, celle qui était affichée : envoi direct, on y reste.
+                    (Some(snippet), Some(tab)) => {
+                        tab.send_snippet(&snippet.command, snippet.run);
+                        let id = tab.id;
+                        self.set_active(Some(id));
+                        Task::none()
+                    }
+                    // Pas de session : le snippet s'ouvre dans sa page.
+                    _ => {
+                        let _ = self.update(Message::ShowPage(Page::Snippets));
+                        self.update(Message::Snippets(crate::snippets::SnippetMsg::Select(id)))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Palette par-dessus l'application.
+    pub(crate) fn palette_overlay<'a>(
+        &'a self,
+        base: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Some(state) = &self.palette else {
+            return base;
+        };
+        let t = &self.theme;
+        let c = t.colors;
+        let f = Message::Palette;
+        let results = self.palette_results();
+
+        let input = text_input("Rechercher un hôte, une action, un snippet…", &state.query)
+            .id(PALETTE_INPUT)
+            .on_input(|q| Message::Palette(PaletteMsg::Query(q)))
+            .on_submit(f(PaletteMsg::Submit))
+            .size(t.text.xl)
+            .padding(0)
+            .style(move |_, _| text_input::Style {
+                background: Background::Color(Color::TRANSPARENT),
+                border: Border::default(),
+                icon: c.text_muted,
+                placeholder: c.text_subtle,
+                value: c.text,
+                selection: c.primary_tint,
+            });
+        let escape = ui::pill(
+            t,
+            text("Échap").size(t.text.xs).color(c.text_muted),
+            c.surface_2,
+        );
+        let top = row![input, escape]
+            .spacing(t.spacing.x(2.0))
+            .align_y(Alignment::Center)
+            .padding([t.spacing.x(2.5), t.spacing.x(4.0)]);
+
+        let mut filters = row![].spacing(t.spacing.x(1.0));
+        for filter in Filter::ORDER {
+            let on = state.filter == filter;
+            filters = filters.push(
+                mouse_area(
+                    container(text(filter.label()).size(t.text.md).color(if on {
+                        c.primary
+                    } else {
+                        c.text_muted
+                    }))
+                    .padding([t.spacing.x(0.75), t.spacing.x(2.0)])
+                    .style(move |_| {
+                        ui::surface(
+                            if on {
+                                c.primary_tint
+                            } else {
+                                Color::TRANSPARENT
+                            },
+                            None,
+                        )
+                    }),
+                )
+                .on_press(f(PaletteMsg::Filter(filter)))
+                .interaction(iced::mouse::Interaction::Pointer),
+            );
+        }
+
+        let mut list = column![].spacing(t.spacing.x(0.25));
+        let mut group = None;
+        for (i, item) in results.iter().enumerate() {
+            if group != Some(item.group) {
+                group = Some(item.group);
+                list = list.push(
+                    container(
+                        text(item.group.label().to_uppercase())
+                            .size(t.text.xs)
+                            .color(c.text_subtle),
+                    )
+                    .padding([t.spacing.x(1.5), t.spacing.x(2.5)]),
+                );
+            }
+            list = list.push(self.palette_row(i, item, i == state.selected));
+        }
+        let body: Element<'_, Message> = if results.is_empty() {
+            container(text("Aucun résultat").size(t.text.base).color(c.text_muted))
+                .center_x(Length::Fill)
+                .padding(t.spacing.x(4.0))
+                .into()
+        } else {
+            scrollable(list.padding([t.spacing.x(1.0), t.spacing.x(1.5)]))
+                .id(PALETTE_LIST)
+                .height(Length::Fill)
+                .into()
+        };
+        let line = || {
+            container(Space::new())
+                .height(1)
+                .width(Length::Fill)
+                .style(move |_| ui::surface(c.border, None))
+        };
+        let help = text("↑ ↓ naviguer      ↵ ouvrir      Tab changer de filtre      Échap fermer")
+            .size(t.text.sm)
+            .color(c.text_subtle);
+        let card = container(
+            column![
+                top,
+                line(),
+                container(filters).padding([t.spacing.x(1.75), t.spacing.x(3.0)]),
+                body,
+                line(),
+                container(help).padding([t.spacing.x(2.0), t.spacing.x(4.0)]),
+            ]
+            .height(Length::Fill),
+        )
+        .width(680)
+        .height(600)
+        .style(move |_| ui::modal(t));
+        let backdrop = Color { a: 0.85, ..c.veil };
+        stack![
+            base,
+            opaque(
+                mouse_area(
+                    container(opaque(card))
+                        .center_x(Length::Fill)
+                        .padding(iced::Padding {
+                            top: 120.0,
+                            ..iced::Padding::ZERO
+                        })
+                        .height(Length::Fill)
+                        .style(move |_| ui::surface(backdrop, None))
+                )
+                .on_press(Message::ClosePalette)
+            ),
+        ]
+        .into()
+    }
+
+    fn palette_row<'a>(
+        &'a self,
+        index: usize,
+        item: &Item,
+        selected: bool,
+    ) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let mut left = row![].spacing(t.spacing.x(2.0)).align_y(Alignment::Center);
+        left = left.push(match item.status {
+            Some(status) => ui::status_dot(t, status),
+            None => Space::new().width(8).into(),
+        });
+        let mut texts = column![text(item.title.clone()).size(t.text.base).color(c.text)]
+            .spacing(t.spacing.x(0.25));
+        if !item.detail.is_empty() {
+            let detail = text(item.detail.clone())
+                .size(t.text.sm)
+                .color(c.text_muted);
+            texts = texts.push(if item.group == Filter::Snippets {
+                detail.font(crate::fonts::MONO)
+            } else {
+                detail
+            });
+        }
+        let hint = text(item.hint.clone()).size(t.text.md).color(if selected {
+            c.primary
+        } else {
+            c.text_subtle
+        });
+        let radius = t.radius.md;
+        mouse_area(
+            container(
+                row![left.push(texts).width(Length::Fill), hint]
+                    .align_y(Alignment::Center)
+                    .spacing(t.spacing.x(2.0)),
+            )
+            .padding([t.spacing.x(1.25), t.spacing.x(2.5)])
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: selected.then_some(Background::Color(c.primary_tint)),
+                border: Border {
+                    radius: radius.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            }),
+        )
+        .on_press(Message::Palette(PaletteMsg::Pick(index)))
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::{Key, Location, Modifiers, key::Named};
+    use sshrust_core::{Host, HostAuth, HostStore, Snippet};
+    use tokio::sync::mpsc::unbounded_channel;
+
+    use super::*;
+    use crate::session::{Command, SessionEvent};
+    use crate::settings::Settings;
+
+    fn app() -> App {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sshrust-palette-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let mut store = HostStore::load(dir.join("hosts.toml")).unwrap();
+        for name in ["prod-api", "prod-db", "staging"] {
+            store.upsert(Host {
+                id: 0,
+                name: name.into(),
+                address: format!("{name}.example"),
+                port: 22,
+                user: "deploy".into(),
+                auth: HostAuth::Agent,
+                group: Some("Production".into()),
+                tags: Vec::new(),
+                fingerprint: None,
+                last_connected: None,
+                tunnels: Vec::new(),
+                jump: None,
+                import_jump: None,
+            });
+        }
+        store.upsert_snippet(Snippet {
+            id: 0,
+            name: "Espace disque".into(),
+            command: "df -h".into(),
+            run: true,
+        });
+        let mut app = App::with(None, Settings::default(), None);
+        app.store = Ok(store);
+        app
+    }
+
+    fn press(app: &mut App, key: Key, modifiers: Modifiers) {
+        let _ = app.key(&key, &key, Location::Standard, modifiers, None);
+    }
+
+    fn ctrl_k(app: &mut App, shift: bool) {
+        let mut modifiers = Modifiers::CTRL;
+        if shift {
+            modifiers |= Modifiers::SHIFT;
+        }
+        press(app, Key::Character("k".into()), modifiers);
+    }
+
+    fn query(app: &mut App, text: &str) {
+        let _ = app.update(Message::Palette(PaletteMsg::Query(text.into())));
+    }
+
+    fn titles(app: &App) -> Vec<String> {
+        app.palette_results().into_iter().map(|i| i.title).collect()
+    }
+
+    /// Ajoute une session de terminal connectée (id 7) et l'affiche.
+    fn with_session(app: &mut App) -> tokio::sync::mpsc::UnboundedReceiver<Command> {
+        let mut tab = crate::tab::tests::tab();
+        tab.id = 7;
+        tab.title = "prod-api".into();
+        let (sender, receiver) = unbounded_channel();
+        tab.on_session(SessionEvent::Ready(sender, None));
+        app.tabs.push(tab);
+        app.set_active(Some(7));
+        receiver
+    }
+
+    #[test]
+    fn ctrl_k_is_left_to_the_shell_in_a_terminal() {
+        let mut app = app();
+        ctrl_k(&mut app, false);
+        assert!(app.palette.is_some(), "hors terminal : Ctrl+K");
+        let _ = app.update(Message::ClosePalette);
+        let _ = with_session(&mut app);
+        ctrl_k(&mut app, false);
+        assert!(
+            app.palette.is_none(),
+            "dans un terminal, Ctrl+K reste au shell"
+        );
+        ctrl_k(&mut app, true);
+        assert!(app.palette.is_some(), "Ctrl+Maj+K partout");
+        press(&mut app, Key::Named(Named::Escape), Modifiers::empty());
+        assert!(app.palette.is_none());
+    }
+
+    #[test]
+    fn search_is_approximate_and_grouped() {
+        let mut app = app();
+        ctrl_k(&mut app, false);
+        query(&mut app, "prd");
+        let found = titles(&app);
+        assert_eq!(
+            &found[..2],
+            ["prod-api", "prod-db"],
+            "hôtes d'abord : {found:?}"
+        );
+        assert!(found.iter().any(|t| t == "Ouvrir le SFTP sur prod-api"));
+        query(&mut app, "reglages");
+        assert_eq!(titles(&app), ["Page Réglages"]);
+        query(&mut app, "zzz");
+        assert!(titles(&app).is_empty());
+    }
+
+    #[test]
+    fn tab_changes_the_filter() {
+        let mut app = app();
+        ctrl_k(&mut app, false);
+        press(&mut app, Key::Named(Named::Tab), Modifiers::empty());
+        assert_eq!(app.palette.as_ref().unwrap().filter, Filter::Hosts);
+        assert!(
+            app.palette_results()
+                .iter()
+                .all(|i| i.group == Filter::Hosts)
+        );
+        press(&mut app, Key::Named(Named::Tab), Modifiers::SHIFT);
+        assert_eq!(app.palette.as_ref().unwrap().filter, Filter::All);
+    }
+
+    #[test]
+    fn everything_opens_from_the_keyboard() {
+        let mut app = app();
+        ctrl_k(&mut app, false);
+        query(&mut app, "page");
+        // Pages : Hôtes, Terminal, SFTP, Tunnels… : on descend jusqu'à Tunnels.
+        for _ in 0..3 {
+            press(&mut app, Key::Named(Named::ArrowDown), Modifiers::empty());
+        }
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        assert!(app.palette.is_none());
+        assert_eq!(app.current_page(), Page::Tunnels);
+
+        ctrl_k(&mut app, false);
+        query(&mut app, "nouveau snippet");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        assert_eq!(app.current_page(), Page::Snippets);
+        assert!(app.snippets.draft.as_ref().is_some_and(|d| d.id == 0));
+    }
+
+    #[test]
+    fn a_snippet_goes_to_the_session_that_was_shown() {
+        let mut app = app();
+        let mut session = with_session(&mut app);
+        ctrl_k(&mut app, true);
+        query(&mut app, "disque");
+        let item = app.palette_results().into_iter().next().unwrap();
+        assert_eq!(item.hint, "Exécuter dans prod-api  ↵");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        let mut sent = Vec::new();
+        while let Ok(command) = session.try_recv() {
+            if let Command::Write(bytes) = command {
+                sent.push(bytes);
+            }
+        }
+        assert_eq!(sent, [b"df -h\r".to_vec()]);
+        assert_eq!(app.active, Some(7), "on reste dans la session");
+    }
+
+    #[test]
+    fn without_a_session_a_snippet_opens_in_its_page() {
+        let mut app = app();
+        ctrl_k(&mut app, false);
+        query(&mut app, "disque");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        assert_eq!(app.current_page(), Page::Snippets);
+        assert_eq!(app.snippets.draft.as_ref().map(|d| d.id), Some(1));
+    }
+}
