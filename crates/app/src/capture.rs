@@ -20,7 +20,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 13] = [
+pub const SCENES: [&str; 14] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -34,6 +34,7 @@ pub const SCENES: [&str; 13] = [
     "11-trousseau",
     "12-tunnels",
     "13-snippets",
+    "14-palette",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -444,6 +445,15 @@ impl App {
                 self.set_theme(ThemeChoice::Dark);
                 let _ = self.show_page(crate::app::Page::Snippets);
                 self.snippets.targets.insert(102);
+            }
+            "14-palette" => {
+                // Après la scène 13 : snippets et deuxième session existent déjà.
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                let _ = self.open_palette();
+                if let Some(palette) = &mut self.palette {
+                    palette.query = "web".into();
+                }
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}
