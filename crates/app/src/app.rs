@@ -117,6 +117,7 @@ pub enum Page {
     Sftp,
     Keychain,
     Tunnels,
+    Snippets,
     Settings,
 }
 
@@ -174,6 +175,8 @@ pub struct App {
     modifiers: keyboard::Modifiers,
     /// Tunnels : connexions dédiées par hôte, états, formulaire.
     pub(crate) tunnels: crate::tunnels::TunnelsState,
+    /// Page Snippets : recherche, snippet en cours d'édition, sessions cibles.
+    pub(crate) snippets: crate::snippets::SnippetsState,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
     tunnel_opening: HashSet<u64>,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
@@ -204,6 +207,7 @@ pub enum Message {
     /// Le navigateur n'a pas pu être lancé.
     LinkFailed(String),
     Tunnels(crate::tunnels::TunnelMsg),
+    Snippets(crate::snippets::SnippetMsg),
     Tick,
     // Accueil
     Search(String),
@@ -323,6 +327,7 @@ impl App {
             settings_path,
             modifiers: keyboard::Modifiers::default(),
             tunnels: Default::default(),
+            snippets: Default::default(),
             tunnel_opening: HashSet::new(),
             chain: None,
         }
@@ -391,7 +396,11 @@ impl App {
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
-            Page::Keychain | Page::Tunnels => {
+            Page::Keychain | Page::Tunnels | Page::Snippets => {
+                if page == Page::Snippets {
+                    let last = self.active.or(self.tabs.last().map(|t| t.id));
+                    self.snippets_opened(last.filter(|id| self.tabs.iter().any(|t| t.id == *id)));
+                }
                 self.active = None;
                 self.page = page;
                 return Task::none();
@@ -919,6 +928,7 @@ impl App {
             }
             Message::LinkFailed(why) => self.error(why),
             Message::Tunnels(message) => return self.tunnels_update(message),
+            Message::Snippets(message) => return self.snippets_update(message),
             Message::Key(keyboard::Event::KeyPressed {
                 key,
                 modified_key,
@@ -1344,6 +1354,13 @@ impl App {
             }
             return Task::none();
         }
+        // Page Snippets : la saisie va à l'éditeur ; Échap annule une confirmation d'envoi.
+        if self.current_page() == Page::Snippets {
+            if *key == Key::Named(Named::Escape) {
+                self.snippets.confirm = None;
+            }
+            return Task::none();
+        }
         let Some(id) = self.active else {
             return self.home_key(key);
         };
@@ -1493,6 +1510,7 @@ impl App {
             Page::Settings => self.settings_view(),
             Page::Keychain => self.keychain_view(),
             Page::Tunnels => self.tunnels_view(),
+            Page::Snippets => self.snippets_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -1869,6 +1887,11 @@ impl App {
             ),
             Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
             Page::Keychain => ui::caption(t, "Les secrets ne sont jamais affichés"),
+            Page::Snippets => ui::caption(
+                t,
+                "Un snippet est tapé tel quel, sans séquence de contrôle ; plusieurs sessions = \
+                 confirmation",
+            ),
             Page::Tunnels => {
                 let running = self
                     .tunnels

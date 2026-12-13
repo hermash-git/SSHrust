@@ -20,7 +20,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 12] = [
+pub const SCENES: [&str; 13] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -33,6 +33,7 @@ pub const SCENES: [&str; 12] = [
     "10-terminal-clair",
     "11-trousseau",
     "12-tunnels",
+    "13-snippets",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -397,6 +398,52 @@ impl App {
                 self.tunnels.selected = Some((3, 0));
                 self.set_theme(ThemeChoice::Dark);
                 let _ = self.show_page(crate::app::Page::Tunnels);
+            }
+            "13-snippets" => {
+                if let Ok(store) = &mut self.store {
+                    for (name, command) in [
+                        (
+                            "Redémarrer l'API",
+                            "sudo systemctl restart api\nsystemctl status api --no-pager",
+                        ),
+                        ("Logs en direct", "tail -f /var/log/app.log"),
+                        (
+                            "Mise à jour système",
+                            "sudo apt update && sudo apt upgrade -y",
+                        ),
+                        (
+                            "Démarrer la stack Docker",
+                            "cd /srv/app && docker compose up -d",
+                        ),
+                        ("Espace disque", "df -h && du -sh /var/* | sort -h"),
+                    ] {
+                        store.upsert_snippet(sshrust_core::Snippet {
+                            id: 0,
+                            name: name.into(),
+                            command: command.into(),
+                            run: true,
+                        });
+                    }
+                }
+                // Deuxième session ouverte, pour montrer le choix des cibles.
+                if let Some(first) = self.tabs.first() {
+                    let mut second = Tab::new(
+                        102,
+                        "web-02".into(),
+                        first.connection.clone(),
+                        SecretSlot::default(),
+                        self.demo_grid(),
+                        self.theme.terminal_palette(),
+                    );
+                    second.state = TabState::Connected {
+                        since: Instant::now(),
+                    };
+                    second.demo = true;
+                    self.tabs.push(second);
+                }
+                self.set_theme(ThemeChoice::Dark);
+                let _ = self.show_page(crate::app::Page::Snippets);
+                self.snippets.targets.insert(102);
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}

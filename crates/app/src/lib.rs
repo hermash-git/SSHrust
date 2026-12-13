@@ -14,6 +14,7 @@ pub mod settings;
 pub mod settings_view;
 pub mod sftp_session;
 pub mod sftp_tab;
+pub mod snippets;
 pub mod storage;
 pub mod tab;
 pub mod theme;

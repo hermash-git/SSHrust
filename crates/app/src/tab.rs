@@ -356,6 +356,15 @@ impl Tab {
         KeyOutcome::Handled
     }
 
+    /// Tape un snippet dans la session (`encode_snippet` : sans séquence de contrôle).
+    pub fn send_snippet(&mut self, command: &str, run: bool) {
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.send(Command::Write(sshrust_terminal::encode_snippet(
+            command, run,
+        )));
+    }
+
     pub fn paste(&mut self, text: &str) {
         let bytes = encode_paste(text, self.engine.input_mode().bracketed_paste);
         self.engine.scroll_to_bottom();
@@ -458,12 +467,12 @@ impl Tab {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     use sshrust_core::{CloseReason, HostAuth, HostKeyPolicy, Target};
 
-    fn tab() -> Tab {
+    pub(crate) fn tab() -> Tab {
         let connection = Connection {
             host_id: 1,
             target: Target {
