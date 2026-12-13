@@ -1,5 +1,6 @@
 # Paquets Linux, Windows et macOS. Lancement manuel (onglet Actions) ou tag `v*`,
-# qui publie aussi une release GitHub (brouillon) avec les fichiers.
+# qui publie aussi une release GitHub (brouillon) avec les fichiers et leurs signatures
+# minisign (secret MINISIGN_SECRET_KEY : clé SANS mot de passe, créée avec `minisign -G -W`).
 name: Paquets
 
 on:
@@ -53,6 +54,37 @@ jobs:
             dist/*.exe
             dist/*.dmg
           if-no-files-found: error
+
+  # Signe chaque paquet avec minisign : l'application refuse d'installer une mise à jour
+  # dont la signature ne correspond pas à la clé publique qu'elle contient.
+  sign:
+    needs: package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Signature minisign
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          test -n "$MINISIGN_SECRET_KEY" || { echo "::error::secret MINISIGN_SECRET_KEY absent"; exit 1; }
+          sudo apt-get update && sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
+          # Commentaire de confiance par défaut : « timestamp:… file:<nom> hashed » ;
+          # l'application exige que le nom signé soit celui du fichier téléchargé.
+          for f in dist/*.AppImage dist/*.deb dist/*.exe dist/*.dmg; do
+            minisign -S -s "$key" -m "$f" < /dev/null
+          done
+          rm -f "$key"
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sshrust-signatures
+          path: dist/*.minisig
+          if-no-files-found: error
       - name: Release (tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -63,3 +95,4 @@ jobs:
             dist/*.deb
             dist/*.exe
             dist/*.dmg
+            dist/*.minisig
