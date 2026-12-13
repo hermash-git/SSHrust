@@ -3,7 +3,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). v0.2 en cours : terminal avancé (étape 10), tunnels (étape 11), rebonds / ProxyJump (étape 12) et snippets / palette de commandes (étape 13) validés. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : v1 terminée (étapes 0 à 8), apparence alignée sur la maquette FigCraft (étape 9, validée). v0.2 en cours : terminal avancé (étape 10), tunnels (étape 11), rebonds / ProxyJump (étape 12) snippets / palette de commandes (étape 13) et sélection du terminal limitée au texte (étape 14) validés. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
