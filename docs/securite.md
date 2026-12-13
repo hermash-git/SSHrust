@@ -258,6 +258,16 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 - Écrasement : tout élément déjà présent à la destination est listé dans une confirmation unique ; un dossier existant est complété (ses fichiers de même nom remplacés).
 - Un fichier interrompu reste traité comme avant (`.part` supprimé en local, fichier partiel supprimé sur le serveur) ; les fichiers déjà copiés du lot sont gardés.
 
+## Mises à jour (16)
+
+- Seule source : `api.github.com/repos/hermash-git/SSHrust/releases/latest` en HTTPS (rustls, racines Mozilla intégrées) ; brouillons et préversions jamais proposés ; une version n'est proposée que si elle est PLUS RÉCENTE (pas de retour en arrière).
+- Un paquet n'est proposé que s'il a une signature `.minisig` publiée à côté. Le paquet est téléchargé EN MÉMOIRE (512 Mo au plus) et rien n'est écrit sur le disque avant la vérification minisign (`minisign-verify`, Ed25519 préhaché, sans cryptographie maison) avec la clé publique INTÉGRÉE à l'application.
+- Le commentaire de confiance (signé) doit contenir `file:<nom du fichier téléchargé>` : un ancien paquet bien signé ne peut pas être resservi sous le nom d'une nouvelle version.
+- Installation : AppImage remplacée par fichier temporaire + renommage (jamais à moitié écrite) ; installateur Windows lancé puis fermeture ; DMG ouvert (l'utilisateur glisse l'app) ; `.deb` enregistré avec la commande `sudo apt install …` (aucune élévation de droits par l'application).
+- Clé privée : secret GitHub `MINISIGN_SECRET_KEY` utilisé seulement par le job `sign` du workflow (fichier temporaire 0600 supprimé après usage) ; elle ne passe jamais par Claude. TANT QUE la clé de l'utilisateur n'est pas intégrée, l'application contient une clé de TEST jetable : aucun vrai paquet ne passe la vérification.
+- Vie privée : une requête par jour au plus, désactivable (Réglages › Mises à jour) ; seul l'en-tête `User-Agent: SSHRUST/<version>` est envoyé.
+- Limite : la v0.1.0 ne connaît pas les mises à jour ; il faut installer la v0.2.0 à la main une fois.
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
