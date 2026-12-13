@@ -21,9 +21,9 @@ const LATEST_URL: &str = "https://api.github.com/repos/hermash-git/SSHrust/relea
 
 /// Clé publique minisign des paquets publiés. Seul un paquet signé par la clé privée
 /// correspondante (secret du dépôt GitHub) est installé.
-/// TEMPORAIRE : clé de test jetable tant que l'utilisateur n'a pas fourni la sienne ; avec
-/// elle, aucun vrai paquet ne passe la vérification (donc aucune installation possible).
-pub const PUBLIC_KEY: &str = "RWT9ZZcJeb2GobDz6ha/0JoWSo9HfJaK8yF4RtozWy9/0vnxMuemM4Lb";
+/// Clé du projet (identifiant A1801DA882CBF805), créée par l'utilisateur avec minisign 2.0.1
+/// en Ed25519 (`-E`) : la clé privée ne quitte jamais son poste et le secret GitHub.
+pub const PUBLIC_KEY: &str = "RWQF+MuCqB2AoepLchzZDtvgPotdVU23j16blG9DBiaMIAQRRyZCW+a+";
 
 /// Une vérification automatique au plus par période.
 pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 3600);
@@ -435,6 +435,8 @@ wSH4fBnA9Krne5KW+cj11zp7r4tSfvmfHnSeK5LssGwdRk5AF76AeNkVe5Zj52UayGQ5bY3SOQ0aOANK
     #[test]
     fn the_embedded_key_is_readable() {
         assert!(PublicKey::from_base64(PUBLIC_KEY).is_ok());
+        // La clé de test des vecteurs ci-dessous ne doit jamais être celle du projet.
+        assert_ne!(PUBLIC_KEY, KEY);
     }
 
     #[test]
