@@ -419,10 +419,26 @@ impl Engine {
     }
 
     /// Texte sélectionné (historique compris), `None` si rien n'est sélectionné.
+    /// Les espaces en fin de ligne (remplissage d'une application plein écran) ne sont pas copiés.
     pub fn selection_text(&self) -> Option<String> {
         self.term
             .selection_to_string()
+            .map(|text| trim_line_ends(&text))
             .filter(|text| !text.is_empty())
+    }
+
+    /// Nombre de colonnes occupées par du texte sur la ligne `line` de la grille : la sélection
+    /// n'est pas dessinée au-delà (zone vide). Une ligne repliée sur la suivante est pleine.
+    fn text_end(&self, line: Line) -> usize {
+        let row = &self.term.grid()[line];
+        let cols = self.term.columns();
+        if row[Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
+            return cols;
+        }
+        (0..cols)
+            .rev()
+            .find(|&col| !matches!(row[Column(col)].c, ' ' | '\t' | '\0'))
+            .map_or(0, |col| col + 1)
     }
 
     /// Convertit une cellule de la vue en point de la grille (qui tient compte du défilement).
@@ -455,6 +471,13 @@ impl Engine {
             selected: false,
         };
         let selection = content.selection;
+        // Fin du texte de chaque ligne visible, calculée seulement s'il y a une sélection.
+        let text_ends: Vec<usize> = match selection {
+            Some(_) => (0..rows)
+                .map(|row| self.text_end(Line(row as i32 - offset as i32)))
+                .collect(),
+            None => Vec::new(),
+        };
         let mut cells = vec![blank; cols * rows];
         let hovered = self.hovered.as_ref().map(|(start, end, _)| (start, end));
         let first_line = Line(-(offset as i32));
@@ -501,7 +524,8 @@ impl Engine {
                 Some(false) => bg = self.palette.search_match,
                 None => {}
             }
-            let selected = selection.is_some_and(|range| range.contains(indexed.point));
+            let selected = selection.is_some_and(|range| range.contains(indexed.point))
+                && col < text_ends[row as usize];
             if selected {
                 bg = self.palette.selection;
             }
@@ -617,6 +641,14 @@ fn mouse_protocol(mode: TermMode) -> crate::mouse::MouseProtocol {
         MouseEncoding::X10
     };
     crate::mouse::MouseProtocol { tracking, encoding }
+}
+
+/// Retire les espaces et tabulations en fin de chaque ligne d'un texte copié.
+fn trim_line_ends(text: &str) -> String {
+    text.split('\n')
+        .map(|line| line.trim_end_matches([' ', '\t']))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -799,6 +831,40 @@ mod tests {
         e.clear_selection();
         assert_eq!(e.selection_text(), None);
         assert!(!e.snapshot().row(0)[6].selected);
+    }
+
+    #[test]
+    fn selection_stops_where_the_text_ends() {
+        // « ab » puis une ligne vide puis « cd » : glisser de (0,0) à (2,5).
+        let mut e = engine(b"ab\r\n\r\ncd");
+        e.start_selection(0, 0, false, SelectionKind::Simple);
+        e.update_selection(2, 5, true);
+        let s = e.snapshot();
+        assert!(s.row(0)[1].selected);
+        assert!(!s.row(0)[2].selected && !s.row(0)[10].selected);
+        assert!(!s.row(1)[0].selected, "ligne vide : rien de surligné");
+        assert!(s.row(2)[1].selected && !s.row(2)[2].selected);
+        assert_eq!(e.selection_text().as_deref(), Some("ab\n\ncd"));
+        // Une sélection entièrement dans le vide ne surligne rien.
+        e.start_selection(0, 5, false, SelectionKind::Simple);
+        e.update_selection(0, 9, true);
+        assert!(e.snapshot().row(0).iter().all(|cell| !cell.selected));
+        // Les espaces au milieu du texte restent sélectionnés.
+        let mut e = engine(b"a    b");
+        e.start_selection(0, 0, false, SelectionKind::Line);
+        assert!(e.snapshot().row(0)[3].selected);
+    }
+
+    #[test]
+    fn trailing_spaces_are_not_copied() {
+        // Espaces écrits sur fond coloré (comme une application plein écran) : alacritty les
+        // garde, la copie les retire ; une ligne repliée reste pleine.
+        let mut e = engine(b"\x1b[44mtitre     \x1b[0m\r\nsuite");
+        e.start_selection(0, 0, false, SelectionKind::Simple);
+        e.update_selection(1, 4, true);
+        assert_eq!(e.selection_text().as_deref(), Some("titre\nsuite"));
+        assert!(!e.snapshot().row(0)[7].selected);
+        assert_eq!(trim_line_ends("a \t\nb  \n"), "a\nb\n");
     }
 
     #[test]
