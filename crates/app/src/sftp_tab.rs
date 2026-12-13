@@ -577,26 +577,24 @@ impl SftpTab {
             } else {
                 String::new()
             };
+            // Plusieurs fichiers : le fichier en cours suit le nom du lot.
+            let name = if count > 1 {
+                format!("{} · fichier {index}/{count} : {current}", transfer.name)
+            } else {
+                transfer.name.clone()
+            };
             rows = rows.push(transfer_row(
                 t,
                 transfer.direction,
-                &transfer.name,
+                name,
                 &transfer.destination,
                 ratio,
                 c.primary,
-                if count > 1 {
-                    format!(
-                        "{:.0} % · {}/s{eta} · fichier {index}/{count} : {current}",
-                        ratio * 100.0,
-                        human_size(speed as u64)
-                    )
-                } else {
-                    format!(
-                        "{:.0} % · {}/s{eta}",
-                        ratio * 100.0,
-                        human_size(speed as u64)
-                    )
-                },
+                format!(
+                    "{:.0} % · {}/s{eta}",
+                    ratio * 100.0,
+                    human_size(speed as u64)
+                ),
                 c.text_muted,
             ));
         }
@@ -613,7 +611,7 @@ impl SftpTab {
             rows = rows.push(transfer_row(
                 t,
                 finished.direction,
-                &finished.name,
+                finished.name.clone(),
                 &finished.destination,
                 ratio,
                 bar,
@@ -649,7 +647,7 @@ const TRANSFERS_HEIGHT: f32 = 220.0;
 fn transfer_row<'a>(
     t: &'a Theme,
     direction: Direction,
-    name: &'a str,
+    name: String,
     destination: &'a str,
     ratio: f32,
     bar: iced::Color,
