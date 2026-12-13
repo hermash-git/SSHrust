@@ -251,6 +251,13 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
   d'hôte distinctes) ; secrets des sauts copiés le temps de la lecture de clé du saut
   suivant (`Zeroizing`, effacés ensuite).
 
+## SFTP : plusieurs éléments et dossiers (15)
+
+- Un nom reçu du serveur n'est jamais utilisé en local s'il pourrait sortir du dossier choisi : `is_safe_name` refuse le vide, `.`, `..`, `/`, `\\`, le caractère nul (et `:` sous Windows). L'élément est ignoré et compté (« N ignorés ») au lieu d'être écrit.
+- À l'intérieur d'un dossier transféré, les liens symboliques et fichiers spéciaux ne sont jamais suivis (ni en local, ni sur le serveur) : pas de copie hors de l'arborescence ni de boucle. Profondeur limitée à 32 niveaux. Seuls les éléments choisis à la main sont suivis s'ils sont des liens (comme avant).
+- Écrasement : tout élément déjà présent à la destination est listé dans une confirmation unique ; un dossier existant est complété (ses fichiers de même nom remplacés).
+- Un fichier interrompu reste traité comme avant (`.part` supprimé en local, fichier partiel supprimé sur le serveur) ; les fichiers déjà copiés du lot sont gardés.
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage
