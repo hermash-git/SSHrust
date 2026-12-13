@@ -949,8 +949,8 @@ mod tests {
             t.remote.names()
         };
         assert_eq!(click(&mut t, "b", NONE), ["b"]);
-        assert_eq!(click(&mut t, "d", keyboard::Modifiers::CTRL), ["b", "d"]);
-        assert_eq!(click(&mut t, "b", keyboard::Modifiers::CTRL), ["d"]);
+        assert_eq!(click(&mut t, "d", keyboard::Modifiers::COMMAND), ["b", "d"]);
+        assert_eq!(click(&mut t, "b", keyboard::Modifiers::COMMAND), ["d"]);
         // Maj+clic : plage depuis le dernier clic (« b »), dans l'ordre affiché.
         assert_eq!(click(&mut t, "a", keyboard::Modifiers::SHIFT), ["a", "b"]);
         assert_eq!(click(&mut t, "c", NONE), ["c"]);
@@ -973,7 +973,7 @@ mod tests {
         t.update(SftpMsg::Select(Side::Local, "dossier".into()), NONE);
         t.update(
             SftpMsg::Select(Side::Local, "local.txt".into()),
-            keyboard::Modifiers::CTRL,
+            keyboard::Modifiers::COMMAND,
         );
         assert_eq!(t.local.selection_label(), "2 éléments dont 1 dossier · 3 o");
         t.remote.path = "/srv".into();
