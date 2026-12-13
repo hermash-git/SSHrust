@@ -79,8 +79,10 @@ pub enum Modal {
     ConfirmOverwrite {
         tab: TabId,
         direction: Direction,
-        local: PathBuf,
-        remote: String,
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
+        conflicts: Vec<String>,
     },
     /// Première connexion : confirmer la clé d'hôte (écran 4 de la spécification).
     HostKeyUnknown {
@@ -1025,8 +1027,9 @@ impl App {
                 }
             }
             Message::Sftp(id, message) => {
+                let modifiers = self.modifiers;
                 if let Some(tab) = self.sftp_tab_mut(id) {
-                    let action = tab.update(message);
+                    let action = tab.update(message, modifiers);
                     self.sftp_action(id, action);
                 }
             }
@@ -1034,12 +1037,14 @@ impl App {
                 if let Some(Modal::ConfirmOverwrite {
                     tab,
                     direction,
-                    local,
-                    remote,
+                    local_dir,
+                    remote_dir,
+                    names,
+                    ..
                 }) = self.modal.take()
                     && let Some(tab) = self.sftp_tab_mut(tab)
                 {
-                    tab.start_transfer(direction, local, remote, true);
+                    tab.start_transfer(direction, local_dir, remote_dir, names, true);
                 }
             }
             Message::HostMenu(id) => {
@@ -1490,15 +1495,19 @@ impl App {
     fn sftp_action(&mut self, tab: TabId, action: SftpAction) {
         if let SftpAction::ConfirmOverwrite {
             direction,
-            local,
-            remote,
+            local_dir,
+            remote_dir,
+            names,
+            conflicts,
         } = action
         {
             self.modal = Some(Modal::ConfirmOverwrite {
                 tab,
                 direction,
-                local,
-                remote,
+                local_dir,
+                remote_dir,
+                names,
+                conflicts,
             });
         }
     }

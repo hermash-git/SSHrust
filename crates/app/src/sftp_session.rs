@@ -11,7 +11,8 @@ use std::time::Duration;
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::{CancelFlag, Entry, Progress};
+use sshrust_core::sftp::{existing_local, plan_upload};
+use sshrust_core::{BatchProgress, BatchSummary, CancelFlag, Entry};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::session::{self, Connection, SecretSlot, TabId};
@@ -27,11 +28,13 @@ pub enum Direction {
 #[derive(Debug)]
 pub enum SftpCommand {
     List(String),
+    /// Transfère les éléments `names` (fichiers ou dossiers) entre les deux dossiers.
     Transfer {
         direction: Direction,
-        local: PathBuf,
-        remote: String,
-        /// Écraser la destination distante si elle existe (après confirmation).
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
+        /// Remplacer ce qui existe déjà à la destination (après confirmation).
         overwrite: bool,
         cancel: CancelFlag,
     },
@@ -49,13 +52,16 @@ pub enum SftpEvent {
         path: String,
         result: Result<Vec<Entry>, String>,
     },
-    Progress(Progress),
-    /// La destination distante existe : demander confirmation avant d'écraser.
+    Progress(BatchProgress),
+    /// Des éléments existent déjà à la destination (`conflicts`) : demander confirmation.
     NeedsOverwrite {
-        local: PathBuf,
-        remote: String,
+        direction: Direction,
+        local_dir: PathBuf,
+        remote_dir: String,
+        names: Vec<String>,
+        conflicts: Vec<String>,
     },
-    TransferDone(Result<u64, String>),
+    TransferDone(Result<BatchSummary, String>),
     Failed {
         message: String,
         retryable: bool,
@@ -87,7 +93,8 @@ fn stream(
     })
 }
 
-type TransferFuture<'a> = Pin<Box<dyn Future<Output = sshrust_core::Result<u64>> + Send + 'a>>;
+type TransferFuture<'a> =
+    Pin<Box<dyn Future<Output = sshrust_core::Result<BatchSummary>> + Send + 'a>>;
 
 // `sshrust_core::Error` dépasse 128 octets sous Windows (types réseau plus gros) : une seule
 // erreur par session, en fin de connexion, donc aucun coût mesurable à ne pas l'encapsuler.
@@ -124,7 +131,7 @@ async fn run(
         .await;
 
     // Progression écrite par le transfert, relue par une horloge (~10 fois par seconde).
-    let progress = Arc::new(Mutex::new(None::<Progress>));
+    let progress = Arc::new(Mutex::new(None::<BatchProgress>));
     let mut tick = tokio::time::interval(Duration::from_millis(100));
     let mut transfer: Option<TransferFuture<'_>> = None;
 
@@ -142,31 +149,59 @@ async fn run(
                     };
                     let _ = output.send((id, event)).await;
                 }
-                Some(SftpCommand::Transfer { direction, local, remote, overwrite, cancel }) => {
+                Some(SftpCommand::Transfer {
+                    direction,
+                    local_dir,
+                    remote_dir,
+                    names,
+                    overwrite,
+                    cancel,
+                }) => {
                     if transfer.is_some() {
                         continue;
                     }
-                    if direction == Direction::Upload
-                        && !overwrite
-                        && sftp.exists(&remote).await.unwrap_or(false)
-                    {
-                        let _ = output
-                            .send((id, SftpEvent::NeedsOverwrite { local, remote }))
-                            .await;
-                        continue;
+                    if !overwrite {
+                        let conflicts = match direction {
+                            Direction::Upload => {
+                                sftp.existing(&remote_dir, &names).await.unwrap_or_default()
+                            }
+                            Direction::Download => existing_local(&local_dir, &names),
+                        };
+                        if !conflicts.is_empty() {
+                            let event = SftpEvent::NeedsOverwrite {
+                                direction,
+                                local_dir,
+                                remote_dir,
+                                names,
+                                conflicts,
+                            };
+                            let _ = output.send((id, event)).await;
+                            continue;
+                        }
                     }
                     let sink = progress.clone();
                     let sftp = &sftp;
                     transfer = Some(Box::pin(async move {
-                        let mut report = move |p: Progress| {
+                        let mut report = move |p: BatchProgress| {
                             if let Ok(mut slot) = sink.lock() {
                                 *slot = Some(p);
                             }
                         };
                         match direction {
-                            Direction::Upload => sftp.upload(&local, &remote, &mut report, &cancel).await,
+                            Direction::Upload => {
+                                // Parcours du disque local hors des fils de l'exécuteur.
+                                let (dir, list, remote) = (local_dir, names, remote_dir);
+                                let plan = tokio::task::spawn_blocking(move || {
+                                    plan_upload(&dir, &list, &remote)
+                                })
+                                .await
+                                .map_err(|e| sshrust_core::Error::Sftp(e.to_string()))??;
+                                sftp.upload_plan(&plan, &mut report, &cancel).await
+                            }
                             Direction::Download => {
-                                sftp.download(&remote, &local, &mut report, &cancel).await
+                                let plan =
+                                    sftp.plan_download(&remote_dir, &names, &local_dir).await?;
+                                sftp.download_plan(&plan, &mut report, &cancel).await
                             }
                         }
                     }));

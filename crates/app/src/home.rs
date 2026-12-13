@@ -612,19 +612,42 @@ impl App {
             }
             Modal::ConfirmOverwrite {
                 direction,
-                local,
-                remote,
+                local_dir,
+                remote_dir,
+                conflicts,
                 ..
             } => {
-                let target = match direction {
-                    Direction::Upload => format!("le fichier distant {remote}"),
-                    Direction::Download => format!("le fichier local {}", local.display()),
+                let place = match direction {
+                    Direction::Upload => format!("sur le serveur ({remote_dir})"),
+                    Direction::Download => format!("sur cet ordinateur ({})", local_dir.display()),
+                };
+                let (title, body) = match conflicts.as_slice() {
+                    [one] => (
+                        "Remplacer l'élément ?".to_owned(),
+                        format!(
+                            "« {one} » existe déjà {place}. Un fichier sera remplacé ; \
+                             un dossier sera complété (ses fichiers de même nom remplacés)."
+                        ),
+                    ),
+                    many => {
+                        let mut list: Vec<String> =
+                            many.iter().take(5).map(|n| format!("« {n} »")).collect();
+                        if many.len() > 5 {
+                            list.push(format!("et {} autres", many.len() - 5));
+                        }
+                        (
+                            format!("Remplacer {} éléments ?", many.len()),
+                            format!(
+                                "{} existent déjà {place}. Les fichiers seront remplacés ; \
+                                 les dossiers complétés.",
+                                list.join(", ")
+                            ),
+                        )
+                    }
                 };
                 column![
-                    text("Remplacer le fichier ?").size(t.text.h4).color(c.text),
-                    text(format!("{target} existe déjà. Il sera remplacé."))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(title).size(t.text.h4).color(c.text),
+                    text(body).size(t.text.md).color(c.text_muted),
                     row![
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),

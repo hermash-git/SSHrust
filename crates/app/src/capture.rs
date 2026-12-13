@@ -225,7 +225,8 @@ impl App {
             entry("deploy.sh", EntryKind::File, 2_316, 2 * 86_400),
             entry("notes.md", EntryKind::File, 4_120, 5 * 86_400),
         ];
-        sftp.local.selected = Some("app-1.4.2.tar.gz".into());
+        // Sélection multiple : une archive et un dossier entier.
+        sftp.local.selected = ["app-1.4.2.tar.gz".to_owned(), "assets".to_owned()].into();
         sftp.remote.path = "/home/deploy/releases".into();
         sftp.remote.path_input = sftp.remote.path.clone();
         sftp.remote.entries = vec![
@@ -236,14 +237,18 @@ impl App {
         ];
         sftp.start_transfer(
             crate::sftp_session::Direction::Upload,
-            "/home/demo/Projets/app/app-1.4.2.tar.gz".into(),
-            "/home/deploy/releases/app-1.4.2.tar.gz".into(),
+            "/home/demo/Projets/app".into(),
+            "/home/deploy/releases".into(),
+            vec!["app-1.4.2.tar.gz".into(), "assets".into()],
             false,
         );
         if let Some(transfer) = &mut sftp.transfer {
-            transfer.progress = sshrust_core::Progress {
+            transfer.progress = sshrust_core::BatchProgress {
                 done: 31_000_000,
-                total: 48_234_000,
+                total: 52_400_000,
+                index: 1,
+                count: 14,
+                current: "app-1.4.2.tar.gz".into(),
             };
             transfer.started = Instant::now() - Duration::from_millis(1_400);
         }
@@ -254,13 +259,21 @@ impl App {
                 direction: Direction::Upload,
                 name: "deploy.sh".into(),
                 destination: "/home/deploy/releases".into(),
-                result: Ok(2_316),
+                result: Ok(sshrust_core::BatchSummary {
+                    files: 1,
+                    bytes: 2_316,
+                    ..Default::default()
+                }),
             },
             Finished {
                 direction: Direction::Download,
                 name: "CHANGELOG.md".into(),
                 destination: "/home/demo/Projets/app".into(),
-                result: Ok(9_870),
+                result: Ok(sshrust_core::BatchSummary {
+                    files: 1,
+                    bytes: 9_870,
+                    ..Default::default()
+                }),
             },
         ];
         app.sftp_tabs.push(sftp);
