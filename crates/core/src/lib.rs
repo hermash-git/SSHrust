@@ -19,7 +19,9 @@ pub use session::{
     Algorithms, Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL,
     KEEPALIVE_MAX, Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
 };
-pub use sftp::{CancelFlag, Entry, EntryKind, Progress, Sftp};
+pub use sftp::{
+    BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,
+};
 pub use shell::{CloseReason, Shell, ShellEvent};
 pub use tunnel::{Tunnel, TunnelKind, TunnelSpec, TunnelStats};
 pub use zeroize::Zeroizing;
