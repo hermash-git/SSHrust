@@ -23,6 +23,9 @@ rfd.workspace = true
 fontdb.workspace = true
 png.workspace = true
 webbrowser.workspace = true
+ureq.workspace = true
+minisign-verify.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 ttf-parser.workspace = true

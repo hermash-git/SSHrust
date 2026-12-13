@@ -23,3 +23,5 @@ pub mod theme;
 pub mod tunnel_session;
 pub mod tunnels;
 pub mod ui;
+pub mod update;
+pub mod update_view;
