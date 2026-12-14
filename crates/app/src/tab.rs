@@ -10,6 +10,7 @@ use sshrust_terminal::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session::{Command, Connection, SecretSlot, SessionEvent, TabId};
+use crate::t;
 use crate::ui::Status;
 
 /// État de la connexion d'un onglet.
@@ -178,7 +179,7 @@ impl Tab {
             SessionEvent::Ready(commands, algorithms) => {
                 self.algorithms = algorithms;
                 if self.reconnecting {
-                    self.notice("reconnecté");
+                    self.notice(&t!("tab-reconnected"));
                 }
                 self.reconnecting = false;
                 self.attempts = 0;
@@ -205,12 +206,12 @@ impl Tab {
                     self.notice(&why);
                     self.state = TabState::Lost(why);
                 } else {
-                    self.notice(&format!("session terminée, code de sortie : {code:?}"));
+                    self.notice(&t!("tab-exited", code = format!("{code:?}")));
                     self.state = TabState::Exited(code);
                 }
             }
             SessionEvent::Failed { message, .. } => {
-                self.notice(&format!("erreur : {message}"));
+                self.notice(&t!("tab-error", error = message.as_str()));
                 self.state = TabState::Failed(message);
                 self.commands = None;
             }
@@ -269,7 +270,7 @@ impl Tab {
         // nouvelle tâche de session.
         self.secret = secret;
         self.engine
-            .feed(b"\r\n\x1b[0m\xe2\x94\x80\xe2\x94\x80 reconnexion \xe2\x94\x80\xe2\x94\x80\r\n");
+            .feed(format!("\r\n\x1b[0m── {} ──\r\n", t!("tab-reconnecting")).as_bytes());
         self.refresh();
     }
 

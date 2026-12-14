@@ -25,7 +25,7 @@ use crate::sftp_tab::{SftpAction, SftpMsg, SftpState, SftpTab};
 use crate::storage::{self, Paths};
 use crate::tab::{KeyOutcome, Tab, TabState};
 use crate::theme::Theme;
-use crate::{fonts, ui};
+use crate::{fonts, t, ui};
 
 /// Taille initiale de la fenêtre.
 pub const WINDOW: Size = Size::new(1440.0, 900.0);
@@ -292,9 +292,7 @@ impl App {
         let metrics = fonts::terminal_metrics(f32::from(settings.terminal_font_size));
         let store = match &paths {
             Some(paths) => HostStore::load(&paths.hosts_file).map_err(|e| e.to_string()),
-            None => {
-                Err("dossier personnel introuvable : impossible d'enregistrer les hôtes".into())
-            }
+            None => Err(t!("app-no-home")),
         };
         // Coffre existant : écran de verrouillage dès le démarrage (contournable à ce stade).
         let (vault, lock_screen) = match &paths {
@@ -478,7 +476,7 @@ impl App {
         if let Some(chain) = &self.chain
             && self.chain_pending(chain.target)
         {
-            self.info("Une connexion par rebond est déjà en cours.");
+            self.info(t!("app-jump-in-progress"));
             return Task::none();
         }
         // Lecture de la clé d'hôte AVANT tout : elle est vérifiée (et au besoin confirmée)
@@ -531,10 +529,8 @@ impl App {
                     ),
                     removal: if read_only {
                         format!(
-                            "L'ancienne clé est dans {} : SSHRUST ne modifie pas ce fichier. \
-                             La nouvelle clé sera enregistrée dans SSHRUST et fera foi pour cet \
-                             hôte. Pour nettoyer aussi OpenSSH :\n{}",
-                            file.display(),
+                            "{}\n{}",
+                            t!("app-old-key-read-only", file = file.display().to_string()),
                             known_hosts::removal_command(&host.address, host.port, &file)
                         )
                     } else {
@@ -561,12 +557,10 @@ impl App {
                     key_type: known_hosts::key_type(&key),
                     recorded: (
                         host.fingerprint.clone().unwrap_or_default(),
-                        "approuvée avant la mise à jour".into(),
+                        t!("app-approved-before-update"),
                     ),
                     fingerprint,
-                    removal: "L'empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) \
-                              est différente."
-                        .into(),
+                    removal: t!("app-legacy-fingerprint-differs"),
                     replacement: key,
                     confirm: String::new(),
                 });
@@ -615,11 +609,7 @@ impl App {
         match known.check(&host.address, host.port, &key) {
             Ok(HostKeyStatus::Known) => self.continue_connect(host_id),
             Ok(_) => {
-                self.error(format!(
-                    "« {} » : la nouvelle clé n'a pas pu être enregistrée ; connexion \
-                     toujours bloquée.",
-                    host.name
-                ));
+                self.error(t!("app-new-key-not-saved", name = host.name.as_str()));
                 Task::none()
             }
             Err(e) => {
@@ -1085,7 +1075,7 @@ impl App {
                 if let Some(copy) = copy {
                     self.selected = Some(copy);
                     match self.save_store() {
-                        Ok(()) => self.info("Hôte dupliqué."),
+                        Ok(()) => self.info(t!("app-host-duplicated")),
                         Err(e) => self.error(e),
                     }
                 }
@@ -1227,8 +1217,7 @@ impl App {
                     .is_some_and(|jump| store.would_loop(host.id, jump))
                 {
                     if let Some(form) = &mut self.form {
-                        form.save_error =
-                            Some("Ce rebond passe déjà par cet hôte (boucle).".into());
+                        form.save_error = Some(t!("app-jump-loop"));
                     }
                     return Task::none();
                 }
@@ -1238,7 +1227,7 @@ impl App {
                     Ok(()) => {
                         self.form = None;
                         self.selected = Some(id);
-                        self.info(format!("« {name} » enregistré."));
+                        self.info(t!("app-host-saved", name = name.as_str()));
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
@@ -1277,9 +1266,9 @@ impl App {
         };
         // Cas courant (pas de configuration SSH) : un message clair, pas une erreur système.
         if !paths.ssh_config.is_file() {
-            return self.info(format!(
-                "Aucun fichier {} : rien à importer.",
-                paths.ssh_config.display()
+            return self.info(t!(
+                "app-import-no-file",
+                file = paths.ssh_config.display().to_string()
             ));
         }
         let hosts = match sshrust_core::import_ssh_config(
@@ -1300,15 +1289,17 @@ impl App {
             String::new()
         } else {
             format!(
-                " ProxyJump non repris (à régler dans le formulaire) : {}.",
-                report.unresolved_jumps.join(", ")
+                " {}",
+                t!(
+                    "app-import-unresolved-jumps",
+                    hosts = report.unresolved_jumps.join(", ")
+                )
             )
         };
         match self.save_store() {
             Ok(()) => self.info(format!(
-                "{} hôte(s) importé(s) depuis ~/.ssh/config ({found} trouvé(s)). \
-                 Testez la connexion de chacun pour approuver son empreinte.{jumps}",
-                report.added
+                "{}{jumps}",
+                t!("app-imported", added = report.added, found = found)
             )),
             Err(e) => self.error(e),
         }
@@ -1361,7 +1352,7 @@ impl App {
             if self.can_lock() {
                 return self.lock();
             }
-            self.error("Créez d'abord un trousseau (barre latérale) pour pouvoir verrouiller.");
+            self.error(t!("app-lock-needs-vault"));
             return Task::none();
         }
         if ctrl_shift && is("t") {
@@ -1638,20 +1629,14 @@ impl App {
     fn no_tab_view(&self, kind: TabKind) -> Element<'_, Message> {
         let t = &self.theme;
         let (title, body) = match kind {
-            TabKind::Terminal => (
-                "Aucune session ouverte",
-                "Choisissez un hôte et ouvrez un terminal (double-clic ou Entrée).",
-            ),
-            TabKind::Sftp => (
-                "Aucun transfert de fichiers ouvert",
-                "Ouvrez SFTP depuis la carte d'un hôte ou depuis une session.",
-            ),
+            TabKind::Terminal => (t!("app-no-session"), t!("app-no-session-hint")),
+            TabKind::Sftp => (t!("app-no-sftp"), t!("app-no-sftp-hint")),
         };
         ui::empty_state(
             t,
             title,
             body,
-            ui::primary_button(t, "Voir les hôtes", Some(Message::ShowHome)),
+            ui::primary_button(t, t!("app-see-hosts"), Some(Message::ShowHome)),
         )
     }
 
@@ -1692,7 +1677,7 @@ impl App {
         let s = bar.status;
         let count = match (s.current, s.total) {
             _ if bar.text.is_empty() => String::new(),
-            (_, 0) => "Aucun résultat".to_owned(),
+            (_, 0) => t!("home-no-result"),
             (Some(n), total) => format!("{n} / {total}{}", if s.truncated { "+" } else { "" }),
             (None, total) => format!("{total}{}", if s.truncated { "+" } else { "" }),
         };
@@ -1702,7 +1687,7 @@ impl App {
             row![
                 container(ui::submit_field(
                     t,
-                    "Rechercher dans l'historique",
+                    &t!("app-search-history"),
                     &bar.text,
                     SEARCH_INPUT,
                     move |text| Message::SearchInput(id, text),
@@ -1750,12 +1735,20 @@ impl App {
             (_, Some(uptime)) => {
                 format!("{} · {}", tab.connection.label(), format_duration(uptime))
             }
-            (TabState::Connecting, _) => format!("{} · connexion…", tab.connection.label()),
-            (TabState::Exited(code), _) => {
-                format!("{} · terminée ({code:?})", tab.connection.label())
+            (TabState::Connecting, _) => {
+                format!("{} · {}", tab.connection.label(), t!("sftp-connecting"))
             }
-            (TabState::Lost(_), _) => format!("{} · connexion perdue", tab.connection.label()),
-            (TabState::Failed(_), _) => format!("{} · erreur", tab.connection.label()),
+            (TabState::Exited(code), _) => format!(
+                "{} · {}",
+                tab.connection.label(),
+                t!("app-session-ended", code = format!("{code:?}"))
+            ),
+            (TabState::Lost(_), _) => {
+                format!("{} · {}", tab.connection.label(), t!("app-session-lost"))
+            }
+            (TabState::Failed(_), _) => {
+                format!("{} · {}", tab.connection.label(), t!("app-session-error"))
+            }
             _ => tab.connection.label(),
         };
         let sftp = Message::OpenSftp(tab.connection.host_id);
@@ -1768,7 +1761,7 @@ impl App {
                     .color(c.text),
                 ui::caption(t, detail),
                 iced::widget::Space::new().width(Length::Fill),
-                ui::link_button(t, "Ouvrir SFTP", Some(sftp)),
+                ui::link_button(t, t!("menu-open-sftp"), Some(sftp)),
             ]
             .spacing(t.spacing.x(1.25))
             .align_y(Alignment::Center),
@@ -1804,7 +1797,7 @@ impl App {
                 ui::status_dot(t, ui::Status::Error),
                 container(
                     iced::widget::column![
-                        iced::widget::text("Connexion SFTP impossible")
+                        iced::widget::text(t!("app-sftp-failed"))
                             .size(t.text.base)
                             .color(c.text),
                         iced::widget::text(why.as_str())
@@ -1814,8 +1807,8 @@ impl App {
                     .spacing(t.spacing.x(0.25))
                 )
                 .width(Length::Fill),
-                ui::primary_button(t, "Reconnecter", Some(Message::Reconnect(id))),
-                ui::ghost_button(t, "Fermer", Some(Message::Close(id))),
+                ui::primary_button(t, t!("app-reconnect"), Some(Message::Reconnect(id))),
+                ui::ghost_button(t, t!("app-close"), Some(Message::Close(id))),
             ]
             .spacing(t.spacing.x(1.5))
             .align_y(Alignment::Center),
@@ -1846,13 +1839,13 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let (title, detail) = match &tab.state {
-            TabState::Lost(why) => ("Connexion perdue", why.as_str()),
-            TabState::Failed(why) => ("Connexion impossible", why.as_str()),
+            TabState::Lost(why) => (t!("app-connection-lost"), why.as_str()),
+            TabState::Failed(why) => (t!("app-connection-failed"), why.as_str()),
             _ => return None,
         };
         let countdown = tab.retry.map(|retry| {
             let left = retry.at.saturating_duration_since(Instant::now()).as_secs() + 1;
-            format!("Nouvel essai dans {left} s (essai {} sur 3)", retry.attempt)
+            t!("app-retry-in", seconds = left, attempt = retry.attempt)
         });
         let mut text_col = iced::widget::column![
             iced::widget::text(title).size(t.text.base).color(c.text),
@@ -1873,8 +1866,8 @@ impl App {
             row![
                 ui::status_dot(t, ui::Status::Error),
                 container(text_col).width(Length::Fill),
-                ui::primary_button(t, "Reconnecter", Some(Message::Reconnect(tab.id))),
-                ui::ghost_button(t, "Fermer", Some(Message::Close(tab.id))),
+                ui::primary_button(t, t!("app-reconnect"), Some(Message::Reconnect(tab.id))),
+                ui::ghost_button(t, t!("app-close"), Some(Message::Close(tab.id))),
             ]
             .spacing(t.spacing.x(1.5))
             .align_y(Alignment::Center),
@@ -1921,17 +1914,10 @@ impl App {
                 Some(tab) => ui::caption(t, format!("SFTP · {}", tab.connection.label())),
                 None => ui::caption(t, ""),
             },
-            Page::Hosts => ui::caption(
-                t,
-                "↑↓ choisir · Entrée se connecter · Suppr supprimer · clic droit : menu",
-            ),
-            Page::Settings => ui::caption(t, "Les réglages sont enregistrés immédiatement"),
-            Page::Keychain => ui::caption(t, "Les secrets ne sont jamais affichés"),
-            Page::Snippets => ui::caption(
-                t,
-                "Un snippet est tapé tel quel, sans séquence de contrôle ; plusieurs sessions = \
-                 confirmation",
-            ),
+            Page::Hosts => ui::caption(t, t!("status-hosts")),
+            Page::Settings => ui::caption(t, t!("status-settings")),
+            Page::Keychain => ui::caption(t, t!("status-keychain")),
+            Page::Snippets => ui::caption(t, t!("status-snippets")),
             Page::Tunnels => {
                 let running = self
                     .tunnels
@@ -1939,25 +1925,17 @@ impl App {
                     .keys()
                     .filter(|key| self.tunnels.is_on(**key))
                     .count();
-                ui::caption(
-                    t,
-                    match running {
-                        0 => "Aucun tunnel actif".to_owned(),
-                        1 => "1 tunnel actif".to_owned(),
-                        n => format!("{n} tunnels actifs"),
-                    },
-                )
+                ui::caption(t, t!("status-tunnels", count = running))
             }
         };
-        let sessions = match self.tabs.len() + self.sftp_tabs.len() {
-            0 => "aucune session".to_owned(),
-            1 => "1 session".to_owned(),
-            n => format!("{n} sessions"),
-        };
+        let sessions = t!(
+            "status-sessions",
+            count = self.tabs.len() + self.sftp_tabs.len()
+        );
         let vault = match &self.vault {
-            VaultState::Absent => "pas de trousseau",
-            VaultState::Locked => "trousseau verrouillé",
-            VaultState::Unlocked(_) => "trousseau déverrouillé",
+            VaultState::Absent => t!("status-no-vault"),
+            VaultState::Locked => t!("status-vault-locked"),
+            VaultState::Unlocked(_) => t!("status-vault-unlocked"),
         };
         let right = ui::caption(t, format!("{sessions} · {vault}"));
         ui::status_bar(t, left, right)
@@ -2131,8 +2109,8 @@ pub(crate) fn open_link(uri: String) -> Task<Message> {
         let result = tokio::task::spawn_blocking(move || webbrowser::open(&uri)).await;
         match result {
             Ok(Ok(())) => None,
-            Ok(Err(e)) => Some(format!("Impossible d'ouvrir le navigateur : {e}")),
-            Err(_) => Some("Impossible d'ouvrir le navigateur.".to_owned()),
+            Ok(Err(e)) => Some(t!("app-browser-error", error = e.to_string())),
+            Err(_) => Some(t!("app-browser-failed")),
         }
     })
     .and_then(|why| Task::done(Message::LinkFailed(why)))

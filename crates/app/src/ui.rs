@@ -93,7 +93,7 @@ pub fn primary_button<'a, M: Clone + 'a>(
 /// Bouton d'action destructrice (suppression).
 pub fn danger_button<'a, M: Clone + 'a>(
     t: &Theme,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;
@@ -324,8 +324,8 @@ fn styled_input<'a, M: Clone + 'a>(
 /// État vide : titre, explication courte et action.
 pub fn empty_state<'a, M: 'a>(
     t: &Theme,
-    title: &'a str,
-    body: &'a str,
+    title: impl text::IntoFragment<'a>,
+    body: impl text::IntoFragment<'a>,
     action: Element<'a, M>,
 ) -> Element<'a, M> {
     let c = t.colors;

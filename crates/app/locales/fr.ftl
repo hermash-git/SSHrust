@@ -83,3 +83,465 @@ settings-master-change = Changer le mot de passe maître
 settings-master-wrong = Mot de passe maître actuel incorrect.
 settings-master-changed = Mot de passe maître changé (trousseau rechiffré).
 settings-not-saved = Réglages non enregistrés : { $error }
+
+## Mots communs
+
+common-cancel = Annuler
+common-show = Afficher
+common-hide = Masquer
+
+## Trousseau (page, création, verrouillage)
+
+auto-lock-status =
+    { $minutes ->
+        [0] Verrouillage automatique désactivé
+        [60] Verrouillage automatique après 1 h d'inactivité
+       *[other] Verrouillage automatique après { $minutes } min d'inactivité
+    }
+keychain-subtitle = Mots de passe et passphrases chiffrés localement (age, scrypt), protégés par votre mot de passe maître.
+keychain-absent = Aucun trousseau
+keychain-absent-detail = Créez un trousseau pour ne plus retaper vos mots de passe et passphrases. Sans lui, ils sont demandés à chaque connexion.
+keychain-locked-detail = Les secrets enregistrés restent chiffrés tant que le trousseau est verrouillé.
+keychain-lock-now = Verrouiller maintenant (Ctrl+{ key-shift }+L)
+keychain-secret-count =
+    { $count ->
+        [0] Aucun secret
+        [one] { $count } secret
+       *[other] { $count } secrets
+    }
+keychain-saved-secrets = Secrets enregistrés
+keychain-kind-passphrase = passphrase de la clé
+keychain-kind-password = mot de passe
+keychain-forget = Oublier
+keychain-no-secret = Aucun secret enregistré : cochez « Enregistrer dans le trousseau » quand un mot de passe ou une passphrase est demandé à la connexion.
+vault-create-title = Créer le trousseau
+vault-create-hint = Le trousseau chiffre vos mots de passe et passphrases avec un mot de passe maître (au moins { $min } caractères). Il ne peut PAS être récupéré en cas d'oubli.
+vault-create = Créer
+vault-creating = Création…
+vault-created = Trousseau créé. Cochez « Enregistrer dans le trousseau » à la prochaine connexion pour y garder un mot de passe.
+vault-not-saved = Trousseau non enregistré : { $error }
+vault-unlock = Déverrouiller
+vault-unlocking = Déverrouillage…
+vault-lock-prompt = Saisissez votre mot de passe maître pour continuer.
+vault-skip = Continuer sans le trousseau
+vault-local-only = Vos secrets sont chiffrés localement (age, scrypt). Rien ne quitte cet appareil.
+common-ok = Valider
+common-delete = Supprimer
+# Texte cité (nom d'hôte, de fichier…).
+quoted = « { $text } »
+
+## Temps écoulé
+
+time-just-now = à l'instant
+time-minutes-ago = il y a { $n } min
+time-hours-ago = il y a { $n } h
+time-days-ago = il y a { $n } j
+
+## Page Hôtes
+
+home-no-group = Sans groupe
+home-summary =
+    { $hosts ->
+        [one] { $hosts } hôte
+       *[other] { $hosts } hôtes
+    } · { $groups ->
+        [one] { $groups } groupe
+       *[other] { $groups } groupes
+    } · { $online } en ligne maintenant
+home-import-ssh-config = Importer ~/.ssh/config
+home-new-host = + Nouvel hôte
+home-search = Rechercher un hôte, un tag, une adresse…
+home-filter-all = Tous
+home-filter-online = En ligne
+home-store-unreadable = Liste d'hôtes illisible, rien ne sera écrit : { $error }
+home-empty = Aucun hôte
+home-empty-hint = Ajoutez un hôte pour retrouver et lancer vos connexions SSH en un clic.
+home-add-first = Ajouter votre premier hôte
+home-no-result = Aucun résultat
+home-no-result-hint = Aucun hôte ne correspond à cette recherche ou à ce filtre.
+home-show-all = Tout afficher
+auth-password = mot de passe
+auth-key = clé SSH
+auth-agent = agent SSH
+home-session-open = Session ouverte
+home-connected-ago = Connecté { $ago }
+home-never-connected = Jamais connecté
+home-add-host = + Ajouter un hôte
+home-import-banner =
+    { $count ->
+        [one] { $count } hôte détecté dans ~/.ssh/config
+       *[other] { $count } hôtes détectés dans ~/.ssh/config
+    }
+home-import-banner-hint = Importez-les en un clic : adresse, port, utilisateur et clé sont conservés.
+home-import = Importer
+menu-connect = Se connecter
+menu-open-sftp = Ouvrir SFTP
+menu-edit = Modifier
+menu-duplicate = Dupliquer
+menu-forget-secret = Oublier le secret enregistré
+
+## Fenêtres : secret, suppression, remplacement, clé d'hôte
+
+secret-password = Mot de passe
+secret-passphrase-title = Passphrase de la clé
+secret-passphrase = Passphrase
+secret-remember = Mémoriser pour cette session
+secret-save-to-vault = Enregistrer dans le trousseau
+secret-vault-needed = Créez ou déverrouillez le trousseau (barre latérale) pour enregistrer ce secret.
+delete-this-host = cet hôte
+delete-title = Supprimer « { $name } » ?
+delete-hint = L'hôte sera retiré de la liste. Cette action est définitive.
+delete-jump-warning = Cet hôte sert de rebond à { $hosts } : ils ne pourront plus se connecter tant qu'un autre rebond n'est pas choisi.
+overwrite-on-server = sur le serveur ({ $dir })
+overwrite-on-computer = sur cet ordinateur ({ $dir })
+overwrite-one-title = Remplacer l'élément ?
+overwrite-one = « { $name } » existe déjà { $place }. Un fichier sera remplacé ; un dossier sera complété (ses fichiers de même nom remplacés).
+overwrite-and-others = et { $count } autres
+overwrite-many-title = Remplacer { $count } éléments ?
+overwrite-many = { $names } existent déjà { $place }. Les fichiers seront remplacés ; les dossiers complétés.
+overwrite-replace = Remplacer
+hostkey-fingerprint = EMPREINTE · { $kind }
+hostkey-unknown-title = Première connexion à ce serveur
+hostkey-unknown = { $host } n'a jamais été approuvé. Vérifiez cette empreinte auprès de l'administrateur du serveur avant de continuer.
+hostkey-other-type = Attention : cet hôte est déjà connu avec un AUTRE type de clé. Vérifiez d'autant plus l'empreinte.
+hostkey-trust-and-connect = Faire confiance et se connecter
+hostkey-changed-title = L'empreinte du serveur a changé
+hostkey-changed = { $name } ({ $address }) présente une clé différente de celle enregistrée. Cela arrive après une réinstallation du serveur, mais cela peut aussi signaler une interception de votre connexion (attaque de l'homme du milieu).
+hostkey-recorded = ENREGISTRÉE
+hostkey-received = REÇUE MAINTENANT
+hostkey-doubt = En cas de doute, vérifiez cette empreinte auprès de l'administrateur du serveur.
+hostkey-retype = Pour faire confiance à la nouvelle clé, retapez le nom de l'hôte « { $name } » :
+hostkey-trust-new = Faire confiance à la nouvelle clé
+hostkey-cancel-connection = Annuler la connexion
+hostkey-blocked = La connexion est bloquée tant que vous n'avez pas choisi.
+
+## Palette de commandes
+
+key-escape = Échap
+palette-filter-all = Tout
+palette-filter-actions = Actions
+palette-group = groupe { $group }
+palette-via = via { $jump }
+palette-connect = Connecter
+palette-open-tab = onglet ouvert
+palette-go-terminal = Aller au terminal « { $title } »
+palette-go-tab = Aller à « { $title } »
+palette-new-host = Nouvel hôte
+palette-new-snippet = Nouveau snippet
+palette-new-tunnel = Nouveau tunnel
+palette-page = Page { $name }
+palette-open-sftp = Ouvrir le SFTP sur { $host }
+palette-run-in = Exécuter dans { $title }
+palette-open = Ouvrir
+palette-search = Rechercher un hôte, une action, un snippet…
+palette-help = ↑ ↓ naviguer      ↵ ouvrir      Tab changer de filtre      { key-escape } fermer
+common-save = Enregistrer
+
+## Formulaire d'hôte
+
+form-error-name = Le nom est obligatoire.
+form-error-address = L'adresse est obligatoire.
+form-error-address-space = L'adresse ne doit pas contenir d'espace.
+form-error-port = Port entre 1 et 65535.
+form-error-user = L'utilisateur est obligatoire.
+form-error-user-space = L'utilisateur ne doit pas contenir d'espace.
+form-error-key-path = Le chemin de la clé est obligatoire.
+form-error-key-missing = Fichier de clé introuvable.
+form-old-key-in = Ancienne clé dans { $file }. Si le changement est légitime :
+form-old-fingerprint-differs = L'empreinte approuvée avant la mise à jour de SSHRUST est différente. Si le changement est légitime, supprimez l'hôte puis recréez-le.
+form-test-with-jump = Avec un rebond, la clé est lue et confirmée à la première connexion.
+form-choose-key = Choisir une clé privée
+form-edit-title = Modifier l'hôte
+form-subtitle = Les mots de passe et passphrases sont chiffrés dans le trousseau, jamais en clair.
+form-to-fix = à corriger
+form-section-general = Général
+form-section-auth = Authentification
+form-section-host-key = Clé du serveur
+form-testing = Test en cours…
+form-test = Tester la connexion
+form-name = Nom
+form-name-placeholder = Serveur web
+form-group = Groupe
+form-group-placeholder = Production
+form-address = Adresse (hôte, IP ou alias)
+form-address-placeholder = exemple.com ou 192.168.1.10
+form-port = Port
+form-user = Utilisateur
+form-tags = Tags
+form-tags-placeholder = prod, api (séparés par des virgules)
+form-tags-hint = Les étiquettes « prod », « dev », « staging »… prennent une couleur sur la carte de l'hôte.
+form-jump = Rebond (ProxyJump)
+form-jump-none = Aucun (connexion directe)
+form-auth-key = Clé SSH
+form-auth-agent = Agent SSH
+form-auth-password-hint = Le mot de passe est demandé à la connexion, ou lu dans le trousseau déverrouillé. Il n'est jamais écrit dans la liste des hôtes.
+form-auth-key-hint = La passphrase éventuelle est demandée à la connexion, ou lue dans le trousseau déverrouillé.
+form-auth-agent-hint = Les clés de l'agent SSH (SSH_AUTH_SOCK) sont proposées une à une ; aucun secret n'est demandé.
+form-auth-agent-hint-windows = Les clés de l'agent SSH sont proposées une à une ; aucun secret n'est demandé. Agent cherché : SSH_AUTH_SOCK, puis le service « OpenSSH Authentication Agent », puis Pageant.
+form-private-key = Clé privée
+form-browse = Parcourir…
+form-key-idle = La clé du serveur est vérifiée à chaque connexion (known_hosts) ; une première connexion demande confirmation. « Tester » permet de la voir dès maintenant.
+form-key-running = Connexion au serveur…
+form-key-unknown = Serveur joignable, clé jamais approuvée. Vérifiez l'empreinte auprès de l'administrateur avant de lui faire confiance :
+form-key-other-type = Attention : cet hôte est déjà connu avec un AUTRE type de clé.
+form-trust-key = Faire confiance à cette clé
+form-key-verified = Serveur joignable, clé connue et vérifiée.
+form-key-changed = LA CLÉ DU SERVEUR A CHANGÉ. Connexion bloquée : il peut s'agir d'une attaque (interception). Ne continuez pas sans vérifier auprès de l'administrateur.
+form-key-received = Clé reçue :
+
+## Tunnels
+
+tunnels-subtitle = Redirections de ports locales (-L) et distantes (-R). Activez-les d'un clic ; elles écoutent sur 127.0.0.1 sauf choix contraire.
+tunnels-new = + Nouveau tunnel
+tunnels-empty = Aucun tunnel
+tunnels-empty-hint = Un tunnel local (-L) rend un service du serveur accessible sur votre poste ; un tunnel distant (-R) fait l'inverse.
+tunnels-empty-no-host = Ajoutez d'abord un hôte : chaque tunnel passe par un hôte enregistré.
+tunnel-error-no-host = choisissez un hôte
+tunnel-error-port = { $what } : nombre entre { $min } et 65535
+tunnel-listen-port = port d'écoute
+tunnel-dest-port = port de destination
+tunnel-copy-name = { $name } (copie)
+tunnel-stopped = Arrêté
+tunnel-starting = Démarrage…
+tunnel-running = Actif · { $duration }
+tunnel-kind-local = Local  -L
+tunnel-kind-remote = Distant  -R
+tunnel-network = réseau
+tunnel-preview = Aperçu · { $name }
+tunnel-ssh-server = serveur SSH · { $address }
+tunnel-your-computer = Votre ordinateur
+tunnel-encrypted = tunnel SSH chiffré
+tunnel-server-network = réseau du serveur
+tunnel-listening = écoute { $bind }
+tunnel-client = client SSHRUST
+tunnel-local-network = réseau de ce poste
+tunnel-explain-local = Toute connexion vers { $bind } sur ce poste est transmise à { $dest } en passant par { $host }.
+tunnel-explain-remote = Toute connexion vers { $bind } sur { $host } revient vers { $dest }, vu depuis ce poste.
+tunnel-traffic =
+    Écoute effective { $bound } · trafic ↑ { $up } ↓ { $down } · { $open ->
+        [one] { $open } connexion ouverte
+       *[other] { $open } connexions ouvertes
+    } · { $total } au total
+tunnel-last-error = Dernière connexion en échec : { $error }
+tunnel-exposed-warning = Attention : écoute sur { $address } — d'autres machines du réseau peuvent utiliser ce tunnel.
+tunnel-stop-to-edit = Arrêtez le tunnel pour le modifier ou le supprimer.
+tunnel-choose-host = Choisir un hôte
+tunnel-listen-local = Port d'écoute sur ce poste
+tunnel-dest-from-server = Destination (vue depuis le serveur)
+tunnel-listen-remote = Port d'écoute sur le serveur
+tunnel-dest-from-local = Destination (vue depuis ce poste)
+tunnel-edit-title = Modifier le tunnel
+tunnel-host = Hôte (serveur SSH)
+tunnel-name = Nom (facultatif)
+tunnel-name-placeholder = Base de données
+tunnel-port-placeholder = 8080 (0 = automatique)
+tunnel-exposed = Accessible depuis le réseau (écoute sur { $address })
+tunnel-exposed-hint = D'autres machines du réseau pourront utiliser ce tunnel. Ne cochez que si vous savez pourquoi.
+
+## Fichiers SFTP
+
+sftp-subtitle = Envoyez et téléchargez des fichiers entre cet ordinateur et le serveur ; l'interface reste utilisable pendant un transfert.
+sftp-nothing-selected = Aucun élément sélectionné
+sftp-whole-folder = { $name }/ · dossier entier
+sftp-selection =
+    { $count } éléments{ $folders ->
+        [0] {""}
+        [one] {" "}dont { $folders } dossier
+       *[other] {" "}dont { $folders } dossiers
+    } · { $size }
+sftp-items = { $count } éléments
+sftp-transferred = « { $name } » transféré ({ $summary })
+sftp-transfer-error = « { $name } » : { $error }
+sftp-this-computer = Cet ordinateur
+sftp-connecting = connexion…
+sftp-disconnected = déconnecté
+sftp-closed = fermé
+sftp-upload = Envoyer →
+sftp-download = ← Télécharger
+sftp-in-progress = 1 en cours
+sftp-done-count =
+    { $count ->
+        [one] { $count } terminé
+       *[other] { $count } terminés
+    }
+sftp-failed-count =
+    { $count ->
+        [one] { $count } échec
+       *[other] { $count } échecs
+    }
+sftp-transfers = Transferts
+sftp-remaining = { $time } restantes
+sftp-current-file = { $name } · fichier { $index }/{ $count } : { $current }
+sftp-progress = { $percent } % · { $speed }/s{ $eta }
+sftp-finished = Terminé · { $summary }
+sftp-no-transfer = Aucun transfert pour l'instant : sélectionnez des fichiers ou dossiers (Ctrl+clic, { key-shift }+clic pour plusieurs), puis « Envoyer → » ou « ← Télécharger ».
+sftp-parent = ↑ Parent
+sftp-refresh = Actualiser
+sftp-path = Chemin
+sftp-col-name = NOM
+sftp-col-size = TAILLE
+sftp-col-modified = MODIFIÉ
+sftp-col-permissions = DROITS
+sftp-file-count =
+    { $count ->
+        [one] { $count } fichier
+       *[other] { $count } fichiers
+    }
+sftp-skipped-count =
+    { $count ->
+        [one] { $count } ignoré
+       *[other] { $count } ignorés
+    }
+
+## Snippets
+
+snippet-error-name = Donnez un nom au snippet.
+snippet-error-command = La commande est vide.
+snippet-deleted = Snippet « { $name } » supprimé.
+snippet-saved = Snippet « { $name } » enregistré.
+snippet-no-session = Aucune session connectée : rien n'a été envoyé.
+snippet-sent =
+    { $count ->
+        [one] Snippet envoyé dans { $count } session.
+       *[other] Snippet envoyé dans { $count } sessions.
+    }
+snippets-subtitle = Vos commandes réutilisables, tapées dans une ou plusieurs sessions ouvertes.
+snippets-new = + Nouveau snippet
+snippets-empty = Aucun snippet
+snippets-empty-hint = Enregistrez une commande (df -h, docker compose up -d…) pour la taper en un clic dans vos sessions.
+snippets-search = Rechercher un snippet…
+snippets-choose = Choisissez un snippet ou créez-en un.
+snippets-no-open-session = Aucune session ouverte : connectez-vous d'abord à un hôte.
+snippets-choose-session = Choisissez au moins une session.
+snippets-one-session = 1 session
+snippets-many-sessions = { $count } sessions · confirmation avant l'envoi
+snippets-run = Exécuter
+snippets-run-in = Exécuter dans { $count } sessions
+snippets-name = Nom du snippet
+snippets-command = Commande
+snippets-press-enter = Appuyer sur Entrée après l'envoi
+snippets-run-in-label = Exécuter dans
+snippets-confirm-title = Exécuter dans { $count } sessions ?
+
+## Coque de l’application (app.rs)
+
+app-no-home = dossier personnel introuvable : impossible d’enregistrer les hôtes
+app-jump-in-progress = Une connexion par rebond est déjà en cours.
+app-old-key-read-only = L’ancienne clé est dans { $file } : SSHRUST ne modifie pas ce fichier. La nouvelle clé sera enregistrée dans SSHRUST et fera foi pour cet hôte. Pour nettoyer aussi OpenSSH :
+app-approved-before-update = approuvée avant la mise à jour
+app-legacy-fingerprint-differs = L’empreinte approuvée avant la mise à jour de SSHRUST (hosts.toml) est différente.
+app-new-key-not-saved = « { $name } » : la nouvelle clé n’a pas pu être enregistrée ; connexion toujours bloquée.
+app-host-duplicated = Hôte dupliqué.
+app-host-saved = « { $name } » enregistré.
+app-jump-loop = Ce rebond passe déjà par cet hôte (boucle).
+app-import-no-file = Aucun fichier { $file } : rien à importer.
+app-import-unresolved-jumps = ProxyJump non repris (à régler dans le formulaire) : { $hosts }.
+app-imported =
+    { $added ->
+        [0] Aucun hôte importé
+        [one] 1 hôte importé
+       *[other] { $added } hôtes importés
+    } depuis ~/.ssh/config ({ $found ->
+        [one] { $found } trouvé
+       *[other] { $found } trouvés
+    }). Testez la connexion de chacun pour approuver son empreinte.
+app-lock-needs-vault = Créez d’abord un trousseau (barre latérale) pour pouvoir verrouiller.
+app-no-session = Aucune session ouverte
+app-no-session-hint = Choisissez un hôte et ouvrez un terminal (double-clic ou Entrée).
+app-no-sftp = Aucun transfert de fichiers ouvert
+app-no-sftp-hint = Ouvrez SFTP depuis la carte d’un hôte ou depuis une session.
+app-see-hosts = Voir les hôtes
+app-search-history = Rechercher dans l’historique
+app-session-ended = terminée ({ $code })
+app-session-lost = connexion perdue
+app-session-error = erreur
+app-sftp-failed = Connexion SFTP impossible
+app-reconnect = Reconnecter
+app-close = Fermer
+app-connection-lost = Connexion perdue
+app-connection-failed = Connexion impossible
+app-retry-in = Nouvel essai dans { $seconds } s (essai { $attempt } sur 3)
+app-browser-error = Impossible d’ouvrir le navigateur : { $error }
+app-browser-failed = Impossible d’ouvrir le navigateur.
+
+## Barre d’état
+
+status-hosts = ↑↓ choisir · Entrée se connecter · Suppr supprimer · clic droit : menu
+status-settings = Les réglages sont enregistrés immédiatement
+status-keychain = Les secrets ne sont jamais affichés
+status-snippets = Un snippet est tapé tel quel, sans séquence de contrôle ; plusieurs sessions = confirmation
+status-tunnels =
+    { $count ->
+        [0] Aucun tunnel actif
+        [one] 1 tunnel actif
+       *[other] { $count } tunnels actifs
+    }
+status-sessions =
+    { $count ->
+        [0] aucune session
+        [one] 1 session
+       *[other] { $count } sessions
+    }
+status-no-vault = pas de trousseau
+status-vault-locked = trousseau verrouillé
+status-vault-unlocked = trousseau déverrouillé
+
+## Onglets, rebonds, liaison des tunnels
+
+tab-reconnected = reconnecté
+tab-reconnecting = reconnexion
+tab-exited = session terminée, code de sortie : { $code }
+tab-error = erreur : { $error }
+tunnel-link-lost = connexion perdue : { $reason }
+tunnel-link-server-closed = le serveur a fermé la connexion ({ $reason })
+tunnel-link-closed = connexion fermée
+chain-checking-key = Vérification de la clé d’hôte de « { $name } »…
+chain-no-config-dir = dossier de configuration introuvable
+chain-jump-removed = « { $name } » : un rebond a été supprimé pendant la connexion.
+chain-direct-refused = « { $name } » passe par un rebond : connexion interrompue, recommencez.
+
+## Mises à jour
+
+update-title = Mises à jour
+update-current = Version installée : { $version }
+update-check-now = Rechercher maintenant
+update-auto = Vérifier au démarrage
+update-auto-hint = Au plus une fois par jour ; contacte api.github.com, rien d’autre n’est envoyé.
+update-idle = Aucune vérification depuis le lancement.
+update-checking = Recherche en cours…
+update-up-to-date = SSHRUST est à jour.
+update-failed = Échec : { $error }
+update-available = SSHRUST { $version } est disponible
+update-signature-checked-first = la signature est vérifiée avant toute installation.
+update-install = Télécharger et installer
+update-notes = Notes de version
+update-no-package = Aucun paquet signé pour ce système : installation manuelle depuis la page de la version.
+update-open-page = Ouvrir la page de la version
+update-downloading = Téléchargement de SSHRUST { $version }…
+update-progress = { $percent } % · { $done } sur { $total } · puis vérification de la signature
+update-verified = SSHRUST { $version } : signature vérifiée
+update-installed = La nouvelle version est installée.
+update-restart = Redémarrer SSHRUST
+update-dmg-opened = Image disque ouverte ({ $file }) : glissez SSHRUST dans Applications, puis relancez-le.
+update-deb-saved = Paquet enregistré dans { $file }. Installez-le dans un terminal :
+update-card-title = Version { $version } disponible
+update-card-downloading = Téléchargement…
+update-card-ready = Prête à finir
+update-card-see-settings = Voir dans les réglages
+update-check-interrupted = vérification interrompue
+update-install-interrupted = installation interrompue
+update-restart-failed = relance impossible ({ $error }) : relancez SSHRUST vous-même
+update-bad-json = réponse de GitHub illisible : { $error }
+update-http-status = le serveur a répondu { $code }
+update-too-large = réponse trop volumineuse
+update-connection-failed = connexion impossible ({ $error })
+update-bad-public-key = clé publique invalide
+update-unreadable-signature = signature illisible : fichier refusé
+update-invalid-signature = signature invalide : fichier refusé
+update-signature-other-file = la signature ne correspond pas à ce fichier : refusé
+update-download-interrupted = téléchargement interrompu ({ $error })
+update-no-appimage = AppImage introuvable
+update-installer-failed = impossible de lancer l’installateur : { $error }
+update-dmg-failed = impossible d’ouvrir l’image disque : { $error }
+update-write-failed = écriture de { $file } : { $error }
+update-replace-failed = remplacement de { $file } : { $error }

@@ -12,10 +12,8 @@ use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
 use crate::locking::VaultMessage;
 use crate::sftp_session::Direction;
 use crate::ui::{self, Status};
-use crate::{fonts, storage};
+use crate::{fonts, storage, t};
 
-/// Nom affiché pour les hôtes sans groupe.
-const NO_GROUP: &str = "Sans groupe";
 /// Cartes d'hôtes par rangée.
 const COLUMNS: usize = 3;
 /// Hauteur fixe d'une carte (cartes alignées même sans étiquette).
@@ -46,7 +44,8 @@ impl App {
     fn grouped_hosts(&self) -> Vec<(String, Vec<&Host>)> {
         let mut groups: Vec<(String, Vec<&Host>)> = Vec::new();
         for host in self.visible_hosts() {
-            let name = host.group.clone().unwrap_or_else(|| NO_GROUP.into());
+            // Nom affiché pour les hôtes sans groupe (aussi clé du repli des groupes).
+            let name = host.group.clone().unwrap_or_else(|| t!("home-no-group"));
             match groups.last_mut() {
                 Some((last, hosts)) if *last == name => hosts.push(host),
                 _ => groups.push((name, vec![host])),
@@ -96,13 +95,11 @@ impl App {
         let hosts = store.hosts();
         let groups: HashSet<&str> = hosts.iter().filter_map(|h| h.group.as_deref()).collect();
         let online = hosts.iter().filter(|h| self.host_online(h.id)).count();
-        let plural =
-            |n: usize, one: &str, many: &str| format!("{n} {}", if n > 1 { many } else { one });
-        format!(
-            "{} · {} · {} maintenant",
-            plural(hosts.len(), "hôte", "hôtes"),
-            plural(groups.len(), "groupe", "groupes"),
-            plural(online, "en ligne", "en ligne"),
+        t!(
+            "home-summary",
+            hosts = hosts.len(),
+            groups = groups.len(),
+            online = online
         )
     }
 
@@ -112,7 +109,7 @@ impl App {
         let can_edit = self.store.is_ok();
         let header = row![
             column![
-                text("Hôtes").size(t.text.h1).color(c.text),
+                text(t!("page-hosts")).size(t.text.h1).color(c.text),
                 text(self.hosts_summary())
                     .size(t.text.md)
                     .color(c.text_muted),
@@ -121,10 +118,10 @@ impl App {
             Space::new().width(Length::Fill),
             ui::secondary_button(
                 t,
-                "Importer ~/.ssh/config",
+                t!("home-import-ssh-config"),
                 can_edit.then_some(Message::ImportSshConfig)
             ),
-            ui::primary_button(t, "+ Nouvel hôte", can_edit.then_some(Message::NewHost)),
+            ui::primary_button(t, t!("home-new-host"), can_edit.then_some(Message::NewHost)),
         ]
         .spacing(t.spacing.x(1.5))
         .align_y(Alignment::Center);
@@ -132,13 +129,21 @@ impl App {
         let filters = row![
             container(ui::search_input(
                 t,
-                "Rechercher un hôte, un tag, une adresse…",
+                &t!("home-search"),
                 &self.search,
                 Message::Search
             ))
             .width(360),
-            self.filter_chip("Tous", !self.online_only, Message::OnlineOnly(false)),
-            self.filter_chip("En ligne", self.online_only, Message::OnlineOnly(true)),
+            self.filter_chip(
+                t!("home-filter-all"),
+                !self.online_only,
+                Message::OnlineOnly(false)
+            ),
+            self.filter_chip(
+                t!("home-filter-online"),
+                self.online_only,
+                Message::OnlineOnly(true)
+            ),
         ]
         .spacing(t.spacing.x(1.5))
         .align_y(Alignment::Center);
@@ -146,7 +151,7 @@ impl App {
         let mut page = column![header, filters].spacing(t.spacing.x(3.0));
         if let Err(error) = &self.store {
             page = page.push(self.banner(
-                format!("Liste d'hôtes illisible, rien ne sera écrit : {error}"),
+                t!("home-store-unreadable", error = error.as_str()),
                 true,
                 false,
             ));
@@ -159,17 +164,17 @@ impl App {
         let content: Element<'_, Message> = if total == 0 {
             ui::empty_state(
                 t,
-                "Aucun hôte",
-                "Ajoutez un hôte pour retrouver et lancer vos connexions SSH en un clic.",
+                t!("home-empty"),
+                t!("home-empty-hint"),
                 row![
                     ui::primary_button(
                         t,
-                        "Ajouter votre premier hôte",
+                        t!("home-add-first"),
                         can_edit.then_some(Message::NewHost)
                     ),
                     ui::secondary_button(
                         t,
-                        "Importer ~/.ssh/config",
+                        t!("home-import-ssh-config"),
                         can_edit.then_some(Message::ImportSshConfig)
                     ),
                 ]
@@ -179,9 +184,9 @@ impl App {
         } else if self.visible_hosts().is_empty() {
             ui::empty_state(
                 t,
-                "Aucun résultat",
-                "Aucun hôte ne correspond à cette recherche ou à ce filtre.",
-                ui::secondary_button(t, "Tout afficher", Some(Message::ClearFilters)),
+                t!("home-no-result"),
+                t!("home-no-result-hint"),
+                ui::secondary_button(t, t!("home-show-all"), Some(Message::ClearFilters)),
             )
         } else {
             let mut grid = column![].spacing(t.spacing.x(3.0));
@@ -216,7 +221,7 @@ impl App {
     /// Filtre « pilule » : fond sarcelle teinté quand il est actif.
     fn filter_chip<'a>(
         &self,
-        label: &'a str,
+        label: String,
         active: bool,
         on_press: Message,
     ) -> Element<'a, Message> {
@@ -309,20 +314,20 @@ impl App {
         let selected = self.selected == Some(host.id);
         let online = self.host_online(host.id);
         let auth = match host.auth {
-            HostAuth::Password => "mot de passe",
-            HostAuth::Key { .. } => "clé SSH",
-            HostAuth::Agent => "agent SSH",
+            HostAuth::Password => t!("auth-password"),
+            HostAuth::Key { .. } => t!("auth-key"),
+            HostAuth::Agent => t!("auth-agent"),
         };
         let (status, status_color) = match (online, host.last_connected) {
-            (true, _) => ("Session ouverte".to_owned(), c.success),
+            (true, _) => (t!("home-session-open"), c.success),
             (false, Some(then)) => (
-                format!(
-                    "Connecté {}",
-                    storage::relative_time(storage::now_secs(), then)
+                t!(
+                    "home-connected-ago",
+                    ago = storage::relative_time(storage::now_secs(), then)
                 ),
                 c.text_subtle,
             ),
-            (false, None) => ("Jamais connecté".to_owned(), c.text_subtle),
+            (false, None) => (t!("home-never-connected"), c.text_subtle),
         };
         let mut tags = row![].spacing(t.spacing.x(0.75));
         for tag in &host.tags {
@@ -388,7 +393,7 @@ impl App {
         let radius = t.radius.lg;
         button(
             container(
-                text("+ Ajouter un hôte")
+                text(t!("home-add-host"))
                     .size(t.text.base)
                     .font(ui::SEMIBOLD),
             )
@@ -418,26 +423,19 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let count = self.ssh_config_new;
-        let title = if count > 1 {
-            format!("{count} hôtes détectés dans ~/.ssh/config")
-        } else {
-            "1 hôte détecté dans ~/.ssh/config".to_owned()
-        };
+        let title = t!("home-import-banner", count = count);
         let radius = t.radius.lg;
         container(
             row![
                 column![
                     text(title).size(t.text.lg).color(c.text),
-                    text(
-                        "Importez-les en un clic : adresse, port, utilisateur et clé sont \
-                         conservés."
-                    )
-                    .size(t.text.md)
-                    .color(c.text_muted),
+                    text(t!("home-import-banner-hint"))
+                        .size(t.text.md)
+                        .color(c.text_muted),
                 ]
                 .spacing(t.spacing.x(0.5))
                 .width(Length::Fill),
-                ui::secondary_button(t, "Importer", Some(Message::ImportSshConfig)),
+                ui::secondary_button(t, t!("home-import"), Some(Message::ImportSshConfig)),
             ]
             .align_y(Alignment::Center),
         )
@@ -461,14 +459,18 @@ impl App {
         let c = t.colors;
         container(
             row![
-                ui::ghost_button(t, "Se connecter", Some(Message::OpenHost(host.id))),
-                ui::ghost_button(t, "Ouvrir SFTP", Some(Message::OpenSftp(host.id))),
-                ui::ghost_button(t, "Modifier", Some(Message::EditHost(host.id))),
-                ui::ghost_button(t, "Dupliquer", Some(Message::DuplicateHost(host.id))),
-                ui::danger_button(t, "Supprimer", Some(Message::AskDelete(host.id))),
+                ui::ghost_button(t, t!("menu-connect"), Some(Message::OpenHost(host.id))),
+                ui::ghost_button(t, t!("menu-open-sftp"), Some(Message::OpenSftp(host.id))),
+                ui::ghost_button(t, t!("menu-edit"), Some(Message::EditHost(host.id))),
                 ui::ghost_button(
                     t,
-                    "Oublier le secret enregistré",
+                    t!("menu-duplicate"),
+                    Some(Message::DuplicateHost(host.id))
+                ),
+                ui::danger_button(t, t!("common-delete"), Some(Message::AskDelete(host.id))),
+                ui::ghost_button(
+                    t,
+                    t!("menu-forget-secret"),
                     self.vault_contains(host.id)
                         .then_some(Message::Vault(VaultMessage::Forget(host.id)))
                 ),
@@ -528,44 +530,42 @@ impl App {
             Modal::Secret(prompt) => {
                 let host = self.host(prompt.host_id);
                 let (title, placeholder) = match prompt.kind {
-                    SecretKind::Password => ("Mot de passe", "Mot de passe"),
-                    SecretKind::Passphrase => ("Passphrase de la clé", "Passphrase"),
+                    SecretKind::Password => (t!("secret-password"), t!("secret-password")),
+                    SecretKind::Passphrase => {
+                        (t!("secret-passphrase-title"), t!("secret-passphrase"))
+                    }
                 };
                 column![
                     text(title).size(t.text.h4).color(c.text),
                     ui::caption(t, host.map(Host::label).unwrap_or_default()),
                     ui::secret_field(
                         t,
-                        placeholder,
+                        &placeholder,
                         prompt.value.as_str(),
                         SECRET_INPUT,
                         Message::SecretInput,
                         Message::SecretSubmit,
                     ),
                     checkbox(prompt.remember)
-                        .label("Mémoriser pour cette session")
+                        .label(t!("secret-remember"))
                         .on_toggle(Message::SecretRemember)
                         .size(t.text.base)
                         .text_size(t.text.md),
                     if self.vault.vault().is_some() {
                         Element::from(
                             checkbox(prompt.save_to_vault)
-                                .label("Enregistrer dans le trousseau")
+                                .label(t!("secret-save-to-vault"))
                                 .on_toggle(Message::SecretSaveToVault)
                                 .size(t.text.base)
                                 .text_size(t.text.md),
                         )
                     } else {
-                        ui::caption(
-                            t,
-                            "Créez ou déverrouillez le trousseau (barre latérale) pour enregistrer \
-                             ce secret.",
-                        )
+                        ui::caption(t, t!("secret-vault-needed"))
                     },
                     row![
                         Space::new().width(Length::Fill),
-                        ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
-                        ui::primary_button(t, "Valider", Some(Message::SecretSubmit)),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::primary_button(t, t!("common-ok"), Some(Message::SecretSubmit)),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 ]
@@ -573,37 +573,33 @@ impl App {
                 .into()
             }
             Modal::ConfirmDelete(id) => {
-                let name = self.host(*id).map_or("cet hôte", |h| h.name.as_str());
+                let name = self
+                    .host(*id)
+                    .map_or_else(|| t!("delete-this-host"), |h| h.name.clone());
                 let users: Vec<String> = self.store.as_ref().map_or(Vec::new(), |s| {
                     s.used_as_jump_by(*id)
                         .iter()
-                        .map(|h| format!("« {} »", h.name))
+                        .map(|h| t!("quoted", text = h.name.as_str()))
                         .collect()
                 });
                 let mut warning = column![];
                 if !users.is_empty() {
                     warning = warning.push(
-                        text(format!(
-                            "Cet hôte sert de rebond à {} : ils ne pourront plus se connecter \
-                             tant qu'un autre rebond n'est pas choisi.",
-                            users.join(", ")
-                        ))
-                        .size(t.text.md)
-                        .color(c.warning),
+                        text(t!("delete-jump-warning", hosts = users.join(", ")))
+                            .size(t.text.md)
+                            .color(c.warning),
                     );
                 }
                 column![
-                    text(format!("Supprimer « {name} » ?"))
+                    text(t!("delete-title", name = name))
                         .size(t.text.h4)
                         .color(c.text),
-                    text("L'hôte sera retiré de la liste. Cette action est définitive.")
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(t!("delete-hint")).size(t.text.md).color(c.text_muted),
                     warning,
                     row![
                         Space::new().width(Length::Fill),
-                        ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
-                        ui::danger_button(t, "Supprimer", Some(Message::ConfirmDelete)),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::danger_button(t, t!("common-delete"), Some(Message::ConfirmDelete)),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 ]
@@ -618,29 +614,32 @@ impl App {
                 ..
             } => {
                 let place = match direction {
-                    Direction::Upload => format!("sur le serveur ({remote_dir})"),
-                    Direction::Download => format!("sur cet ordinateur ({})", local_dir.display()),
+                    Direction::Upload => t!("overwrite-on-server", dir = remote_dir.as_str()),
+                    Direction::Download => t!(
+                        "overwrite-on-computer",
+                        dir = local_dir.display().to_string()
+                    ),
                 };
                 let (title, body) = match conflicts.as_slice() {
                     [one] => (
-                        "Remplacer l'élément ?".to_owned(),
-                        format!(
-                            "« {one} » existe déjà {place}. Un fichier sera remplacé ; \
-                             un dossier sera complété (ses fichiers de même nom remplacés)."
-                        ),
+                        t!("overwrite-one-title"),
+                        t!("overwrite-one", name = one.as_str(), place = place.as_str()),
                     ),
                     many => {
-                        let mut list: Vec<String> =
-                            many.iter().take(5).map(|n| format!("« {n} »")).collect();
+                        let mut list: Vec<String> = many
+                            .iter()
+                            .take(5)
+                            .map(|n| t!("quoted", text = n.as_str()))
+                            .collect();
                         if many.len() > 5 {
-                            list.push(format!("et {} autres", many.len() - 5));
+                            list.push(t!("overwrite-and-others", count = many.len() - 5));
                         }
                         (
-                            format!("Remplacer {} éléments ?", many.len()),
-                            format!(
-                                "{} existent déjà {place}. Les fichiers seront remplacés ; \
-                                 les dossiers complétés.",
-                                list.join(", ")
+                            t!("overwrite-many-title", count = many.len()),
+                            t!(
+                                "overwrite-many",
+                                names = list.join(", "),
+                                place = place.as_str()
                             ),
                         )
                     }
@@ -650,8 +649,12 @@ impl App {
                     text(body).size(t.text.md).color(c.text_muted),
                     row![
                         Space::new().width(Length::Fill),
-                        ui::ghost_button(t, "Annuler", Some(Message::CancelModal)),
-                        ui::danger_button(t, "Remplacer", Some(Message::ConfirmOverwrite)),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::danger_button(
+                            t,
+                            t!("overwrite-replace"),
+                            Some(Message::ConfirmOverwrite)
+                        ),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 ]
@@ -669,7 +672,7 @@ impl App {
                 let radius = t.radius.md;
                 let key_box = container(
                     column![
-                        text(format!("EMPREINTE · {key_type}"))
+                        text(t!("hostkey-fingerprint", kind = key_type.as_str()))
                             .size(t.text.xs)
                             .color(c.text_subtle),
                         text(fingerprint.as_str())
@@ -691,36 +694,34 @@ impl App {
                     ..container::Style::default()
                 });
                 let mut content = column![
-                    text("Première connexion à ce serveur")
+                    text(t!("hostkey-unknown-title"))
                         .size(t.text.h3)
                         .color(c.text),
-                    text(format!(
-                        "{label} n'a jamais été approuvé. Vérifiez cette empreinte auprès de \
-                         l'administrateur du serveur avant de continuer."
-                    ))
-                    .size(t.text.base)
-                    .color(c.text_muted),
+                    text(t!("hostkey-unknown", host = label))
+                        .size(t.text.base)
+                        .color(c.text_muted),
                     key_box,
                 ]
                 .spacing(t.spacing.x(2.0));
                 if *other_types {
                     content = content.push(
-                        text(
-                            "Attention : cet hôte est déjà connu avec un AUTRE type de clé. \
-                             Vérifiez d'autant plus l'empreinte.",
-                        )
-                        .size(t.text.md)
-                        .color(c.warning),
+                        text(t!("hostkey-other-type"))
+                            .size(t.text.md)
+                            .color(c.warning),
                     );
                 }
                 content
                     .push(
                         row![
                             Space::new().width(Length::Fill),
-                            ui::secondary_button(t, "Annuler", Some(Message::CancelModal)),
+                            ui::secondary_button(
+                                t,
+                                t!("common-cancel"),
+                                Some(Message::CancelModal)
+                            ),
                             ui::primary_button(
                                 t,
-                                "Faire confiance et se connecter",
+                                t!("hostkey-trust-and-connect"),
                                 Some(Message::AcceptHostKey)
                             ),
                         ]
@@ -781,25 +782,19 @@ impl App {
                     });
                 let mut content = column![
                     icon,
-                    text("L'empreinte du serveur a changé")
+                    text(t!("hostkey-changed-title"))
                         .size(t.text.h3)
                         .color(c.text),
-                    text(format!(
-                        "{name} ({address}) présente une clé différente de celle enregistrée. \
-                         Cela arrive après une réinstallation du serveur, mais cela peut aussi \
-                         signaler une interception de votre connexion (attaque de l'homme du \
-                         milieu)."
+                    text(t!(
+                        "hostkey-changed",
+                        name = name,
+                        address = address.as_str()
                     ))
                     .size(t.text.base)
                     .color(c.text_muted),
-                    key_box("ENREGISTRÉE".into(), &recorded.0, &recorded.1, false),
-                    key_box("REÇUE MAINTENANT".into(), fingerprint, key_type, true),
-                    text(
-                        "En cas de doute, vérifiez cette empreinte auprès de l'administrateur \
-                         du serveur."
-                    )
-                    .size(t.text.md)
-                    .color(c.warning),
+                    key_box(t!("hostkey-recorded"), &recorded.0, &recorded.1, false),
+                    key_box(t!("hostkey-received"), fingerprint, key_type, true),
+                    text(t!("hostkey-doubt")).size(t.text.md).color(c.warning),
                 ]
                 .spacing(t.spacing.x(2.0));
                 // Remplacement VOLONTAIRE, après avoir retapé le nom exact de l'hôte. Si
@@ -815,19 +810,16 @@ impl App {
                 let confirmed = crate::app::replace_confirmed(confirm, name);
                 content = content.push(
                     column![
-                        text(format!(
-                            "Pour faire confiance à la nouvelle clé, retapez le nom de \
-                             l'hôte « {name} » :"
-                        ))
-                        .size(t.text.sm)
-                        .color(c.text_muted),
+                        text(t!("hostkey-retype", name = name))
+                            .size(t.text.sm)
+                            .color(c.text_muted),
                         ui::text_field(t, name, confirm, false, Message::ReplaceConfirm),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 );
                 let trust: Element<'a, Message> = container(ui::danger_button(
                     t,
-                    "Faire confiance à la nouvelle clé",
+                    t!("hostkey-trust-new"),
                     confirmed.then_some(Message::ReplaceHostKey),
                 ))
                 .width(Length::Fill)
@@ -837,7 +829,7 @@ impl App {
                         row![
                             container(ui::primary_button(
                                 t,
-                                "Annuler la connexion",
+                                t!("hostkey-cancel-connection"),
                                 Some(Message::CancelModal)
                             ))
                             .width(Length::Fill),
@@ -845,10 +837,7 @@ impl App {
                         ]
                         .spacing(t.spacing.x(1.5)),
                     )
-                    .push(ui::caption(
-                        t,
-                        "La connexion est bloquée tant que vous n'avez pas choisi.",
-                    ))
+                    .push(ui::caption(t, t!("hostkey-blocked")))
                     .into()
             }
         };

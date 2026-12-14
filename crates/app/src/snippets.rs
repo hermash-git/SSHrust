@@ -13,7 +13,7 @@ use sshrust_core::Snippet;
 
 use crate::app::{App, Message};
 use crate::session::TabId;
-use crate::ui;
+use crate::{t, ui};
 
 /// Messages de la page Snippets.
 #[derive(Debug, Clone)]
@@ -39,7 +39,7 @@ pub struct Draft {
     pub name: String,
     pub command: text_editor::Content,
     pub run: bool,
-    pub error: Option<&'static str>,
+    pub error: Option<String>,
 }
 
 impl Draft {
@@ -68,14 +68,14 @@ impl Draft {
         self.command.text().trim_end_matches('\n').to_owned()
     }
 
-    fn to_snippet(&self) -> Result<Snippet, &'static str> {
+    fn to_snippet(&self) -> Result<Snippet, String> {
         let name = self.name.trim();
         let command = self.command();
         if name.is_empty() {
-            return Err("Donnez un nom au snippet.");
+            return Err(t!("snippet-error-name"));
         }
         if command.trim().is_empty() {
-            return Err("La commande est vide.");
+            return Err(t!("snippet-error-command"));
         }
         Ok(Snippet {
             id: self.id,
@@ -168,7 +168,7 @@ impl App {
                 {
                     self.snippets.draft = None;
                     match self.save_store() {
-                        Ok(()) => self.info(format!("Snippet « {} » supprimé.", removed.name)),
+                        Ok(()) => self.info(t!("snippet-deleted", name = removed.name.as_str())),
                         Err(e) => self.error(e),
                     }
                 }
@@ -209,7 +209,7 @@ impl App {
         let id = store.upsert_snippet(snippet);
         draft.id = id;
         match self.save_store() {
-            Ok(()) => self.info(format!("Snippet « {name} » enregistré.")),
+            Ok(()) => self.info(t!("snippet-saved", name = name.as_str())),
             Err(e) => self.error(e),
         }
     }
@@ -231,9 +231,8 @@ impl App {
             }
         }
         match sent {
-            0 => self.error("Aucune session connectée : rien n'a été envoyé."),
-            1 => self.info("Snippet envoyé dans 1 session."),
-            n => self.info(format!("Snippet envoyé dans {n} sessions.")),
+            0 => self.error(t!("snippet-no-session")),
+            n => self.info(t!("snippet-sent", count = n)),
         }
     }
 
@@ -243,17 +242,14 @@ impl App {
         let f = Message::Snippets;
         let header = row![
             column![
-                text("Snippets").size(t.text.h1).color(c.text),
-                text(
-                    "Vos commandes réutilisables, tapées dans une ou plusieurs sessions \
-                     ouvertes."
-                )
-                .size(t.text.md)
-                .color(c.text_muted),
+                text(t!("page-snippets")).size(t.text.h1).color(c.text),
+                text(t!("snippets-subtitle"))
+                    .size(t.text.md)
+                    .color(c.text_muted),
             ]
             .spacing(t.spacing.x(0.5))
             .width(Length::Fill),
-            ui::primary_button(t, "+ Nouveau snippet", Some(f(SnippetMsg::New))),
+            ui::primary_button(t, t!("snippets-new"), Some(f(SnippetMsg::New))),
         ]
         .align_y(Alignment::Center);
 
@@ -261,10 +257,9 @@ impl App {
         let body: Element<'_, Message> = if snippets.is_empty() && self.snippets.draft.is_none() {
             ui::empty_state(
                 t,
-                "Aucun snippet",
-                "Enregistrez une commande (df -h, docker compose up -d…) pour la taper en un \
-                 clic dans vos sessions.",
-                ui::primary_button(t, "+ Nouveau snippet", Some(f(SnippetMsg::New))),
+                t!("snippets-empty"),
+                t!("snippets-empty-hint"),
+                ui::primary_button(t, t!("snippets-new"), Some(f(SnippetMsg::New))),
             )
         } else {
             row![self.snippet_list(snippets), self.snippet_detail()]
@@ -324,7 +319,7 @@ impl App {
             );
         }
         column![
-            ui::search_input(t, "Rechercher un snippet…", &self.snippets.query, |q| {
+            ui::search_input(t, &t!("snippets-search"), &self.snippets.query, |q| {
                 Message::Snippets(SnippetMsg::Query(q))
             }),
             scrollable(rows).height(Length::Fill),
@@ -340,7 +335,7 @@ impl App {
         let f = Message::Snippets;
         let Some(draft) = &self.snippets.draft else {
             return container(
-                text("Choisissez un snippet ou créez-en un.")
+                text(t!("snippets-choose"))
                     .size(t.text.md)
                     .color(c.text_muted),
             )
@@ -348,7 +343,7 @@ impl App {
             .style(move |_| ui::card(t))
             .into();
         };
-        let label = |s: &'static str| text(s).size(t.text.md).color(c.text_muted);
+        let label = |s: String| text(s).size(t.text.md).color(c.text_muted);
         let radius = t.radius.md;
         let editor = text_editor(&draft.command)
             .placeholder("sudo systemctl restart api")
@@ -400,24 +395,24 @@ impl App {
         }
         let targets = self.snippet_targets().len();
         let summary = match (sessions.len(), targets) {
-            (0, _) => "Aucune session ouverte : connectez-vous d'abord à un hôte.".to_owned(),
-            (_, 0) => "Choisissez au moins une session.".to_owned(),
-            (_, 1) => "1 session".to_owned(),
-            (_, n) => format!("{n} sessions · confirmation avant l'envoi"),
+            (0, _) => t!("snippets-no-open-session"),
+            (_, 0) => t!("snippets-choose-session"),
+            (_, 1) => t!("snippets-one-session"),
+            (_, n) => t!("snippets-many-sessions", count = n),
         };
         let send_label = match targets {
-            0 | 1 => "Exécuter".to_owned(),
-            n => format!("Exécuter dans {n} sessions"),
+            0 | 1 => t!("snippets-run"),
+            n => t!("snippets-run-in", count = n),
         };
         let can_send = targets > 0 && !draft.command().trim().is_empty();
 
         let mut content = column![
-            ui::text_field(t, "Nom du snippet", &draft.name, false, |v| {
+            ui::text_field(t, &t!("snippets-name"), &draft.name, false, |v| {
                 Message::Snippets(SnippetMsg::Name(v))
             }),
-            column![label("Commande"), editor].spacing(t.spacing.x(1.0)),
+            column![label(t!("snippets-command")), editor].spacing(t.spacing.x(1.0)),
             row![
-                text("Appuyer sur Entrée après l'envoi")
+                text(t!("snippets-press-enter"))
                     .size(t.text.base)
                     .color(c.text)
                     .width(Length::Fill),
@@ -425,7 +420,7 @@ impl App {
             ]
             .align_y(Alignment::Center),
             column![
-                label("Exécuter dans"),
+                label(t!("snippets-run-in-label")),
                 scrollable(chips).direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().width(4).scroller_width(4)
                 )),
@@ -434,17 +429,17 @@ impl App {
             .spacing(t.spacing.x(1.0)),
         ]
         .spacing(t.spacing.x(3.0));
-        if let Some(error) = draft.error {
-            content = content.push(text(error).size(t.text.md).color(c.error));
+        if let Some(error) = &draft.error {
+            content = content.push(text(error.as_str()).size(t.text.md).color(c.error));
         }
         content = content.push(
             row![
                 ui::primary_button(t, send_label, can_send.then_some(f(SnippetMsg::Send))),
-                ui::secondary_button(t, "Enregistrer", Some(f(SnippetMsg::Save))),
+                ui::secondary_button(t, t!("common-save"), Some(f(SnippetMsg::Save))),
                 Space::new().width(Length::Fill),
                 ui::link_button(
                     t,
-                    "Supprimer",
+                    t!("common-delete"),
                     (draft.id != 0).then_some(f(SnippetMsg::Delete))
                 ),
             ]
@@ -471,7 +466,7 @@ impl App {
             .tabs
             .iter()
             .filter(|tab| targets.contains(&tab.id))
-            .map(|tab| format!("« {} »", tab.title))
+            .map(|tab| t!("quoted", text = tab.title.as_str()))
             .collect();
         let command = self
             .snippets
@@ -481,7 +476,7 @@ impl App {
             .unwrap_or_default();
         let card = container(
             column![
-                text(format!("Exécuter dans {} sessions ?", targets.len()))
+                text(t!("snippets-confirm-title", count = targets.len()))
                     .size(t.text.h4)
                     .color(c.text),
                 text(names.join(", ")).size(t.text.md).color(c.text_muted),
@@ -496,8 +491,8 @@ impl App {
                 .style(move |_| ui::surface(c.terminal, Some(c.border))),
                 row![
                     Space::new().width(Length::Fill),
-                    ui::secondary_button(t, "Annuler", Some(f(SnippetMsg::CancelSend))),
-                    ui::primary_button(t, "Exécuter", Some(f(SnippetMsg::ConfirmSend))),
+                    ui::secondary_button(t, t!("common-cancel"), Some(f(SnippetMsg::CancelSend))),
+                    ui::primary_button(t, t!("snippets-run"), Some(f(SnippetMsg::ConfirmSend))),
                 ]
                 .spacing(t.spacing.x(1.0)),
             ]

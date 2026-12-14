@@ -15,7 +15,7 @@ use sshrust_vault::secrecy::SecretString;
 use sshrust_vault::{MIN_MASTER_LEN, SaveJob, Vault, check_master};
 
 use crate::app::{App, Message};
-use crate::ui;
+use crate::{t, ui};
 
 /// Verrouillage automatique après cette durée sans clavier, clic ni molette (réglable à
 /// l'étape 8 ; `SSHRUST_AUTO_LOCK_SECS` pour les essais).
@@ -380,12 +380,7 @@ impl App {
                 if let Some(vault) = handoff.take() {
                     self.vault = VaultState::Unlocked(vault);
                     self.create_vault = None;
-                    self.notice = Some((
-                        "Trousseau créé. Cochez « Enregistrer dans le trousseau » à la prochaine \
-                         connexion pour y garder un mot de passe."
-                            .into(),
-                        false,
-                    ));
+                    self.notice = Some((t!("vault-created"), false));
                 }
             }
             VaultMessage::Created(Err(error)) => {
@@ -401,7 +396,7 @@ impl App {
             }
             VaultMessage::Saved(result) => {
                 if let Err(error) = result {
-                    self.notice = Some((format!("Trousseau non enregistré : {error}"), true));
+                    self.notice = Some((t!("vault-not-saved", error = error.to_string()), true));
                 }
                 if self.save_queue.finished() {
                     return match self.vault.vault().map(Vault::save_job) {
@@ -438,17 +433,13 @@ impl App {
         let c = t.colors;
         let submit = (!create.busy).then_some(Message::Vault(VaultMessage::Create));
         let mut content = column![
-            text("Créer le trousseau").size(t.text.h4).color(c.text),
-            text(format!(
-                "Le trousseau chiffre vos mots de passe et passphrases avec un mot de passe maître \
-                 (au moins {MIN_MASTER_LEN} caractères). Il ne peut PAS être récupéré en cas \
-                 d'oubli."
-            ))
-            .size(t.text.md)
-            .color(c.text_muted),
+            text(t!("vault-create-title")).size(t.text.h4).color(c.text),
+            text(t!("vault-create-hint", min = MIN_MASTER_LEN))
+                .size(t.text.md)
+                .color(c.text_muted),
             ui::secret_field(
                 t,
-                "Mot de passe maître",
+                &t!("settings-master"),
                 &create.password,
                 CREATE_INPUT,
                 |v| Message::Vault(VaultMessage::CreatePassword(v)),
@@ -456,7 +447,7 @@ impl App {
             ),
             ui::secret_field(
                 t,
-                "Confirmation",
+                &t!("settings-master-confirm"),
                 &create.confirm,
                 CREATE_CONFIRM_INPUT,
                 |v| Message::Vault(VaultMessage::CreateConfirm(v)),
@@ -472,15 +463,15 @@ impl App {
                 Space::new().width(Length::Fill),
                 ui::ghost_button(
                     t,
-                    "Annuler",
+                    t!("common-cancel"),
                     (!create.busy).then_some(Message::Vault(VaultMessage::CancelCreate))
                 ),
                 ui::primary_button(
                     t,
                     if create.busy {
-                        "Création…"
+                        t!("vault-creating")
                     } else {
-                        "Créer"
+                        t!("vault-create")
                     },
                     submit
                 ),
@@ -495,7 +486,7 @@ impl App {
         let c = t.colors;
         let submit = (!screen.busy).then_some(Message::Vault(VaultMessage::Unlock));
         // Champ du mot de passe maître avec « Afficher » intégré à droite.
-        let input = text_input("Mot de passe maître", &screen.value)
+        let input = text_input(&t!("settings-master"), &screen.value)
             .id(UNLOCK_INPUT)
             .secure(!screen.show)
             .on_input(|v| Message::Vault(VaultMessage::UnlockInput(v)))
@@ -517,7 +508,11 @@ impl App {
                 input,
                 ui::ghost_button(
                     t,
-                    if screen.show { "Masquer" } else { "Afficher" },
+                    if screen.show {
+                        t!("common-hide")
+                    } else {
+                        t!("common-show")
+                    },
                     Some(Message::Vault(VaultMessage::ToggleShow))
                 ),
             ]
@@ -539,17 +534,19 @@ impl App {
         let unlock = container(ui::primary_button(
             t,
             if screen.busy {
-                "Déverrouillage…"
+                t!("vault-unlocking")
             } else {
-                "Déverrouiller"
+                t!("vault-unlock")
             },
             submit,
         ))
         .center_x(Length::Fill);
         let mut content = column![
             ui::logo(t, 40.0, false),
-            text("Trousseau verrouillé").size(t.text.lock).color(c.text),
-            text("Saisissez votre mot de passe maître pour continuer.")
+            text(t!("vault-card-locked"))
+                .size(t.text.lock)
+                .color(c.text),
+            text(t!("vault-lock-prompt"))
                 .size(t.text.md)
                 .color(c.text_muted),
             Space::new().height(t.spacing.x(1.0)),
@@ -564,15 +561,14 @@ impl App {
         if screen.can_skip {
             content = content.push(ui::link_button(
                 t,
-                "Continuer sans le trousseau",
+                t!("vault-skip"),
                 (!screen.busy).then_some(Message::Vault(VaultMessage::Skip)),
             ));
         }
-        let delay = match self.settings.auto_lock_minutes {
-            0 => "Verrouillage automatique désactivé".to_owned(),
-            60 => "Verrouillage automatique après 1 h d'inactivité".to_owned(),
-            m => format!("Verrouillage automatique après {m} min d'inactivité"),
-        };
+        let delay = t!(
+            "auto-lock-status",
+            minutes = self.settings.auto_lock_minutes
+        );
         content = content
             .push(
                 container(Space::new())
@@ -592,12 +588,9 @@ impl App {
                     Space::new().height(Length::Fill),
                     card,
                     Space::new().height(Length::Fill),
-                    text(
-                        "Vos secrets sont chiffrés localement (age, scrypt). Rien ne quitte cet \
-                         appareil."
-                    )
-                    .size(t.text.sm)
-                    .color(c.text_subtle),
+                    text(t!("vault-local-only"))
+                        .size(t.text.sm)
+                        .color(c.text_subtle),
                 ]
                 .width(Length::Fill)
                 .align_x(Alignment::Center)

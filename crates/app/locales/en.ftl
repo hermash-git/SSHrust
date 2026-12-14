@@ -83,3 +83,454 @@ settings-master-change = Change master password
 settings-master-wrong = Wrong current master password.
 settings-master-changed = Master password changed (keychain re-encrypted).
 settings-not-saved = Settings not saved: { $error }
+
+## Common words
+
+common-cancel = Cancel
+common-show = Show
+common-hide = Hide
+
+## Keychain (page, creation, lock screen)
+
+auto-lock-status =
+    { $minutes ->
+        [0] Automatic lock disabled
+        [60] Automatic lock after 1 h of inactivity
+       *[other] Automatic lock after { $minutes } min of inactivity
+    }
+keychain-subtitle = Passwords and passphrases encrypted locally (age, scrypt), protected by your master password.
+keychain-absent = No keychain
+keychain-absent-detail = Create a keychain so you no longer retype your passwords and passphrases. Without it, they are asked at every connection.
+keychain-locked-detail = Saved secrets stay encrypted while the keychain is locked.
+keychain-lock-now = Lock now (Ctrl+{ key-shift }+L)
+keychain-secret-count =
+    { $count ->
+        [0] No secrets
+        [one] { $count } secret
+       *[other] { $count } secrets
+    }
+keychain-saved-secrets = Saved secrets
+keychain-kind-passphrase = key passphrase
+keychain-kind-password = password
+keychain-forget = Forget
+keychain-no-secret = No saved secrets: tick "Save in the keychain" when a password or passphrase is asked at connection time.
+vault-create-title = Create the keychain
+vault-create-hint = The keychain encrypts your passwords and passphrases with a master password (at least { $min } characters). It can NOT be recovered if you forget it.
+vault-create = Create
+vault-creating = Creating…
+vault-created = Keychain created. Tick "Save in the keychain" at your next connection to keep a password in it.
+vault-not-saved = Keychain not saved: { $error }
+vault-unlock = Unlock
+vault-unlocking = Unlocking…
+vault-lock-prompt = Enter your master password to continue.
+vault-skip = Continue without the keychain
+vault-local-only = Your secrets are encrypted locally (age, scrypt). Nothing leaves this device.
+common-ok = OK
+common-delete = Delete
+# Quoted text (host name, file name…).
+quoted = "{ $text }"
+
+## Elapsed time
+
+time-just-now = just now
+time-minutes-ago = { $n } min ago
+time-hours-ago = { $n } h ago
+time-days-ago = { $n } d ago
+
+## Hosts page
+
+home-no-group = No group
+home-summary =
+    { $hosts ->
+        [one] { $hosts } host
+       *[other] { $hosts } hosts
+    } · { $groups ->
+        [one] { $groups } group
+       *[other] { $groups } groups
+    } · { $online } online now
+home-import-ssh-config = Import ~/.ssh/config
+home-new-host = + New host
+home-search = Search a host, a tag, an address…
+home-filter-all = All
+home-filter-online = Online
+home-store-unreadable = Unreadable host list, nothing will be written: { $error }
+home-empty = No hosts
+home-empty-hint = Add a host to find and start your SSH connections in one click.
+home-add-first = Add your first host
+home-no-result = No results
+home-no-result-hint = No host matches this search or filter.
+home-show-all = Show all
+auth-password = password
+auth-key = SSH key
+auth-agent = SSH agent
+home-session-open = Session open
+home-connected-ago = Connected { $ago }
+home-never-connected = Never connected
+home-add-host = + Add a host
+home-import-banner =
+    { $count ->
+        [one] { $count } host found in ~/.ssh/config
+       *[other] { $count } hosts found in ~/.ssh/config
+    }
+home-import-banner-hint = Import them in one click: address, port, user and key are kept.
+home-import = Import
+menu-connect = Connect
+menu-open-sftp = Open SFTP
+menu-edit = Edit
+menu-duplicate = Duplicate
+menu-forget-secret = Forget the saved secret
+
+## Dialogs: secret, deletion, overwrite, host key
+
+secret-password = Password
+secret-passphrase-title = Key passphrase
+secret-passphrase = Passphrase
+secret-remember = Remember for this session
+secret-save-to-vault = Save in the keychain
+secret-vault-needed = Create or unlock the keychain (sidebar) to save this secret.
+delete-this-host = this host
+delete-title = Delete "{ $name }"?
+delete-hint = The host will be removed from the list. This cannot be undone.
+delete-jump-warning = This host is a jump host for { $hosts }: they will not be able to connect until another jump host is chosen.
+overwrite-on-server = on the server ({ $dir })
+overwrite-on-computer = on this computer ({ $dir })
+overwrite-one-title = Replace the item?
+overwrite-one = "{ $name }" already exists { $place }. A file will be replaced; a folder will be merged (its files with the same name replaced).
+overwrite-and-others = and { $count } more
+overwrite-many-title = Replace { $count } items?
+overwrite-many = { $names } already exist { $place }. Files will be replaced; folders merged.
+overwrite-replace = Replace
+hostkey-fingerprint = FINGERPRINT · { $kind }
+hostkey-unknown-title = First connection to this server
+hostkey-unknown = { $host } has never been approved. Check this fingerprint with the server's administrator before you continue.
+hostkey-other-type = Warning: this host is already known with ANOTHER key type. Check the fingerprint all the more carefully.
+hostkey-trust-and-connect = Trust and connect
+hostkey-changed-title = The server's fingerprint has changed
+hostkey-changed = { $name } ({ $address }) presents a key that differs from the recorded one. This happens after a server reinstall, but it can also mean your connection is being intercepted (man-in-the-middle attack).
+hostkey-recorded = RECORDED
+hostkey-received = RECEIVED NOW
+hostkey-doubt = If in doubt, check this fingerprint with the server's administrator.
+hostkey-retype = To trust the new key, retype the host name "{ $name }":
+hostkey-trust-new = Trust the new key
+hostkey-cancel-connection = Cancel the connection
+hostkey-blocked = The connection is blocked until you choose.
+
+## Command palette
+
+key-escape = Esc
+palette-filter-all = All
+palette-filter-actions = Actions
+palette-group = group { $group }
+palette-via = via { $jump }
+palette-connect = Connect
+palette-open-tab = open tab
+palette-go-terminal = Go to terminal "{ $title }"
+palette-go-tab = Go to "{ $title }"
+palette-new-host = New host
+palette-new-snippet = New snippet
+palette-new-tunnel = New tunnel
+palette-page = { $name } page
+palette-open-sftp = Open SFTP on { $host }
+palette-run-in = Run in { $title }
+palette-open = Open
+palette-search = Search a host, an action, a snippet…
+palette-help = ↑ ↓ navigate      ↵ open      Tab switch filter      { key-escape } close
+common-save = Save
+
+## Host form
+
+form-error-name = The name is required.
+form-error-address = The address is required.
+form-error-address-space = The address must not contain spaces.
+form-error-port = Port between 1 and 65535.
+form-error-user = The user is required.
+form-error-user-space = The user must not contain spaces.
+form-error-key-path = The key path is required.
+form-error-key-missing = Key file not found.
+form-old-key-in = Old key in { $file }. If the change is legitimate:
+form-old-fingerprint-differs = The fingerprint approved before the SSHRUST update is different. If the change is legitimate, delete the host and create it again.
+form-test-with-jump = With a jump host, the key is read and confirmed at the first connection.
+form-choose-key = Choose a private key
+form-edit-title = Edit host
+form-subtitle = Passwords and passphrases are encrypted in the keychain, never stored in plain text.
+form-to-fix = to fix
+form-section-general = General
+form-section-auth = Authentication
+form-section-host-key = Server key
+form-testing = Testing…
+form-test = Test connection
+form-name = Name
+form-name-placeholder = Web server
+form-group = Group
+form-group-placeholder = Production
+form-address = Address (host, IP or alias)
+form-address-placeholder = example.com or 192.168.1.10
+form-port = Port
+form-user = User
+form-tags = Tags
+form-tags-placeholder = prod, api (comma-separated)
+form-tags-hint = The "prod", "dev", "staging"… tags get a colour on the host card.
+form-jump = Jump host (ProxyJump)
+form-jump-none = None (direct connection)
+form-auth-key = SSH key
+form-auth-agent = SSH agent
+form-auth-password-hint = The password is asked when connecting, or read from the unlocked keychain. It is never written to the host list.
+form-auth-key-hint = The passphrase, if any, is asked when connecting, or read from the unlocked keychain.
+form-auth-agent-hint = The SSH agent's keys (SSH_AUTH_SOCK) are tried one by one; no secret is asked.
+form-auth-agent-hint-windows = The SSH agent's keys are tried one by one; no secret is asked. Agent looked up: SSH_AUTH_SOCK, then the "OpenSSH Authentication Agent" service, then Pageant.
+form-private-key = Private key
+form-browse = Browse…
+form-key-idle = The server key is checked at every connection (known_hosts); a first connection asks for confirmation. "Test" shows it right now.
+form-key-running = Connecting to the server…
+form-key-unknown = Server reachable, key never approved. Check the fingerprint with the administrator before trusting it:
+form-key-other-type = Warning: this host is already known with ANOTHER key type.
+form-trust-key = Trust this key
+form-key-verified = Server reachable, key known and verified.
+form-key-changed = THE SERVER KEY HAS CHANGED. Connection blocked: this may be an attack (interception). Do not continue without checking with the administrator.
+form-key-received = Received key:
+
+## Tunnels
+
+tunnels-subtitle = Local (-L) and remote (-R) port forwarding. Turn them on in one click; they listen on 127.0.0.1 unless you choose otherwise.
+tunnels-new = + New tunnel
+tunnels-empty = No tunnels
+tunnels-empty-hint = A local tunnel (-L) makes a server service reachable on your computer; a remote tunnel (-R) does the opposite.
+tunnels-empty-no-host = Add a host first: every tunnel goes through a saved host.
+tunnel-error-no-host = choose a host
+tunnel-error-port = { $what }: number between { $min } and 65535
+tunnel-listen-port = listening port
+tunnel-dest-port = destination port
+tunnel-copy-name = { $name } (copy)
+tunnel-stopped = Stopped
+tunnel-starting = Starting…
+tunnel-running = Active · { $duration }
+tunnel-kind-local = Local  -L
+tunnel-kind-remote = Remote  -R
+tunnel-network = network
+tunnel-preview = Preview · { $name }
+tunnel-ssh-server = SSH server · { $address }
+tunnel-your-computer = Your computer
+tunnel-encrypted = encrypted SSH tunnel
+tunnel-server-network = server network
+tunnel-listening = listening { $bind }
+tunnel-client = SSHRUST client
+tunnel-local-network = this computer's network
+tunnel-explain-local = Every connection to { $bind } on this computer is forwarded to { $dest } through { $host }.
+tunnel-explain-remote = Every connection to { $bind } on { $host } comes back to { $dest }, as seen from this computer.
+tunnel-traffic =
+    Actually listening on { $bound } · traffic ↑ { $up } ↓ { $down } · { $open ->
+        [one] { $open } open connection
+       *[other] { $open } open connections
+    } · { $total } in total
+tunnel-last-error = Last connection failed: { $error }
+tunnel-exposed-warning = Warning: listening on { $address } — other machines on the network can use this tunnel.
+tunnel-stop-to-edit = Stop the tunnel to edit or delete it.
+tunnel-choose-host = Choose a host
+tunnel-listen-local = Listening port on this computer
+tunnel-dest-from-server = Destination (as seen from the server)
+tunnel-listen-remote = Listening port on the server
+tunnel-dest-from-local = Destination (as seen from this computer)
+tunnel-edit-title = Edit tunnel
+tunnel-host = Host (SSH server)
+tunnel-name = Name (optional)
+tunnel-name-placeholder = Database
+tunnel-port-placeholder = 8080 (0 = automatic)
+tunnel-exposed = Reachable from the network (listening on { $address })
+tunnel-exposed-hint = Other machines on the network will be able to use this tunnel. Only tick this if you know why.
+
+## SFTP files
+
+sftp-subtitle = Upload and download files between this computer and the server; the interface stays usable during a transfer.
+sftp-nothing-selected = Nothing selected
+sftp-whole-folder = { $name }/ · whole folder
+sftp-selection =
+    { $count } items{ $folders ->
+        [0] {""}
+        [one] {" "}including { $folders } folder
+       *[other] {" "}including { $folders } folders
+    } · { $size }
+sftp-items = { $count } items
+sftp-transferred = "{ $name }" transferred ({ $summary })
+sftp-transfer-error = "{ $name }": { $error }
+sftp-this-computer = This computer
+sftp-connecting = connecting…
+sftp-disconnected = disconnected
+sftp-closed = closed
+sftp-upload = Upload →
+sftp-download = ← Download
+sftp-in-progress = 1 in progress
+sftp-done-count = { $count } done
+sftp-failed-count =
+    { $count ->
+        [one] { $count } failure
+       *[other] { $count } failures
+    }
+sftp-transfers = Transfers
+sftp-remaining = { $time } left
+sftp-current-file = { $name } · file { $index }/{ $count }: { $current }
+sftp-progress = { $percent }% · { $speed }/s{ $eta }
+sftp-finished = Done · { $summary }
+sftp-no-transfer = No transfers yet: select files or folders (Ctrl+click, { key-shift }+click for several), then "Upload →" or "← Download".
+sftp-parent = ↑ Parent
+sftp-refresh = Refresh
+sftp-path = Path
+sftp-col-name = NAME
+sftp-col-size = SIZE
+sftp-col-modified = MODIFIED
+sftp-col-permissions = PERMISSIONS
+sftp-file-count =
+    { $count ->
+        [one] { $count } file
+       *[other] { $count } files
+    }
+sftp-skipped-count = { $count } skipped
+
+## Snippets
+
+snippet-error-name = Give the snippet a name.
+snippet-error-command = The command is empty.
+snippet-deleted = Snippet "{ $name }" deleted.
+snippet-saved = Snippet "{ $name }" saved.
+snippet-no-session = No connected session: nothing was sent.
+snippet-sent =
+    { $count ->
+        [one] Snippet sent to { $count } session.
+       *[other] Snippet sent to { $count } sessions.
+    }
+snippets-subtitle = Your reusable commands, typed into one or several open sessions.
+snippets-new = + New snippet
+snippets-empty = No snippets
+snippets-empty-hint = Save a command (df -h, docker compose up -d…) to type it into your sessions in one click.
+snippets-search = Search a snippet…
+snippets-choose = Choose a snippet or create one.
+snippets-no-open-session = No open session: connect to a host first.
+snippets-choose-session = Choose at least one session.
+snippets-one-session = 1 session
+snippets-many-sessions = { $count } sessions · confirmation before sending
+snippets-run = Run
+snippets-run-in = Run in { $count } sessions
+snippets-name = Snippet name
+snippets-command = Command
+snippets-press-enter = Press Enter after sending
+snippets-run-in-label = Run in
+snippets-confirm-title = Run in { $count } sessions?
+
+## Application shell (app.rs)
+
+app-no-home = home folder not found: hosts cannot be saved
+app-jump-in-progress = A connection through a jump host is already in progress.
+app-old-key-read-only = The old key is in { $file }: SSHRUST does not modify this file. The new key will be saved in SSHRUST and will be trusted for this host. To clean up OpenSSH as well:
+app-approved-before-update = approved before the update
+app-legacy-fingerprint-differs = The fingerprint approved before the SSHRUST update (hosts.toml) is different.
+app-new-key-not-saved = "{ $name }": the new key could not be saved; connection still blocked.
+app-host-duplicated = Host duplicated.
+app-host-saved = "{ $name }" saved.
+app-jump-loop = This jump host already goes through this host (loop).
+app-import-no-file = No { $file } file: nothing to import.
+app-import-unresolved-jumps = ProxyJump not imported (set it in the form): { $hosts }.
+app-imported =
+    { $added ->
+        [0] No hosts imported
+        [one] 1 host imported
+       *[other] { $added } hosts imported
+    } from ~/.ssh/config ({ $found } found). Test the connection of each one to approve its fingerprint.
+app-lock-needs-vault = Create a keychain first (sidebar) to be able to lock.
+app-no-session = No open session
+app-no-session-hint = Choose a host and open a terminal (double-click or Enter).
+app-no-sftp = No file transfer open
+app-no-sftp-hint = Open SFTP from a host card or from a session.
+app-see-hosts = See hosts
+app-search-history = Search the scrollback
+app-session-ended = ended ({ $code })
+app-session-lost = connection lost
+app-session-error = error
+app-sftp-failed = SFTP connection failed
+app-reconnect = Reconnect
+app-close = Close
+app-connection-lost = Connection lost
+app-connection-failed = Connection failed
+app-retry-in = Retrying in { $seconds } s (attempt { $attempt } of 3)
+app-browser-error = Could not open the browser: { $error }
+app-browser-failed = Could not open the browser.
+
+## Status bar
+
+status-hosts = ↑↓ select · Enter connect · Del delete · right-click: menu
+status-settings = Settings are saved immediately
+status-keychain = Secrets are never displayed
+status-snippets = A snippet is typed as is, without control sequences; several sessions = confirmation
+status-tunnels =
+    { $count ->
+        [0] No active tunnels
+        [one] 1 active tunnel
+       *[other] { $count } active tunnels
+    }
+status-sessions =
+    { $count ->
+        [0] no sessions
+        [one] 1 session
+       *[other] { $count } sessions
+    }
+status-no-vault = no keychain
+status-vault-locked = keychain locked
+status-vault-unlocked = keychain unlocked
+
+## Tabs, jump hosts, tunnel link
+
+tab-reconnected = reconnected
+tab-reconnecting = reconnecting
+tab-exited = session ended, exit code: { $code }
+tab-error = error: { $error }
+tunnel-link-lost = connection lost: { $reason }
+tunnel-link-server-closed = the server closed the connection ({ $reason })
+tunnel-link-closed = connection closed
+chain-checking-key = Checking the host key of "{ $name }"…
+chain-no-config-dir = configuration folder not found
+chain-jump-removed = "{ $name }": a jump host was deleted during the connection.
+chain-direct-refused = "{ $name }" goes through a jump host: connection interrupted, try again.
+
+## Updates
+
+update-title = Updates
+update-current = Installed version: { $version }
+update-check-now = Check now
+update-auto = Check at startup
+update-auto-hint = At most once a day; contacts api.github.com, nothing else is sent.
+update-idle = Not checked since launch.
+update-checking = Checking…
+update-up-to-date = SSHRUST is up to date.
+update-failed = Failed: { $error }
+update-available = SSHRUST { $version } is available
+update-signature-checked-first = the signature is verified before anything is installed.
+update-install = Download and install
+update-notes = Release notes
+update-no-package = No signed package for this system: install it manually from the release page.
+update-open-page = Open the release page
+update-downloading = Downloading SSHRUST { $version }…
+update-progress = { $percent } % · { $done } of { $total } · then signature check
+update-verified = SSHRUST { $version }: signature verified
+update-installed = The new version is installed.
+update-restart = Restart SSHRUST
+update-dmg-opened = Disk image opened ({ $file }): drag SSHRUST into Applications, then relaunch it.
+update-deb-saved = Package saved in { $file }. Install it from a terminal:
+update-card-title = Version { $version } available
+update-card-downloading = Downloading…
+update-card-ready = Ready to finish
+update-card-see-settings = See in Settings
+update-check-interrupted = check interrupted
+update-install-interrupted = installation interrupted
+update-restart-failed = could not restart ({ $error }): restart SSHRUST yourself
+update-bad-json = unreadable response from GitHub: { $error }
+update-http-status = the server answered { $code }
+update-too-large = response too large
+update-connection-failed = connection failed ({ $error })
+update-bad-public-key = invalid public key
+update-unreadable-signature = unreadable signature: file rejected
+update-invalid-signature = invalid signature: file rejected
+update-signature-other-file = the signature does not match this file: rejected
+update-download-interrupted = download interrupted ({ $error })
+update-no-appimage = AppImage not found
+update-installer-failed = could not launch the installer: { $error }
+update-dmg-failed = could not open the disk image: { $error }
+update-write-failed = writing { $file }: { $error }
+update-replace-failed = replacing { $file }: { $error }

@@ -9,7 +9,7 @@ use sshrust_core::{Host, HostAuth, KnownHosts, PublicKey};
 
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
-use crate::{fonts, ui};
+use crate::{fonts, t, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthChoice {
@@ -84,11 +84,11 @@ pub enum FormAction {
 /// Erreurs de validation, affichées sous chaque champ.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Errors {
-    pub name: Option<&'static str>,
-    pub address: Option<&'static str>,
-    pub port: Option<&'static str>,
-    pub user: Option<&'static str>,
-    pub key_path: Option<&'static str>,
+    pub name: Option<String>,
+    pub address: Option<String>,
+    pub port: Option<String>,
+    pub user: Option<String>,
+    pub key_path: Option<String>,
 }
 
 impl Errors {
@@ -196,42 +196,35 @@ impl HostForm {
     }
 
     pub fn errors(&self) -> Errors {
-        let required = |v: &str, empty: &'static str, space: &'static str| {
+        let required = |v: &str, empty: fn() -> String, space: fn() -> String| {
             let v = v.trim();
             if v.is_empty() {
-                Some(empty)
+                Some(empty())
             } else if v.contains(char::is_whitespace) {
-                Some(space)
+                Some(space())
             } else {
                 None
             }
         };
         Errors {
-            name: self
-                .name
-                .trim()
-                .is_empty()
-                .then_some("Le nom est obligatoire."),
+            name: self.name.trim().is_empty().then(|| t!("form-error-name")),
             address: required(
                 &self.address,
-                "L'adresse est obligatoire.",
-                "L'adresse ne doit pas contenir d'espace.",
+                || t!("form-error-address"),
+                || t!("form-error-address-space"),
             ),
-            port: self
-                .port_value()
-                .is_none()
-                .then_some("Port entre 1 et 65535."),
+            port: self.port_value().is_none().then(|| t!("form-error-port")),
             user: required(
                 &self.user,
-                "L'utilisateur est obligatoire.",
-                "L'utilisateur ne doit pas contenir d'espace.",
+                || t!("form-error-user"),
+                || t!("form-error-user-space"),
             ),
             key_path: match self.auth {
                 AuthChoice::Key if self.key_path.trim().is_empty() => {
-                    Some("Le chemin de la clé est obligatoire.")
+                    Some(t!("form-error-key-path"))
                 }
                 AuthChoice::Key if !self.key_path_expanded().is_file() => {
-                    Some("Fichier de clé introuvable.")
+                    Some(t!("form-error-key-missing"))
                 }
                 _ => None,
             },
@@ -292,8 +285,8 @@ impl HostForm {
             Ok(HostKeyStatus::Changed { file, .. }) => Probe::Mismatch {
                 fingerprint,
                 removal: format!(
-                    "Ancienne clé dans {}. Si le changement est légitime :\n{}",
-                    file.display(),
+                    "{}\n{}",
+                    t!("form-old-key-in", file = file.display().to_string()),
                     known_hosts::removal_command(&address, port, &file)
                 ),
             },
@@ -308,9 +301,7 @@ impl HostForm {
             }
             Ok(HostKeyStatus::Unknown { .. }) if self.fingerprint.is_some() => Probe::Mismatch {
                 fingerprint,
-                removal: "L'empreinte approuvée avant la mise à jour de SSHRUST est différente. \
-                          Si le changement est légitime, supprimez l'hôte puis recréez-le."
-                    .into(),
+                removal: t!("form-old-fingerprint-differs"),
             },
             Ok(HostKeyStatus::Unknown { other_types }) => Probe::Unknown {
                 key_type: known_hosts::key_type(&key),
@@ -339,10 +330,11 @@ impl HostForm {
             FormMessage::KeyPath(v) => self.key_path = v,
             FormMessage::Browse => {
                 let start = self.home.join(".ssh");
+                let title = t!("form-choose-key");
                 return FormAction::Run(Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Choisir une clé privée")
+                            .set_title(title)
                             .set_directory(start)
                             .pick_file()
                             .await
@@ -366,10 +358,7 @@ impl HostForm {
                 if self.jump.is_some() {
                     // Hôte souvent injoignable en direct : sa clé est lue À TRAVERS le rebond
                     // et confirmée à la première connexion, comme celle de chaque saut.
-                    self.probe = Probe::Failed(
-                        "Avec un rebond, la clé est lue et confirmée à la première connexion."
-                            .into(),
-                    );
+                    self.probe = Probe::Failed(t!("form-test-with-jump"));
                     return FormAction::None;
                 }
                 let (Some(port), Some(address)) = (
@@ -424,18 +413,15 @@ impl HostForm {
             row![
                 column![
                     text(if self.is_editing() {
-                        "Modifier l'hôte"
+                        t!("form-edit-title")
                     } else {
-                        "Nouvel hôte"
+                        t!("palette-new-host")
                     })
                     .size(t.text.h3)
                     .color(c.text),
-                    text(
-                        "Les mots de passe et passphrases sont chiffrés dans le trousseau, \
-                         jamais en clair."
-                    )
-                    .size(t.text.md)
-                    .color(c.text_muted),
+                    text(t!("form-subtitle"))
+                        .size(t.text.md)
+                        .color(c.text_muted),
                 ]
                 .spacing(t.spacing.x(0.75))
                 .width(Length::Fill),
@@ -449,26 +435,26 @@ impl HostForm {
             || errors.address.is_some()
             || errors.port.is_some()
             || errors.user.is_some();
-        let badge = |bad: bool| bad.then(|| "à corriger".to_owned());
+        let badge = |bad: bool| bad.then(|| t!("form-to-fix"));
         let nav = container(
             column![
                 ui::nav_item(
                     t,
-                    "Général",
+                    t!("form-section-general"),
                     badge(general_errors),
                     self.section == FormSection::General,
                     FormMessage::Section(FormSection::General),
                 ),
                 ui::nav_item(
                     t,
-                    "Authentification",
+                    t!("form-section-auth"),
                     badge(errors.key_path.is_some()),
                     self.section == FormSection::Auth,
                     FormMessage::Section(FormSection::Auth),
                 ),
                 ui::nav_item(
                     t,
-                    "Clé du serveur",
+                    t!("form-section-host-key"),
                     None,
                     self.section == FormSection::HostKey,
                     FormMessage::Section(FormSection::HostKey),
@@ -485,7 +471,9 @@ impl HostForm {
             FormSection::General => self.general_view(t, &errors),
             FormSection::Auth => self.auth_view(t, &errors),
             FormSection::HostKey => column![
-                text("Clé du serveur").size(t.text.xl).color(c.text),
+                text(t!("form-section-host-key"))
+                    .size(t.text.xl)
+                    .color(c.text),
                 self.fingerprint_view(t),
             ]
             .spacing(t.spacing.x(2.0))
@@ -501,13 +489,9 @@ impl HostForm {
 
         let can_test = errors.address.is_none() && errors.port.is_none();
         let test_button = if self.probe == Probe::Running {
-            ui::link_button(t, "Test en cours…", None)
+            ui::link_button(t, t!("form-testing"), None)
         } else {
-            ui::link_button(
-                t,
-                "Tester la connexion",
-                can_test.then_some(FormMessage::Test),
-            )
+            ui::link_button(t, t!("form-test"), can_test.then_some(FormMessage::Test))
         };
         let mut footer = row![
             // Aligné sur la colonne des champs (navigation de 200 px + marge).
@@ -523,15 +507,15 @@ impl HostForm {
         footer = footer
             .push(ui::secondary_button(
                 t,
-                "Annuler",
+                t!("common-cancel"),
                 Some(FormMessage::Cancel),
             ))
             .push(ui::primary_button(
                 t,
                 if self.is_editing() {
-                    "Enregistrer"
+                    t!("common-save")
                 } else {
-                    "Créer"
+                    t!("vault-create")
                 },
                 errors.is_empty().then_some(FormMessage::Save),
             ));
@@ -557,10 +541,10 @@ impl HostForm {
     fn field<'a>(
         &self,
         t: &'a Theme,
-        label: &'a str,
-        placeholder: &'a str,
+        label: String,
+        placeholder: &str,
         value: &'a str,
-        error: Option<&'static str>,
+        error: Option<String>,
         on_input: fn(String) -> FormMessage,
     ) -> Element<'a, FormMessage> {
         let c = t.colors;
@@ -586,16 +570,16 @@ impl HostForm {
             row![
                 self.field(
                     t,
-                    "Nom",
-                    "Serveur web",
+                    t!("form-name"),
+                    &t!("form-name-placeholder"),
                     &self.name,
-                    errors.name,
+                    errors.name.clone(),
                     FormMessage::Name
                 ),
                 self.field(
                     t,
-                    "Groupe",
-                    "Production",
+                    t!("form-group"),
+                    &t!("form-group-placeholder"),
                     &self.group,
                     None,
                     FormMessage::Group
@@ -605,28 +589,28 @@ impl HostForm {
             row![
                 self.field(
                     t,
-                    "Adresse (hôte, IP ou alias)",
-                    "exemple.com ou 192.168.1.10",
+                    t!("form-address"),
+                    &t!("form-address-placeholder"),
                     &self.address,
-                    errors.address,
+                    errors.address.clone(),
                     FormMessage::Address,
                 ),
                 row![
                     container(self.field(
                         t,
-                        "Port",
+                        t!("form-port"),
                         "22",
                         &self.port,
-                        errors.port,
+                        errors.port.clone(),
                         FormMessage::Port
                     ))
                     .width(96),
                     self.field(
                         t,
-                        "Utilisateur",
+                        t!("form-user"),
                         "root",
                         &self.user,
-                        errors.user,
+                        errors.user.clone(),
                         FormMessage::User
                     ),
                 ]
@@ -638,8 +622,8 @@ impl HostForm {
                 column![
                     self.field(
                         t,
-                        "Tags",
-                        "prod, api (séparés par des virgules)",
+                        t!("form-tags"),
+                        &t!("form-tags-placeholder"),
                         &self.tags,
                         None,
                         FormMessage::Tags,
@@ -651,12 +635,9 @@ impl HostForm {
                 self.jump_view(t),
             ]
             .spacing(gap),
-            text(
-                "Les étiquettes « prod », « dev », « staging »… prennent une couleur sur la \
-                 carte de l'hôte."
-            )
-            .size(t.text.sm)
-            .color(c.text_subtle),
+            text(t!("form-tags-hint"))
+                .size(t.text.sm)
+                .color(c.text_subtle),
         ]
         .spacing(t.spacing.x(2.5))
         .into()
@@ -666,7 +647,7 @@ impl HostForm {
     fn jump_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
         let mut choices = vec![HostChoice {
             id: 0,
-            name: "Aucun (connexion directe)".into(),
+            name: t!("form-jump-none"),
         }];
         choices.extend(self.jump_choices.iter().cloned());
         let selected = choices
@@ -674,7 +655,7 @@ impl HostForm {
             .find(|c| c.id == self.jump.unwrap_or(0))
             .cloned();
         column![
-            text("Rebond (ProxyJump)")
+            text(t!("form-jump"))
                 .size(t.text.md)
                 .color(t.colors.text_muted),
             pick_list(choices, selected, FormMessage::Jump)
@@ -691,13 +672,13 @@ impl HostForm {
     fn auth_view<'a>(&'a self, t: &'a Theme, errors: &Errors) -> Element<'a, FormMessage> {
         let c = t.colors;
         let mut col = column![
-            text("Authentification").size(t.text.xl).color(c.text),
+            text(t!("form-section-auth")).size(t.text.xl).color(c.text),
             ui::segmented(
                 t,
                 &[
-                    (AuthChoice::Password, "Mot de passe"),
-                    (AuthChoice::Key, "Clé SSH"),
-                    (AuthChoice::Agent, "Agent SSH"),
+                    (AuthChoice::Password, t!("secret-password")),
+                    (AuthChoice::Key, t!("form-auth-key")),
+                    (AuthChoice::Agent, t!("form-auth-agent")),
                 ],
                 self.auth,
                 FormMessage::Auth,
@@ -705,34 +686,28 @@ impl HostForm {
         ]
         .spacing(t.spacing.x(2.5));
         let hint = match self.auth {
-            AuthChoice::Password => {
-                "Le mot de passe est demandé à la connexion, ou lu dans le trousseau \
-                 déverrouillé. Il n'est jamais écrit dans la liste des hôtes."
-            }
-            AuthChoice::Key => {
-                "La passphrase éventuelle est demandée à la connexion, ou lue dans le \
-                 trousseau déverrouillé."
-            }
-            AuthChoice::Agent => AGENT_HINT,
+            AuthChoice::Password => t!("form-auth-password-hint"),
+            AuthChoice::Key => t!("form-auth-key-hint"),
+            AuthChoice::Agent => agent_hint(),
         };
         if self.auth == AuthChoice::Key {
             col = col.push(
                 row![
                     self.field(
                         t,
-                        "Clé privée",
+                        t!("form-private-key"),
                         "~/.ssh/id_ed25519",
                         &self.key_path,
-                        errors.key_path,
+                        errors.key_path.clone(),
                         FormMessage::KeyPath,
                     ),
-                    ui::secondary_button(t, "Parcourir…", Some(FormMessage::Browse)),
+                    ui::secondary_button(t, t!("form-browse"), Some(FormMessage::Browse)),
                 ]
                 .spacing(t.spacing.x(1.5))
                 .align_y(Alignment::End),
             );
-        } else if let Some(error) = errors.key_path {
-            col = col.push(text(error).size(t.text.sm).color(c.error));
+        } else if let Some(error) = &errors.key_path {
+            col = col.push(text(error.clone()).size(t.text.sm).color(c.error));
         }
         col.push(text(hint).size(t.text.md).color(c.text_muted))
             .into()
@@ -741,15 +716,10 @@ impl HostForm {
     fn fingerprint_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
         let c = t.colors;
         let mono = |s: &'a str| text(s).font(fonts::MONO).size(t.text.sm).color(c.text);
-        let line = |s: &'a str, color| text(s).size(t.text.sm).color(color);
+        let line = |s: String, color| text(s).size(t.text.sm).color(color);
         let content: Element<'a, FormMessage> = match &self.probe {
-            Probe::Idle => line(
-                "La clé du serveur est vérifiée à chaque connexion (known_hosts) ; une première \
-                 connexion demande confirmation. « Tester » permet de la voir dès maintenant.",
-                c.text_muted,
-            )
-            .into(),
-            Probe::Running => line("Connexion au serveur…", c.text_muted).into(),
+            Probe::Idle => line(t!("form-key-idle"), c.text_muted).into(),
+            Probe::Running => line(t!("form-key-running"), c.text_muted).into(),
             Probe::Unknown {
                 fingerprint,
                 key_type,
@@ -757,45 +727,34 @@ impl HostForm {
                 ..
             } => {
                 let mut col = column![
-                    line(
-                        "Serveur joignable, clé jamais approuvée. Vérifiez l'empreinte auprès de \
-                         l'administrateur avant de lui faire confiance :",
-                        c.text_muted
-                    ),
-                    line(key_type, c.text_muted),
+                    line(t!("form-key-unknown"), c.text_muted),
+                    line(key_type.clone(), c.text_muted),
                     mono(fingerprint),
                 ]
                 .spacing(t.spacing.x(1.0));
                 if *other_types {
-                    col = col.push(line(
-                        "Attention : cet hôte est déjà connu avec un AUTRE type de clé.",
-                        c.warning,
-                    ));
+                    col = col.push(line(t!("form-key-other-type"), c.warning));
                 }
                 col.push(ui::primary_button(
                     t,
-                    "Faire confiance à cette clé",
+                    t!("form-trust-key"),
                     Some(FormMessage::Trust),
                 ))
                 .into()
             }
-            Probe::Verified => line("Serveur joignable, clé connue et vérifiée.", c.success).into(),
+            Probe::Verified => line(t!("form-key-verified"), c.success).into(),
             Probe::Mismatch {
                 fingerprint,
                 removal,
             } => column![
-                line(
-                    "LA CLÉ DU SERVEUR A CHANGÉ. Connexion bloquée : il peut s'agir d'une attaque \
-                     (interception). Ne continuez pas sans vérifier auprès de l'administrateur.",
-                    c.error
-                ),
-                line("Clé reçue :", c.text_muted),
+                line(t!("form-key-changed"), c.error),
+                line(t!("form-key-received"), c.text_muted),
                 mono(fingerprint),
                 mono(removal),
             ]
             .spacing(t.spacing.x(0.5))
             .into(),
-            Probe::Failed(error) => line(error, c.error).into(),
+            Probe::Failed(error) => line(error.clone(), c.error).into(),
         };
         let border = match self.probe {
             Probe::Mismatch { .. } => Some(c.error),
@@ -810,13 +769,13 @@ impl HostForm {
 }
 
 /// Où l'agent SSH est cherché, selon le système.
-#[cfg(windows)]
-const AGENT_HINT: &str = "Les clés de l'agent SSH sont proposées une à une ; aucun secret n'est \
-     demandé. Agent cherché : SSH_AUTH_SOCK, puis le service « OpenSSH Authentication Agent », \
-     puis Pageant.";
-#[cfg(not(windows))]
-const AGENT_HINT: &str = "Les clés de l'agent SSH (SSH_AUTH_SOCK) sont proposées une à une ; \
-     aucun secret n'est demandé.";
+fn agent_hint() -> String {
+    if cfg!(windows) {
+        t!("form-auth-agent-hint-windows")
+    } else {
+        t!("form-auth-agent-hint")
+    }
+}
 
 /// Largeur de la modale et hauteur fixe de sa zone de champs (stable d'une section à l'autre).
 const MODAL_WIDTH: f32 = 960.0;
@@ -903,7 +862,10 @@ mod tests {
         f.user = "u".into();
         f.auth = AuthChoice::Key;
         f.key_path = "/chemin/absent".into();
-        assert_eq!(f.errors().key_path, Some("Fichier de clé introuvable."));
+        assert_eq!(
+            f.errors().key_path.as_deref(),
+            Some("Fichier de clé introuvable.")
+        );
         f.auth = AuthChoice::Agent;
         assert!(f.errors().is_empty(), "agent : aucun chemin de clé requis");
         assert_eq!(f.to_host().unwrap().auth, HostAuth::Agent);

@@ -17,6 +17,7 @@ use sshrust_core::{CloseReason, Tunnel, TunnelSpec};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 use crate::session::{self, Connection, SecretSlot};
+use crate::t;
 
 /// Identifiant d'un tunnel : son rang dans la liste de l'hôte.
 pub type TunnelIndex = usize;
@@ -138,11 +139,13 @@ async fn run(
             _ = probe.tick() => {
                 if session.is_closed() {
                     let message = match session.end_reason() {
-                        Some(CloseReason::ConnectionLost(why)) => format!("connexion perdue : {why}"),
-                        Some(CloseReason::ServerDisconnected(why)) => {
-                            format!("le serveur a fermé la connexion ({why})")
+                        Some(CloseReason::ConnectionLost(why)) => {
+                            t!("tunnel-link-lost", reason = why.to_string())
                         }
-                        _ => "connexion fermée".to_owned(),
+                        Some(CloseReason::ServerDisconnected(why)) => {
+                            t!("tunnel-link-server-closed", reason = why.to_string())
+                        }
+                        _ => t!("tunnel-link-closed"),
                     };
                     let failed = TunnelEvent::Failed { message, retryable: true };
                     let _ = output.send((host_id, failed)).await;
