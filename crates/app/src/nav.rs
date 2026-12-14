@@ -5,6 +5,7 @@ use iced::{Alignment, Background, Border, Element, Length};
 
 use crate::app::{App, Message, Page};
 use crate::locking::VaultState;
+use crate::t;
 use crate::ui::{self, Status};
 
 impl App {
@@ -16,31 +17,31 @@ impl App {
         let hosts = self.store.as_ref().map(|s| s.hosts().len()).unwrap_or(0);
 
         let workspace = column![
-            ui::section_label(t, "Espace"),
+            ui::section_label(t, &t!("nav-workspace")),
             ui::nav_item(
                 t,
-                "Terminal",
+                t!("page-terminal"),
                 count(self.tabs.len()),
                 page == Page::Terminal,
                 Message::ShowPage(Page::Terminal),
             ),
             ui::nav_item(
                 t,
-                "Hôtes",
+                t!("page-hosts"),
                 count(hosts),
                 page == Page::Hosts,
                 Message::ShowPage(Page::Hosts),
             ),
             ui::nav_item(
                 t,
-                "Fichiers SFTP",
+                t!("page-sftp"),
                 count(self.sftp_tabs.len()),
                 page == Page::Sftp,
                 Message::ShowPage(Page::Sftp),
             ),
             ui::nav_item(
                 t,
-                "Tunnels",
+                t!("page-tunnels"),
                 count(
                     self.tunnels
                         .runs
@@ -58,10 +59,10 @@ impl App {
         // sinon un clic verrouille le trousseau qu'on voulait consulter.
         let snippets = self.store.as_ref().map(|s| s.snippets().len()).unwrap_or(0);
         let tools = column![
-            ui::section_label(t, "Outils"),
+            ui::section_label(t, &t!("nav-tools")),
             ui::nav_item(
                 t,
-                "Snippets",
+                t!("page-snippets"),
                 count(snippets),
                 page == Page::Snippets,
                 Message::ShowPage(Page::Snippets),
@@ -71,10 +72,10 @@ impl App {
 
         let secrets = self.vault.vault().map(|v| v.len()).and_then(count);
         let security = column![
-            ui::section_label(t, "Sécurité"),
+            ui::section_label(t, &t!("nav-security")),
             ui::nav_item(
                 t,
-                "Trousseau",
+                t!("page-keychain"),
                 secrets,
                 page == Page::Keychain,
                 Message::ShowPage(Page::Keychain),
@@ -92,7 +93,7 @@ impl App {
             self.update_card(),
             ui::nav_item(
                 t,
-                "Réglages",
+                t!("page-settings"),
                 None,
                 page == Page::Settings,
                 Message::ShowPage(Page::Settings),
@@ -116,22 +117,18 @@ impl App {
         let (status, title, detail) = match &self.vault {
             VaultState::Absent => (
                 Status::Idle,
-                "Pas de trousseau".to_owned(),
-                "Secrets non enregistrés".to_owned(),
+                t!("vault-card-absent"),
+                t!("vault-card-absent-detail"),
             ),
             VaultState::Locked => (
                 Status::Pending,
-                "Trousseau verrouillé".to_owned(),
-                "Mot de passe maître requis".to_owned(),
+                t!("vault-card-locked"),
+                t!("vault-card-locked-detail"),
             ),
             VaultState::Unlocked(vault) => (
                 Status::Ok,
-                "Trousseau déverrouillé".to_owned(),
-                match vault.len() {
-                    0 => "Aucun secret · Ctrl+Maj+L".to_owned(),
-                    1 => "1 secret · Ctrl+Maj+L".to_owned(),
-                    n => format!("{n} secrets · Ctrl+Maj+L"),
-                },
+                t!("vault-card-unlocked"),
+                t!("vault-card-secrets", count = vault.len()),
             ),
         };
         let radius = t.radius.md;

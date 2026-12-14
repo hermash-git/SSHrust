@@ -274,6 +274,8 @@ impl App {
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
+        // Langue fixée ici et non dans `with` : la démonstration et les tests gardent la leur.
+        crate::i18n::set(settings.language.resolve());
         let mut app = Self::with(paths, settings, settings_path);
         app.count_ssh_config_hosts();
         app
@@ -1458,7 +1460,7 @@ impl App {
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
-            self.error(format!("réglages non enregistrés : {e}"));
+            self.error(crate::t!("settings-not-saved", error = e.to_string()));
         }
     }
 

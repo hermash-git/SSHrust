@@ -588,7 +588,7 @@ pub fn segmented<'a, T: Copy + PartialEq + 'a, M: Clone + 'a>(
 /// facultatif.
 pub fn nav_item<'a, M: Clone + 'a>(
     t: &Theme,
-    label: &'a str,
+    label: impl text::IntoFragment<'a>,
     badge: Option<String>,
     active: bool,
     on_press: M,

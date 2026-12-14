@@ -5012,6 +5012,7 @@ name = "sshrust-app"
 version = "0.2.0"
 dependencies = [
  "directories",
+ "fluent-bundle",
  "fontdb",
  "iced",
  "minisign-verify",
@@ -5022,9 +5023,11 @@ dependencies = [
  "sshrust-core",
  "sshrust-terminal",
  "sshrust-vault",
+ "sys-locale",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "ttf-parser",
+ "unic-langid",
  "ureq",
  "webbrowser",
 ]
