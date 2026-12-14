@@ -5009,7 +5009,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "directories",
  "fluent-bundle",
@@ -5034,7 +5034,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crossterm",
  "russh",
@@ -5049,7 +5049,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-terminal"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "alacritty_terminal",
  "iced",
@@ -5060,7 +5060,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-vault"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "age",
  "serde",
