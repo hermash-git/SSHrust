@@ -5,25 +5,25 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Planned for v0.3: English interface (multiple languages), keyword highlighting, button bar, session logging, split panes, nested folders, logon actions, serial port and Telnet.
+> Status: **v0.2.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. v0.3 in progress: the interface is available in **English and French** (Settings › Appearance › Language). Planned next: keyword highlighting, button bar, session logging, split panes, nested folders, logon actions, serial port and Telnet.
 >
-> The interface is currently in **French** only. The security design ([docs/securite.md](docs/securite.md)) and screen specification ([docs/ecrans.md](docs/ecrans.md)) are also in French.
+> The security design ([docs/securite.md](docs/securite.md)) and screen specification ([docs/ecrans.md](docs/ecrans.md)) are in French.
 
-![Home](docs/captures/01-accueil.png)
+![Home](docs/captures/en/01-accueil.png)
 
 | Terminal | SFTP |
 |---|---|
-| ![Terminal](docs/captures/03-terminal.png) | ![SFTP](docs/captures/04-sftp.png) |
+| ![Terminal](docs/captures/en/03-terminal.png) | ![SFTP](docs/captures/en/04-sftp.png) |
 | **Host form** | **Settings** |
-| ![Host form](docs/captures/02-formulaire.png) | ![Settings](docs/captures/06-reglages.png) |
+| ![Host form](docs/captures/en/02-formulaire.png) | ![Settings](docs/captures/en/06-reglages.png) |
 | **Unknown host key** | **Changed host key (blocking)** |
-| ![Unknown key](docs/captures/05-cle-inconnue.png) | ![Changed key](docs/captures/08-cle-modifiee.png) |
+| ![Unknown key](docs/captures/en/05-cle-inconnue.png) | ![Changed key](docs/captures/en/08-cle-modifiee.png) |
 | **Locked keychain** | **Keychain** |
-| ![Lock screen](docs/captures/07-verrouillage.png) | ![Keychain](docs/captures/11-trousseau.png) |
+| ![Lock screen](docs/captures/en/07-verrouillage.png) | ![Keychain](docs/captures/en/11-trousseau.png) |
 | **Light theme** | |
-| ![Home, light](docs/captures/09-accueil-clair.png) | |
+| ![Home, light](docs/captures/en/09-accueil-clair.png) | |
 | **Tunnels** | |
-| ![Tunnels](docs/captures/12-tunnels.png) | |
+| ![Tunnels](docs/captures/en/12-tunnels.png) | |
 
 ## Features
 
@@ -37,7 +37,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Snippets and palette**: saved commands sent to one or several sessions (confirmation before sending to several); command palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) to open hosts, tabs, pages, snippets and actions from the keyboard, with fuzzy search.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
-- **Settings**: dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.
+- **Settings**: interface language (English, French, or the system language), dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.
 
 ## Installation
 
@@ -126,7 +126,7 @@ Other tools:
 - terminal rendering speed: `cargo run --release -p sshrust-app --example flood`;
 - keychain key-derivation cost: `cargo run --release -p sshrust-vault --example kdf_timing`;
 - icon: `cargo run -p sshrust-app --example icon`;
-- README screenshots (fake data, no connection): `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app`.
+- README screenshots (fake data, no connection): `SSHRUST_SCREENSHOT=docs/captures/en SSHRUST_SCREENSHOT_LANG=en cargo run --release -p sshrust-app` (French: `SSHRUST_SCREENSHOT=docs/captures`).
 
 | Folder | Role |
 |---|---|
@@ -134,7 +134,7 @@ Other tools:
 | `crates/vault` | Encrypted keychain (age) |
 | `crates/terminal` | Terminal engine, keyboard input, iced widget |
 | `crates/app` | iced application (screens, theme, fonts, settings) |
-| `docs/` | Screen specification, security document, screenshots (French) |
+| `docs/` | Screen specification, security document, screenshots (English in `docs/captures/en`, French in `docs/captures`) |
 | `docker/` | Local SSH test server (throwaway credentials) |
 
 ## License

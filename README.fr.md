@@ -5,7 +5,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : **v0.2.0** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. v0.3 prévue : interface en plusieurs langues (anglais, français), surlignage de mots-clés, barre de boutons, journal de session, volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : **v0.2.0** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. v0.3 en cours : l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu ensuite : surlignage de mots-clés, barre de boutons, journal de session, volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -35,7 +35,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
 - **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
-- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
+- **Réglages** : langue de l’interface (français, anglais, ou celle du système), thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 
 ## Installation
 
@@ -124,7 +124,7 @@ Autres outils :
 - fluidité du terminal : `cargo run --release -p sshrust-app --example flood` ;
 - coût du trousseau : `cargo run --release -p sshrust-vault --example kdf_timing` ;
 - icône : `cargo run -p sshrust-app --example icon` ;
-- captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app`.
+- captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app` (en anglais : `SSHRUST_SCREENSHOT=docs/captures/en SSHRUST_SCREENSHOT_LANG=en`).
 
 | Dossier | Rôle |
 |---|---|
@@ -132,7 +132,7 @@ Autres outils :
 | `crates/vault` | Trousseau chiffré (age) |
 | `crates/terminal` | Moteur de terminal, saisie clavier, widget iced |
 | `crates/app` | Application iced (écrans, thème, polices, réglages) |
-| `docs/` | Spécification des écrans, document de sécurité, captures |
+| `docs/` | Spécification des écrans, document de sécurité, captures (françaises dans `docs/captures`, anglaises dans `docs/captures/en`) |
 | `docker/` | Serveur SSH de test local (identifiants jetables) |
 
 ## Licence
