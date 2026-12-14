@@ -7,7 +7,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 
 > Status: **v0.2.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. v0.3 in progress: the interface is available in **English and French** (Settings › Appearance › Language). Planned next: keyword highlighting, button bar, session logging, split panes, nested folders, logon actions, serial port and Telnet.
 >
-> The security design ([docs/securite.md](docs/securite.md)) and screen specification ([docs/ecrans.md](docs/ecrans.md)) are in French.
+> Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
 ![Home](docs/captures/en/01-accueil.png)
 

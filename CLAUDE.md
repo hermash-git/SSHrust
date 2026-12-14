@@ -36,7 +36,7 @@ Décision du 2026-12-14 : SSHRUST gère aussi Telnet et le port série (étape 2
 - Avant toute crate : vérifier version, licence et maintenance (`cargo info`). Ne pas ajouter de dépendance sans l'annoncer en une phrase.
 - Chaque étape se termine par des tests ou une vérification manuelle lançable : donner la commande exacte et ce qu'il faut observer.
 - Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `push` ni de `reset --hard` sans demande. Branche de travail : `dev` (suit `origin/dev`) ; on ne pousse plus directement sur `main`, qui ne reçoit `dev` que par fusion ou pull request demandée.
-- À chaque étape validée, mettre à jour `CLAUDE.md` (section « État actuel ») et les deux README (`README.md` en anglais, qui fait foi ; `README.fr.md`, sa traduction).
+- À chaque étape validée, mettre à jour `CLAUDE.md` (section « État actuel ») et les deux README (`README.md` en anglais, qui fait foi ; `README.fr.md`, sa traduction). Même règle pour `docs/` : `security.md` et `screens.md` en anglais font foi, `securite.md` et `ecrans.md` sont leurs traductions (toute modification de sécurité va dans les deux).
 - Dire honnêtement ce qui n'a pas pu être vérifié (par exemple une fenêtre graphique).
 
 # Pile technique (décidée)

@@ -1,7 +1,13 @@
+[English](security.md) · **Français**
+
 # SSHRUST : sécurité (document de relecture)
 
 État : étape 5 complète : **5a** (russh 0.66.1), **5b** (known_hosts), **5c** (coffre),
-**5d** (verrouillage), **5e** (agent SSH).
+**5d** (verrouillage), **5e** (agent SSH). Les étapes suivantes qui touchent à la sécurité ont
+leur propre section plus bas.
+
+Dans l'interface, le coffre chiffré s'appelle le **trousseau** ; dans le code, c'est toujours
+le `vault` (`crates/vault`, `vault.age`).
 
 ## Menaces prises en compte
 
@@ -48,14 +54,14 @@ certificat d'hôte est vérifié par sa clé publique (aucune autorité gérée)
 1. `probe_host_key` : échange de clés avec un gestionnaire qui **mémorise puis refuse** la
    clé. Aucune authentification, aucun secret demandé ni envoyé.
 2. `known` → suite (secret éventuel, puis session).
-   `unknown` → modale « Clé d'hôte inconnue » : type, empreinte SHA256 complète,
-   « Accepter et continuer » / « Annuler » (Échap = annuler). Accepter **ajoute la clé
-   lue** au fichier de SSHRUST.
+   `unknown` → modale « Première connexion à ce serveur » : type, empreinte SHA256 complète,
+   « Faire confiance et se connecter » / « Annuler » (Échap = annuler). Faire confiance
+   **ajoute la clé lue** au fichier de SSHRUST.
    `changed` → écran rouge **bloquant** sans bouton d'acceptation par défaut ; il indique le
    fichier et la commande standard `ssh-keygen -R "[hôte]:port" -f "<fichier>"` (les numéros
    de ligne de russh sont faux après une ligne de commentaire, on ne les affiche pas).
    **Remplacement volontaire** (décision de l'utilisateur) : un bouton rouge secondaire
-   « Remplacer l'ancienne clé » apparaît ; il reste désactivé tant que le **nom exact de
+   « Faire confiance à la nouvelle clé » apparaît ; il reste désactivé tant que le **nom exact de
    l'hôte** n'a pas été retapé (`replace_confirmed`). `KnownHosts::replace` retire alors les
    entrées en clair de cet hôte du fichier de SSHRUST (copie `<fichier>.old`, comme
    `ssh-keygen -R`) puis enregistre la nouvelle clé, et la clé est revérifiée. Si l'ancienne
@@ -70,8 +76,8 @@ certificat d'hôte est vérifié par sa clé publique (aucune autorité gérée)
 3. La session revérifie la clé avec la politique `KnownHosts` : si elle a changé entre la
    lecture et la connexion, la connexion échoue (`UnknownHostKey` / `HostKeyChanged`).
 
-Le bouton « Tester la connexion » du formulaire suit les mêmes règles ; « Faire confiance »
-écrit la clé lue dans le fichier de SSHRUST.
+Le bouton « Tester la connexion » du formulaire suit les mêmes règles ; « Faire confiance à
+cette clé » écrit la clé lue dans le fichier de SSHRUST.
 
 ### Migration de l'étape 4
 
@@ -122,17 +128,18 @@ maître dans les octets).
 
 ### Application
 
-- Création depuis la barre de statut : mot de passe maître saisi deux fois, **10 caractères
+- Création depuis la barre latérale : mot de passe maître saisi deux fois, **10 caractères
   minimum** (`check_master`), avertissement « ne peut pas être récupéré ».
 - Coffre existant : **écran de verrouillage** au démarrage, fond **opaque** (rien de visible
   dessous) ; au démarrage seulement, « Continuer sans le coffre » est possible. Pendant
   l'affichage de cet écran, **aucune touche** n'atteint les sessions ni les raccourcis.
+  Libellé : « Continuer sans le trousseau ».
 - Mauvais mot de passe : message, champ vidé, nouvel essai.
-- Secrets : la modale de connexion propose « Enregistrer dans le coffre » (si ouvert) ;
+- Secrets : la modale de connexion propose « Enregistrer dans le trousseau » (si ouvert) ;
   à la connexion, ordre de recherche : coffre, puis mémorisé pour la session, puis saisie.
   Supprimer un hôte oublie son secret ; le menu de l'hôte permet d'oublier un secret devenu
   faux (il n'est jamais effacé automatiquement).
-- Verrouillage manuel (bouton de la barre de statut) : coffre détruit, secrets « pour la
+- Verrouillage manuel : coffre détruit, secrets « pour la
   session » effacés, écran de verrouillage NON contournable. Les sessions ouvertes restent
   actives dessous.
 - Écritures : une seule à la fois (`SaveQueue`) ; une demande pendant une écriture en
@@ -145,7 +152,7 @@ maître dans les octets).
   `SSHRUST_AUTO_LOCK_SECS` pour les essais, minimum 5 s). Activité = touche, clic, molette,
   y compris dans un champ ; PAS les mouvements de souris (trop fréquents) ni la sortie des
   sessions (qui n'est pas une présence humaine).
-- **Manuel** : Ctrl+Maj+L ou le bouton de la barre de statut.
+- **Manuel** : Ctrl+Maj+L ou le bouton « Verrouiller maintenant » de la page Trousseau.
 - Actif seulement si un coffre existe (son mot de passe maître déverrouille) et que l'écran
   n'est pas déjà verrouillé. Sans coffre, Ctrl+Maj+L explique qu'il faut en créer un.
 - Effet : coffre déchiffré détruit, secrets « pour la session » effacés, modale fermée,
@@ -160,8 +167,8 @@ maître dans les octets).
   tampons internes de `toml`/`age` : non effacés.
 - Le mot de passe maître reste en mémoire tant que le coffre est ouvert (nécessaire pour
   rechiffrer à chaque modification).
-- Pas encore de changement de mot de passe maître dans l'interface (l'API existe :
-  `Vault::change_master`) ; prévu avec les réglages (étape 8).
+- Le mot de passe maître se change dans Réglages › Sécurité (`Vault::change_master`, après
+  `Vault::verify_master`).
 
 ## Agent SSH (5e)
 
@@ -241,7 +248,7 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
   nature de sa cause (une clé changée n'est jamais réessayée automatiquement).
 - **Reconnexion** : automatique seulement si le secret de la cible ET de chaque rebond est
   disponible sans invite ; sinon la session se rouvre depuis la page Hôtes.
-- **Formulaire** : la liste « Rebond » ne propose que des hôtes qui ne créent pas de boucle ;
+- **Formulaire** : la liste « Rebond (ProxyJump) » ne propose que des hôtes qui ne créent pas de boucle ;
   l'enregistrement le revérifie. Supprimer un hôte utilisé comme rebond affiche lesquels en
   dépendent. « Tester » ne lit pas la clé d'un hôte derrière un rebond (elle l'est à la
   première connexion, à travers le rebond).
@@ -293,7 +300,7 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 
 - `links.rs` / `engine.rs` : schémas autorisés et refusés (dont `file://` en OSC 8), ponctuation finale retirée, adresses repliées, liens OSC 8 ; Docker : `links_sent_by_the_server_are_found`.
 
-- `crates/vault` (9) : aller-retour, suppression persistée, mauvais mot de passe, fichier
+- `crates/vault` (10) : aller-retour, suppression persistée, mauvais mot de passe, fichier
   illisible et en 0600, falsification détectée (en-tête et contenu), changement de mot de
   passe maître, refus d'écraser un coffre, `Debug` sans secret, règles du mot de passe maître.
 - `locking.rs` : file d'écritures (jamais deux à la fois, rejoue l'état le plus récent),

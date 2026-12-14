@@ -1,0 +1,340 @@
+**English** · [Français](securite.md)
+
+# SSHRUST: security (review document)
+
+Status: step 5 is complete: **5a** (russh 0.66.1), **5b** (known_hosts), **5c** (keychain),
+**5d** (locking), **5e** (SSH agent). Later steps that touch security have their own sections
+below.
+
+In the interface, the encrypted vault is called the **keychain**; in the code it is still the
+`vault` (`crates/vault`, `vault.age`).
+
+## Threats addressed
+
+| Threat | Response |
+|---|---|
+| Intercepted connection (man in the middle) | Host key checked at every connection; changed key = connection blocked |
+| Malicious server exploiting the client | russh upgraded to 0.66.1 (RUSTSEC-2026-0492, -0493, -0494 fixed) |
+| Secrets readable on disk | Only in the encrypted keychain (age), on explicit request; nothing in plain text |
+| Secrets in logs | No `println!`/`tracing` of a secret; masked `Debug` (`Auth`, `SecretSlot`) |
+| Malicious paste into the terminal | `encode_paste` removes every control character (including `ESC [ 201 ~`) |
+
+Currently out of scope: a compromised local machine (keylogger, reading the process
+memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
+
+## Host key verification (5b)
+
+Code: `crates/core/src/known_hosts.rs`, `crates/core/src/session.rs` (`Client::check_server_key`),
+`crates/app/src/app.rs` (`connect`, `on_host_key`), `crates/app/src/form.rs` (`judge`).
+
+### Files
+
+- **`~/.config/sshrust/known_hosts`** (Linux; `SSHRUST_KNOWN_HOSTS` for another file):
+  OpenSSH format, the only file SSHRUST writes.
+- **`~/.ssh/known_hosts`** (`SSHRUST_SSH_KNOWN_HOSTS`): **read-only**, to recognise servers
+  already approved with OpenSSH. Hashed names (`HashKnownHosts`) are recognised.
+
+### Rules (`KnownHosts::check`)
+
+1. A recorded key **of the same type but different**, in **any** file: `Changed` →
+   connection **blocked**, even if another file knows the presented key (stricter than
+   russh's lookup, which stops at the first match).
+2. Identical key found and no difference elsewhere: `Known`.
+3. Otherwise `Unknown`; `other_types = true` if the host is known with other key types
+   (stronger warning, as in OpenSSH).
+4. Unreadable entry for this host, or unreadable file: **error** (refusal, no guessing).
+   Missing file: ignored.
+
+The comparison is on the key data (`key_data`), not on the comment. A host certificate is
+checked through its public key (no authority is handled).
+
+### Connection flow (application)
+
+1. `probe_host_key`: key exchange with a handler that **records and then refuses** the key.
+   No authentication; no secret is requested or sent.
+2. `known` → continue (secret if needed, then session).
+   `unknown` → "First connection to this server" modal: key type, full SHA256 fingerprint,
+   "Trust and connect" / "Cancel" (Escape = cancel). Trusting **adds the key that was read**
+   to SSHRUST's file.
+   `changed` → **blocking** red screen with no accept button by default; it shows the file
+   and the standard command `ssh-keygen -R "[host]:port" -f "<file>"` (russh's line numbers
+   are wrong after a comment line, so they are not shown).
+   **Deliberate replacement** (the user's decision): a secondary red button "Trust the new
+   key" appears; it stays disabled until the **exact host name** has been retyped
+   (`replace_confirmed`). `KnownHosts::replace` then removes this host's plain-text entries
+   from SSHRUST's file (copy to `<file>.old`, like `ssh-keygen -R`), records the new key, and
+   the key is checked again. If the old key is in a read-only file (`~/.ssh/known_hosts`),
+   the button is offered too (the user's decision, v0.2): that file is not modified (the
+   `ssh-keygen -R` command is shown to clean it up), but a key approved in SSHRUST's file
+   **is authoritative** for the host: `check` reads that file first and answers "known"
+   without looking at the read-only files. Rationale: this key can only have been written
+   there by an explicit decision (trust at the first connection, or replacement after
+   retyping the name). A key known ONLY to a read-only file stays blocked if another file
+   knows a different key.
+3. The session checks the key again with the `KnownHosts` policy: if it changed between
+   reading and connecting, the connection fails (`UnknownHostKey` / `HostKeyChanged`).
+
+The form's "Test connection" button follows the same rules; "Trust this key" writes the key
+that was read to SSHRUST's file.
+
+### Migration from step 4
+
+Fingerprints approved at step 4 (`fingerprint` field of `hosts.toml`): at the first check,
+if the server key has **the same fingerprint**, it is added to `known_hosts` and the field is
+cleared; if it is **different**, the connection is blocked. The field is never written again.
+
+### "Fixed fingerprint" policy
+
+`HostKeyPolicy::Fingerprint` (exact expected fingerprint) is used by the tests and the CLI
+(`crates/core/examples/shell.rs`). There is **no** policy that accepts any key.
+
+## Encrypted keychain (5c)
+
+Code: `crates/vault/src/lib.rs` (core), `crates/app/src/locking.rs` (application).
+
+### Cryptographic choice
+
+**age** (crate `age` 0.13, no options): the master password is derived with **scrypt**, the
+content is encrypted and authenticated with streaming **ChaCha20-Poly1305**. We wrote no
+format, no nonce handling and no parameters: everything is delegated to age (specified
+format, recoverable with the `age`/`rage` tool). scrypt cost tuned by age for ~1 s:
+**1.2 s** measured here in release (`cargo run --release -p sshrust-vault --example kdf_timing`).
+When opening, age refuses a cost more than 16 times the machine's (protection against a
+booby-trapped file).
+
+### File
+
+`~/.config/sshrust/vault.age` (`SSHRUST_VAULT_FILE`), written atomically (temporary file then
+rename), permissions **0600**. On Windows (`%APPDATA%\sshrust\config\vault.age`), Unix bits do
+not exist: the file inherits the user profile's permissions (the user, SYSTEM and
+administrators only), which is equivalent to 0600; it is encrypted anyway. Same for
+`hosts.toml`. Decrypted content: TOML `version` + list of `host_id` / `secret` (passwords and
+passphrases only; private keys stay in their own files). Unreadable in a text editor: checked
+by a test (no secret, field name or master password in the bytes).
+
+### In memory
+
+- Open keychain: secrets in `Zeroizing<String>`, master password in a `SecretString` (wiped
+  on drop). **Locking = destroying the `Vault` value.**
+- The decrypted content read from disk goes through a `Zeroizing` buffer, then each `String`
+  is **moved** (same buffer) into a `Zeroizing`.
+- To write, `save_job` serialises into a `Zeroizing` buffer and wipes the temporary copies of
+  the secrets; the (slow) encryption then runs in `spawn_blocking`.
+- `Debug` of `Vault`, `SaveJob` and `VaultHandoff`: no secret.
+
+### Application
+
+- Creation from the sidebar: master password typed twice, **at least 10 characters**
+  (`check_master`), "cannot be recovered" warning.
+- Existing keychain: **lock screen** at startup, **opaque** background (nothing visible
+  underneath); at startup only, "Continue without the keychain" is possible. While this
+  screen is shown, **no key** reaches the sessions or the shortcuts.
+- Wrong password: message, field cleared, try again.
+- Secrets: the connection prompt offers "Save in the keychain" (if open); when connecting,
+  the lookup order is: keychain, then remembered for the session, then prompt. Deleting a
+  host forgets its secret; the host menu can forget a secret that has become wrong (it is
+  never deleted automatically).
+- Manual locking: keychain destroyed, "for this session" secrets wiped, lock screen that can
+  NOT be bypassed. Open sessions keep running underneath.
+- Writes: one at a time (`SaveQueue`); a request during a write triggers another one with the
+  latest state, so an old save never overwrites a newer one.
+
+### Locking (5d)
+
+- **Automatic** after **15 minutes** without activity (`AUTO_LOCK_AFTER`;
+  `SSHRUST_AUTO_LOCK_SECS` for testing, minimum 5 s). Activity = key press, click, wheel,
+  including in a field; NOT mouse moves (too frequent) nor session output (which is not a
+  human presence).
+- **Manual**: Ctrl+Shift+L or the "Lock now" button of the Keychain page.
+- Only active if a keychain exists (its master password unlocks) and the screen is not
+  already locked. Without a keychain, Ctrl+Shift+L explains that one must be created.
+- Effect: decrypted keychain destroyed, "for this session" secrets wiped, modal closed, lock
+  screen that **cannot be bypassed** and is opaque; no key reaches the sessions, which keep
+  running underneath.
+- When unlocking, the inactivity clock restarts from zero (otherwise it would lock again at
+  once).
+- Checked by a timer every `delay / 4` (bounded between 1 and 30 s).
+
+### Known limits (keychain)
+
+- Typed text (master password, secrets) goes through iced `String`s and through the internal
+  buffers of `toml`/`age`: not wiped.
+- The master password stays in memory while the keychain is open (needed to re-encrypt on
+  every change).
+- The master password can be changed in Settings › Security (`Vault::change_master`, after
+  `Vault::verify_master`).
+
+## SSH agent (5e)
+
+Code: `crates/core/src/session.rs` (`authenticate_with_agent`).
+
+- Private keys **stay in the agent**: SSHRUST never reads or receives the key; the agent signs
+  the authentication challenge. No secret is requested or stored.
+- Unix: `SSH_AUTH_SOCK` socket (or an explicit path, used by the tests).
+- Windows: the `SSH_AUTH_SOCK` named pipe if set, otherwise the "OpenSSH Authentication Agent"
+  service (`\\.\pipe\openssh-ssh-agent`), otherwise Pageant (PuTTY). The agent is reached
+  **before** the server: missing or empty agent = clear error, with no network traffic.
+- Each identity in the agent is offered until one is accepted (best RSA hash chosen if
+  needed). Beware: an agent loaded with many keys can hit the server's `MaxAuthTries`, as
+  with OpenSSH.
+- Agent forwarding to the server is **not** enabled.
+
+## Clickable links (10c)
+
+Terminal text comes from the server: a displayed link (plain address, or an OSC 8 link whose
+visible text may differ from the address) cannot be trusted.
+
+- Opened only by a deliberate gesture: Ctrl+click (Cmd+click on macOS) on the link underlined
+  while hovering with Ctrl held. Never opened automatically.
+- Allowed schemes: `http://`, `https://`, `mailto:` (`links::is_openable`, tested). Refused:
+  `file://`, local paths, `javascript:`, `smb://`, any other scheme; addresses longer than
+  2,048 bytes, or with a space or a control character. A refused link is not even underlined.
+- Opened with the `webbrowser` crate (default browser) rather than `open`: `open` hands the
+  target to the system opener, which would also launch a file or an executable. The filter is
+  checked again right before the call, which happens off the UI thread.
+
+## Tunnels (11) — reviewed on 2026-12-12
+
+- **Fixed during the review**: a -R tunnel on a FIXED port was registered under port 0
+  (russh 0.66 returns 0 when the server's reply contains no port): every channel was refused
+  and `stop()` cancelled the wrong port, so the listener stayed open on the server (test
+  `remote_tunnel_on_a_fixed_port_works_and_is_released`). The form no longer rewrites a
+  hand-chosen listening address (e.g. `192.168.1.10`) to `0.0.0.0`, and the checkbox shows
+  the actual address. A repeated accept error no longer makes the listening loop spin (100 ms
+  pause).
+
+- **Listening**: `127.0.0.1` by default. Listening on another address (`0.0.0.0`) is an
+  explicit checkbox in the form, with a warning; the tunnel then carries a red "network"
+  badge and the preview reminds it (`TunnelSpec::is_exposed`, tested). The listening address
+  must be a literal IP (or `localhost`): no DNS name that could target an unexpected
+  interface.
+- **Remote tunnel (-R)**: the server can open a `forwarded-tcpip` channel ONLY for a tunnel
+  requested by this session (exact address and port); any other channel is refused
+  ("administratively prohibited") with no local connection. With `GatewayPorts no` (the
+  common case), the server only listens on its loopback.
+- **Connection**: one dedicated SSH connection per host, opened through the normal flow (host
+  key read then confirmed or blocked, secret from the keychain or prompt) and closed when the
+  host's last tunnel stops; dropping the connection stops all its tunnels.
+- **File**: tunnels are stored in `hosts.toml` (`[[hosts.tunnel]]`), with no secret.
+- **Known limit**: a local tunnel accepts any connection that reaches its port (like
+  `ssh -L`); on `127.0.0.1`, that includes other accounts on the same machine.
+- **Test server**: `docker/Dockerfile` adds `cont-init/50-tunnels`
+  (`AllowTcpForwarding yes`, `GatewayPorts` left at `no`).
+
+## Jump hosts / ProxyJump (12) — reviewed on 2026-12-12
+
+- **Key checked at EVERY hop**: each jump host, then the target, goes through the flow of a
+  direct host, in order: key read (`Session::probe_host_key` through the hops already
+  crossed, accepting nothing), confirmed if unknown, connection BLOCKED if changed; a secret
+  for each hop (keychain, remembered or prompt). Nothing is sent to the target before every
+  hop has been checked. The session then checks each key again (`known_hosts`), as for a
+  direct connection (tests `changed_jump_key_blocks_before_anything_else`,
+  `changed_key_behind_the_jump_blocks`).
+- **Never direct**: a host that goes through a jump host is never reached directly, even if
+  the flow was interrupted (`a_host_behind_a_jump_never_connects_directly`). A deleted jump
+  host or a loop stops the connection before any key is read (`JumpError`). During a flow,
+  any other connection is refused (a late key read cannot open a session to the jump host).
+- **What a jump host sees**: only end-to-end encrypted traffic (`direct-tcpip` channel then
+  `connect_stream`); no agent forwarding (`ForwardAgent`) is requested. The jump host knows
+  the target's address and port.
+- **Errors**: `Error::Jump` names the failing jump host (`jump host "bastion": …`) and keeps
+  the nature of its cause (a changed key is never retried automatically).
+- **Reconnection**: automatic only if the secret of the target AND of every jump host is
+  available without a prompt; otherwise the session is reopened from the Hosts page.
+- **Form**: the "Jump host (ProxyJump)" list only offers hosts that do not create a loop;
+  saving checks it again. Deleting a host used as a jump host shows which hosts depend on
+  it. "Test connection" does not read the key of a host behind a jump host (it is read at the
+  first connection, through the jump host).
+- **Import**: a `ProxyJump` naming a single, already known host is imported; chains (`a,b`),
+  `user@host:port` forms and `none` are not (reported after the import).
+- **Known limits**: tests run on a single server that reaches itself (not two distinct host
+  keys); the hops' secrets are copied while the next hop's key is read (`Zeroizing`, wiped
+  afterwards).
+
+## SFTP: several items and folders (15)
+
+- A name received from the server is never used locally if it could leave the chosen folder:
+  `is_safe_name` refuses the empty name, `.`, `..`, `/`, `\\`, the null character (and `:` on
+  Windows). The item is skipped and counted ("N skipped") instead of being written.
+- Inside a transferred folder, symbolic links and special files are never followed (neither
+  locally nor on the server): no copy outside the tree and no loop. Depth limited to 32
+  levels. Only items picked by hand are followed if they are links (as before).
+- Overwriting: every item already present at the destination is listed in a single
+  confirmation; an existing folder is completed (its files with the same name are replaced).
+- An interrupted file is handled as before (`.part` deleted locally, partial file deleted on
+  the server); the files of the batch already copied are kept.
+
+## Updates (16)
+
+- Only source: `api.github.com/repos/hermash-git/SSHrust/releases/latest` over HTTPS (rustls,
+  bundled Mozilla roots); drafts and pre-releases are never offered; a version is only offered
+  if it is NEWER (no downgrade).
+- A package is only offered if a `.minisig` signature is published next to it. The package is
+  downloaded IN MEMORY (512 MB at most) and nothing is written to disk before the minisign
+  check (`minisign-verify`, pre-hashed Ed25519, no homemade cryptography) with the public key
+  BUILT INTO the application.
+- The (signed) trusted comment must contain `file:<name of the downloaded file>`: an old,
+  correctly signed package cannot be served again under the name of a new version.
+- Installation: AppImage replaced through a temporary file + rename (never half-written);
+  Windows installer launched, then the app closes; DMG opened (the user drags the app);
+  `.deb` saved with the `sudo apt install …` command (the application never elevates its
+  privileges).
+- Private key: GitHub secret `MINISIGN_SECRET_KEY`, used only by the workflow's `sign` job
+  (temporary 0600 file deleted after use); it never goes through Claude. The project's public
+  key is built into `update.rs` (`PUBLIC_KEY`, ID `A1801DA882CBF805`, Ed25519 created with
+  `minisign -G -E -W`: otherwise minisign 2.x creates an SLH-DSA key that neither
+  `minisign-verify` nor the workflow's minisign 0.11 can read). If the private key is lost or
+  leaked: new key pair, new secret, and a new version of the application that users install
+  by hand.
+- Privacy: at most one request a day, can be turned off (Settings › Updates); only the
+  `User-Agent: SSHRUST/<version>` header is sent.
+- Limit: v0.1.0 does not know about updates; v0.2.0 has to be installed by hand once.
+
+## Secrets (current state)
+
+- Typed in a masked modal; the secret goes into a `SecretSlot` (single-use slot emptied when
+  the session task reads it). The identity of the iced subscription relies on the slot's
+  pointer: **no secret ever enters a hash**.
+- "Remember for this session": `Zeroizing<String>` in memory, forgotten if a session to this
+  host fails, wiped on close.
+- Private key loaded **before** any connection (wrong passphrase = immediate failure, with no
+  traffic); passphrase requested only if the key is encrypted.
+
+### Known limits (copies that are not wiped)
+
+- russh copies the password into an internal `String` and reads the key file into an internal
+  `String`: not wiped.
+- Text typed in the masked field goes through iced `String`s (messages, widget state): not
+  wiped.
+- These copies live in the process memory; they are never written to disk or logged.
+
+## Tests
+
+- Tunnels: validation (IP address, ports, name), exposure, TOML format; Docker
+  (`tunnel_docker.rs`): traffic both ways through -L (sshd banner), server traffic coming back
+  through -R (port assigned by the server), local port already in use; application task
+  (`task_starts_reports_and_stops_a_tunnel`).
+- `links.rs` / `engine.rs`: allowed and refused schemes (including `file://` in OSC 8),
+  trailing punctuation removed, wrapped addresses, OSC 8 links; Docker:
+  `links_sent_by_the_server_are_found`.
+- `crates/vault` (10): round trip, persisted removal, wrong password, unreadable file in
+  0600, tampering detected (header and content), master password change, refusal to overwrite
+  a keychain, `Debug` without secrets, master password rules.
+- `locking.rs`: write queue (never two at once, replays the latest state), exact inactivity
+  delay (and a clock going backwards), bounded check interval.
+- `known_hosts.rs` (10): known / unknown / other types, changed key in the read-only file,
+  "changed" wins over "known" unless approved in SSHRUST's file (which is authoritative),
+  hashed names, writes limited to SSHRUST's file, missing files, unreadable entry = error,
+  `ssh-keygen -R` command, replacement (other hosts kept, `.old` backup, read-only files never
+  modified, replaced key accepted despite the old one in OpenSSH's file).
+- `app.rs`: replacement confirmation (exact name, case included, never empty).
+- `form.rs`: explicit trust required, changed key cannot be accepted, migration.
+- Docker (`crates/core/tests/docker.rs`): `known_hosts_flow_unknown_then_known`,
+  `known_hosts_changed_key_blocks`, wrong fixed fingerprint,
+  `agent_authentication_with_real_ssh_agent` (real `ssh-agent`: empty, then `ssh-add`,
+  successful connection, missing socket).
+
+```bash
+cargo test --workspace
+SSHRUST_TEST_FP=$(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}') cargo test --workspace -- --include-ignored
+```
