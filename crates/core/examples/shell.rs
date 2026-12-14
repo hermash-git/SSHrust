@@ -119,7 +119,7 @@ async fn run(target: &Target, auth: &Auth) -> Result<Option<u32>, Box<dyn std::e
                     let _ = stdout.flush();
                 }
                 Some(ShellEvent::Closed { exit_status, reason }) => {
-                    lost = reason.is_unexpected().then(|| reason.describe());
+                    lost = reason.is_unexpected().then(|| reason.to_string());
                     break exit_status;
                 }
                 None => break None,

@@ -84,7 +84,7 @@ fn stream(
     iced::stream::channel(64, async move |mut output| {
         if let Err(error) = run(id, &connection, &secret, &mut output).await {
             let failed = SftpEvent::Failed {
-                message: error.to_string(),
+                message: crate::errors::core(&error),
                 retryable: error.is_retryable(),
             };
             let _ = output.send((id, failed)).await;
@@ -119,7 +119,7 @@ async fn run(
             },
         ))
         .await;
-    let listing = sftp.list(&home).await.map_err(|e| e.to_string());
+    let listing = sftp.list(&home).await.map_err(|e| crate::errors::core(&e));
     let _ = output
         .send((
             id,
@@ -145,7 +145,7 @@ async fn run(
                     };
                     let event = match result {
                         Ok((path, entries)) => SftpEvent::Listing { path, result: Ok(entries) },
-                        Err(e) => SftpEvent::Listing { path, result: Err(e.to_string()) },
+                        Err(e) => SftpEvent::Listing { path, result: Err(crate::errors::core(&e)) },
                     };
                     let _ = output.send((id, event)).await;
                 }
@@ -195,7 +195,11 @@ async fn run(
                                     plan_upload(&dir, &list, &remote)
                                 })
                                 .await
-                                .map_err(|e| sshrust_core::Error::Sftp(e.to_string()))??;
+                                .map_err(|e| {
+                                    sshrust_core::Error::sftp(sshrust_core::SftpProblem::Other(
+                                        e.to_string(),
+                                    ))
+                                })??;
                                 sftp.upload_plan(&plan, &mut report, &cancel).await
                             }
                             Direction::Download => {
@@ -218,7 +222,7 @@ async fn run(
                 if let Some(p) = progress.lock().ok().and_then(|mut s| s.take()) {
                     let _ = output.send((id, SftpEvent::Progress(p))).await;
                 }
-                let done = result.map_err(|e| e.to_string());
+                let done = result.map_err(|e| crate::errors::core(&e));
                 let _ = output.send((id, SftpEvent::TransferDone(done))).await;
             }
             _ = tick.tick(), if transfer.is_some() => {

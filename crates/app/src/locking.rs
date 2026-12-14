@@ -183,7 +183,7 @@ async fn blocking<T: Send + 'static>(
     job: impl FnOnce() -> sshrust_vault::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     match tokio::task::spawn_blocking(job).await {
-        Ok(result) => result.map_err(|e| e.to_string()),
+        Ok(result) => result.map_err(|e| crate::errors::vault(&e)),
         Err(e) => Err(e.to_string()),
     }
 }
@@ -220,7 +220,7 @@ impl App {
         match vault.set(host_id, secret) {
             Ok(_) => self.request_vault_save(),
             Err(e) => {
-                self.notice = Some((e.to_string(), true));
+                self.notice = Some((crate::errors::vault(&e), true));
                 Task::none()
             }
         }
@@ -238,7 +238,7 @@ impl App {
         match vault.remove(host_id) {
             Ok(_) => self.request_vault_save(),
             Err(e) => {
-                self.notice = Some((e.to_string(), true));
+                self.notice = Some((crate::errors::vault(&e), true));
                 Task::none()
             }
         }
@@ -252,7 +252,7 @@ impl App {
             Some(Ok(job)) => run_save(job),
             Some(Err(e)) => {
                 self.save_queue.finished();
-                self.notice = Some((e.to_string(), true));
+                self.notice = Some((crate::errors::vault(&e), true));
                 Task::none()
             }
             None => {
@@ -364,8 +364,8 @@ impl App {
                 if create.busy {
                     return Task::none();
                 }
-                if let Err(error) = check_master(&create.password, &create.confirm) {
-                    create.error = Some(error.into());
+                if let Err(problem) = check_master(&create.password, &create.confirm) {
+                    create.error = Some(crate::errors::master(problem));
                     return Task::none();
                 }
                 create.busy = true;

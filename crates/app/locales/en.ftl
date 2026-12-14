@@ -534,3 +534,85 @@ update-installer-failed = could not launch the installer: { $error }
 update-dmg-failed = could not open the disk image: { $error }
 update-write-failed = writing { $file }: { $error }
 update-replace-failed = replacing { $file }: { $error }
+
+## SSH core errors (errors.rs)
+
+err-connect = cannot connect to { $addr }: { $error }
+err-host-key-mismatch = unexpected host fingerprint: expected { $expected }, received { $actual }
+err-unknown-host-key = unknown host key for { $host }:{ $port } ({ $key_type }, { $fingerprint })
+err-unknown-host-key-other-types = ; the host is known with another key type
+err-host-key-changed = the host key of { $host }:{ $port } has CHANGED (received { $fingerprint }, another key is recorded in { $file }): connection blocked
+err-known-hosts = unreadable host key file { $file }: { $error }
+err-auth-rejected = authentication rejected for "{ $user }" ({ $method })
+err-method-password = password
+err-method-public-key = public key
+err-method-agent = SSH agent
+err-key-needs-passphrase = the key { $file } is protected by a passphrase
+err-wrong-passphrase = wrong passphrase for the key { $file }
+err-key-load = cannot load the key { $file }: { $error }
+err-tunnel-bind = cannot listen on { $addr }: { $error }
+err-tunnel-refused = the server refuses to listen on { $address }:{ $port } (forwarding prohibited or port already in use)
+err-tunnel-bind-address = invalid tunnel: the listening address must be an IP address (e.g. 127.0.0.1)
+err-tunnel-name = invalid tunnel: the name is too long or contains control characters
+err-tunnel-dest-port = invalid tunnel: the destination port must be between 1 and 65535
+err-tunnel-dest-host = invalid tunnel: the destination host is empty or contains spaces
+err-sftp = SFTP: { $error }
+err-sftp-in-file = SFTP: "{ $file }": { $error }
+err-sftp-not-found = no such file or folder
+err-sftp-permission = permission denied
+err-sftp-no-space = no disk space left on the server
+err-sftp-timeout = the SFTP server is not responding
+err-sftp-failed = failed: { $error }
+err-local-io = local file { $file }: { $error }
+err-cancelled = transfer cancelled
+err-channel-refused = the server refused { $request }
+err-request-pty = the terminal (PTY)
+err-request-shell = the shell
+err-request-sftp = the SFTP service
+err-agent = SSH agent: { $error }
+err-agent-no-env = no SSH agent (SSH_AUTH_SOCK is not set)
+err-agent-no-socket = SSH agent socket not found
+err-agent-unreachable = SSH agent unreachable ({ $pipe }): { $error }
+err-agent-not-running = no SSH agent: start the "OpenSSH Authentication Agent" service (ssh-agent) or Pageant
+err-agent-unsupported = the SSH agent is not supported on this system
+err-agent-empty = the SSH agent holds no keys
+err-timeout = timed out connecting to { $addr }
+err-jump = jump host "{ $jump }": { $error }
+err-jump-refused = the jump host { $jump } could not reach { $target }: { $reason }
+err-refusal-prohibited = forwarding is prohibited (AllowTcpForwarding)
+err-refusal-unreachable = destination unreachable
+err-refusal-local-unreachable = destination unreachable from this computer ({ $error })
+err-forward = { $host }:{ $port }: { $reason }
+err-ssh = SSH error: { $error }
+err-close-exited = session ended
+err-close-lost = connection lost: { $reason }
+err-close-server = connection closed by the server
+err-close-server-message = connection closed by the server: { $message }
+err-lost-keepalive = the server stopped responding (keepalive)
+err-lost-inactivity = prolonged inactivity
+err-lost-network = network error ({ $error })
+err-lost-cut = the connection was cut
+err-lost-interrupted = connection interrupted
+
+## Hosts file and jump host errors
+
+err-store-io = cannot read or write { $file }: { $error }
+err-store-parse = unreadable hosts file ({ $file }): { $error }
+err-store-encode = cannot encode the hosts: { $error }
+err-store-version = unsupported hosts file format (version { $version })
+err-jump-missing = the jump host of "{ $name }" no longer exists (host deleted): choose another one
+err-jump-loop = the jump hosts of "{ $name }" form a loop
+err-jump-too-long = more than { $max } jump hosts for "{ $name }"
+err-import = cannot read { $file }: { $error }
+
+## Keychain errors
+
+err-vault-exists = a keychain already exists ({ $file })
+err-vault-not-found = no keychain ({ $file })
+err-vault-wrong-password = wrong master password
+err-vault-corrupted = keychain damaged or modified: { $error }
+err-vault-version = unsupported keychain format (version { $version })
+err-vault-io = cannot read or write the keychain { $file }: { $error }
+err-vault-encrypt = encryption failed: { $error }
+err-master-too-short = At least { $min } characters.
+err-master-mismatch = The two entries do not match.

@@ -9,8 +9,9 @@ use russh::client;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
 use zeroize::Zeroizing;
 
+use crate::error::{AgentProblem, AuthMethod, ChannelRequest, Refusal};
 use crate::known_hosts::{self, HostKeyStatus, KnownHosts};
-use crate::shell::{CloseReason, EndSlot, Shell};
+use crate::shell::{CloseReason, EndSlot, LostReason, Shell};
 use crate::{Error, Result};
 
 /// Intervalle entre deux keepalives SSH (sans trafic reçu du serveur).
@@ -206,7 +207,7 @@ impl Session {
                 let result = handle
                     .authenticate_password(target.user.as_str(), password.as_str())
                     .await?;
-                ensure_success(result.success(), target, "mot de passe")?;
+                ensure_success(result.success(), target, AuthMethod::Password)?;
                 Ok(Self::new(handle, slots, target))
             }
             Auth::Key { path, passphrase } => {
@@ -216,7 +217,7 @@ impl Session {
                 let result = handle
                     .authenticate_publickey(target.user.as_str(), key)
                     .await?;
-                ensure_success(result.success(), target, "clé publique")?;
+                ensure_success(result.success(), target, AuthMethod::PublicKey)?;
                 Ok(Self::new(handle, slots, target))
             }
             Auth::Agent { socket } => {
@@ -239,9 +240,9 @@ impl Session {
         channel
             .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
             .await?;
-        expect_success(&mut channel, "le terminal (PTY)").await?;
+        expect_success(&mut channel, ChannelRequest::Pty).await?;
         channel.request_shell(true).await?;
-        expect_success(&mut channel, "le shell").await?;
+        expect_success(&mut channel, ChannelRequest::Shell).await?;
         Ok(Shell::new(channel, self.slots.end.clone()))
     }
 
@@ -249,7 +250,7 @@ impl Session {
     pub async fn open_sftp(&self) -> Result<crate::Sftp> {
         let mut channel = self.handle.channel_open_session().await?;
         channel.request_subsystem(true, "sftp").await?;
-        expect_success(&mut channel, "le service SFTP").await?;
+        expect_success(&mut channel, ChannelRequest::Sftp).await?;
         crate::Sftp::new(channel.into_stream()).await
     }
 
@@ -302,11 +303,9 @@ async fn connect_agent(socket: Option<&Path>) -> Result<Agent> {
     }
     .map(AgentClient::dynamic)
     .map_err(|e| match e {
-        russh::keys::Error::EnvVar(_) => {
-            Error::Agent("aucun agent SSH (variable SSH_AUTH_SOCK absente)".into())
-        }
-        russh::keys::Error::BadAuthSock => Error::Agent("socket de l'agent SSH introuvable".into()),
-        other => Error::Agent(other.to_string()),
+        russh::keys::Error::EnvVar(_) => Error::Agent(AgentProblem::NoEnvVar),
+        russh::keys::Error::BadAuthSock => Error::Agent(AgentProblem::SocketNotFound),
+        other => Error::Agent(AgentProblem::Other(other.to_string())),
     })
 }
 
@@ -324,10 +323,10 @@ async fn connect_agent(socket: Option<&Path>) -> Result<Agent> {
             .await
             .map(AgentClient::dynamic)
             .map_err(|e| {
-                Error::Agent(format!(
-                    "agent SSH injoignable ({}) : {e}",
-                    pipe.to_string_lossy()
-                ))
+                Error::Agent(AgentProblem::Unreachable {
+                    pipe: pipe.to_string_lossy().into_owned(),
+                    detail: e.to_string(),
+                })
             });
     }
     if let Ok(agent) = AgentClient::connect_named_pipe(OPENSSH_AGENT_PIPE).await {
@@ -336,20 +335,12 @@ async fn connect_agent(socket: Option<&Path>) -> Result<Agent> {
     AgentClient::connect_pageant()
         .await
         .map(AgentClient::dynamic)
-        .map_err(|_| {
-            Error::Agent(
-                "aucun agent SSH : démarrez le service « OpenSSH Authentication Agent » \
-                 (ssh-agent) ou Pageant"
-                    .into(),
-            )
-        })
+        .map_err(|_| Error::Agent(AgentProblem::NotRunning))
 }
 
 #[cfg(not(any(unix, windows)))]
 async fn connect_agent(_socket: Option<&Path>) -> Result<Agent> {
-    Err(Error::Agent(
-        "l'agent SSH n'est pas pris en charge sur ce système".into(),
-    ))
+    Err(Error::Agent(AgentProblem::Unsupported))
 }
 
 /// Authentification par agent : chaque clé de l'agent est proposée jusqu'à acceptation.
@@ -359,11 +350,11 @@ async fn authenticate_with_agent(
     options: ConnectOptions,
     route: Route<'_>,
 ) -> Result<Session> {
-    let agent_error = |e: russh::keys::Error| Error::Agent(e.to_string());
+    let agent_error = |e: russh::keys::Error| Error::Agent(AgentProblem::Other(e.to_string()));
     let mut agent = connect_agent(socket).await?;
     let identities = agent.request_identities().await.map_err(agent_error)?;
     if identities.is_empty() {
-        return Err(Error::Agent("l'agent SSH ne contient aucune clé".into()));
+        return Err(Error::Agent(AgentProblem::Empty));
     }
 
     // L'agent est joint AVANT le serveur : un agent absent échoue sans trafic réseau.
@@ -383,14 +374,14 @@ async fn authenticate_with_agent(
         let result = handle
             .authenticate_publickey_with(target.user.as_str(), key, hash_alg, &mut agent)
             .await
-            .map_err(|e| Error::Agent(e.to_string()))?;
+            .map_err(|e| Error::Agent(AgentProblem::Other(e.to_string())))?;
         if result.success() {
             return Ok(Session::new(handle, slots, target));
         }
     }
     Err(Error::AuthRejected {
         user: target.user.clone(),
-        method: "agent SSH",
+        method: AuthMethod::Agent,
     })
 }
 
@@ -405,7 +396,7 @@ fn config(options: ConnectOptions) -> Arc<client::Config> {
 /// Attend la réponse à une requête de canal envoyée avec `want_reply`.
 async fn expect_success(
     channel: &mut russh::Channel<client::Msg>,
-    what: &'static str,
+    what: ChannelRequest,
 ) -> Result<()> {
     loop {
         match channel.wait().await {
@@ -455,27 +446,13 @@ async fn transport_via(
             .map_err(|e| Error::JumpRefused {
                 jump: jump.address.clone(),
                 target: addr.clone(),
-                reason: jump_refusal(&e),
+                reason: Refusal::from_russh(&e),
             })?;
         client::connect_stream(config(options), channel.into_stream(), client).await
     };
     match tokio::time::timeout(CONNECT_TIMEOUT, connect).await {
         Err(_) => Err(Error::Timeout { addr }),
         Ok(result) => result.map(|handle| (handle, slots)),
-    }
-}
-
-/// Raison lisible d'un canal `direct-tcpip` refusé par un rebond.
-fn jump_refusal(error: &russh::Error) -> String {
-    use russh::ChannelOpenFailure as Failure;
-    match error {
-        russh::Error::ChannelOpenFailure(Failure::AdministrativelyProhibited) => {
-            "redirections interdites sur le rebond (AllowTcpForwarding)".into()
-        }
-        russh::Error::ChannelOpenFailure(Failure::ConnectFailed) => {
-            "serveur injoignable depuis le rebond".into()
-        }
-        other => other.to_string(),
     }
 }
 
@@ -549,7 +526,7 @@ fn load_key(path: &Path, passphrase: Option<&str>) -> Result<russh::keys::Privat
     })
 }
 
-fn ensure_success(success: bool, target: &Target, method: &'static str) -> Result<()> {
+fn ensure_success(success: bool, target: &Target, method: AuthMethod) -> Result<()> {
     if success {
         Ok(())
     } else {
@@ -588,18 +565,14 @@ pub(crate) struct Client {
     slots: Slots,
 }
 
-/// Texte lisible pour une connexion qui s'arrête sur erreur.
-fn lost_reason(error: &Error) -> String {
+/// Raison d'une connexion qui s'arrête sur erreur.
+fn lost_reason(error: &Error) -> LostReason {
     match error {
-        Error::Ssh(russh::Error::KeepaliveTimeout) => {
-            "le serveur ne répond plus (keepalive sans réponse)".into()
-        }
-        Error::Ssh(russh::Error::InactivityTimeout) => "inactivité prolongée".into(),
-        Error::Ssh(russh::Error::IO(e)) => format!("erreur réseau ({e})"),
-        Error::Ssh(russh::Error::HUP | russh::Error::Disconnect) => {
-            "la connexion a été coupée".into()
-        }
-        other => other.to_string(),
+        Error::Ssh(russh::Error::KeepaliveTimeout) => LostReason::Keepalive,
+        Error::Ssh(russh::Error::InactivityTimeout) => LostReason::Inactivity,
+        Error::Ssh(russh::Error::IO(e)) => LostReason::Network(e.to_string()),
+        Error::Ssh(russh::Error::HUP | russh::Error::Disconnect) => LostReason::Cut,
+        other => LostReason::Other(other.to_string()),
     }
 }
 
@@ -725,33 +698,34 @@ mod tests {
     }
 
     #[test]
-    fn connection_loss_reasons_are_readable() {
-        let keepalive = lost_reason(&Error::Ssh(russh::Error::KeepaliveTimeout));
-        assert!(keepalive.contains("ne répond plus"), "{keepalive}");
-        let io = lost_reason(&Error::Ssh(russh::Error::IO(std::io::Error::other("x"))));
-        assert!(io.starts_with("erreur réseau"), "{io}");
+    fn connection_loss_reasons_are_classified() {
         assert_eq!(
-            lost_reason(&Error::Ssh(russh::Error::HUP)),
-            "la connexion a été coupée"
+            lost_reason(&Error::Ssh(russh::Error::KeepaliveTimeout)),
+            LostReason::Keepalive
         );
+        assert_eq!(
+            lost_reason(&Error::Ssh(russh::Error::IO(std::io::Error::other("x")))),
+            LostReason::Network("x".into())
+        );
+        assert_eq!(lost_reason(&Error::Ssh(russh::Error::HUP)), LostReason::Cut);
     }
 
     #[test]
     fn close_reason_descriptions() {
         assert!(!CloseReason::Exited.is_unexpected());
-        let lost = CloseReason::ConnectionLost("le serveur ne répond plus".into());
+        let lost = CloseReason::ConnectionLost(LostReason::Keepalive);
         assert!(lost.is_unexpected());
         assert_eq!(
-            lost.describe(),
-            "connexion perdue : le serveur ne répond plus"
+            lost.to_string(),
+            "connection lost: the server stopped responding (keepalive)"
         );
         assert_eq!(
-            CloseReason::ServerDisconnected(String::new()).describe(),
-            "connexion fermée par le serveur"
+            CloseReason::ServerDisconnected(String::new()).to_string(),
+            "connection closed by the server"
         );
         assert_eq!(
-            Error::ChannelRefused("le terminal (PTY)").to_string(),
-            "le serveur a refusé le terminal (PTY)"
+            Error::ChannelRefused(ChannelRequest::Pty).to_string(),
+            "the server refused the terminal (PTY)"
         );
     }
 

@@ -27,24 +27,35 @@ const FORMAT_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
-    #[error("un trousseau existe déjà ({})", .0.display())]
+    #[error("a keychain already exists ({})", .0.display())]
     AlreadyExists(PathBuf),
-    #[error("aucun trousseau ({})", .0.display())]
+    #[error("no keychain ({})", .0.display())]
     NotFound(PathBuf),
-    #[error("mot de passe maître incorrect")]
+    #[error("wrong master password")]
     WrongPassword,
-    #[error("trousseau endommagé ou modifié : {0}")]
+    /// Détail technique (texte de age ou de toml, en anglais).
+    #[error("keychain damaged or modified: {0}")]
     Corrupted(String),
-    #[error("format de trousseau non pris en charge (version {0})")]
+    #[error("unsupported keychain format (version {0})")]
     UnsupportedVersion(u32),
-    #[error("lecture ou écriture du trousseau {} impossible : {source}", path.display())]
+    #[error("cannot read or write the keychain {}: {source}", path.display())]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("chiffrement impossible : {0}")]
+    #[error("encryption failed: {0}")]
     Encrypt(String),
+}
+
+/// Nouveau mot de passe maître refusé par [`check_master`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum MasterProblem {
+    /// Moins de [`MIN_MASTER_LEN`] caractères.
+    #[error("at least {MIN_MASTER_LEN} characters")]
+    TooShort,
+    #[error("the two entries do not match")]
+    Mismatch,
 }
 
 pub type Result<T> = std::result::Result<T, VaultError>;
@@ -64,11 +75,11 @@ struct Entry {
 }
 
 /// Vérifie la robustesse minimale d'un nouveau mot de passe maître.
-pub fn check_master(password: &str, confirmation: &str) -> std::result::Result<(), &'static str> {
+pub fn check_master(password: &str, confirmation: &str) -> std::result::Result<(), MasterProblem> {
     if password.chars().count() < MIN_MASTER_LEN {
-        Err("Au moins 10 caractères.")
+        Err(MasterProblem::TooShort)
     } else if password != confirmation {
-        Err("Les deux saisies ne correspondent pas.")
+        Err(MasterProblem::Mismatch)
     } else {
         Ok(())
     }
@@ -148,7 +159,7 @@ impl Vault {
             .read_to_end(&mut plaintext)
             .map_err(|e| VaultError::Corrupted(e.to_string()))?;
         let text = std::str::from_utf8(&plaintext)
-            .map_err(|_| VaultError::Corrupted("contenu non UTF-8".into()))?;
+            .map_err(|_| VaultError::Corrupted("content is not UTF-8".into()))?;
         let contents: Contents =
             toml::from_str(text).map_err(|e| VaultError::Corrupted(e.to_string()))?;
         if contents.version != FORMAT_VERSION {
@@ -481,8 +492,11 @@ mod tests {
 
     #[test]
     fn master_password_rules() {
-        assert!(check_master("court", "court").is_err());
-        assert!(check_master("assez long mot", "autre chose").is_err());
+        assert_eq!(check_master("court", "court"), Err(MasterProblem::TooShort));
+        assert_eq!(
+            check_master("assez long mot", "autre chose"),
+            Err(MasterProblem::Mismatch)
+        );
         assert!(check_master("assez long mot", "assez long mot").is_ok());
     }
 }

@@ -25,7 +25,7 @@ use crate::sftp_tab::{SftpAction, SftpMsg, SftpState, SftpTab};
 use crate::storage::{self, Paths};
 use crate::tab::{KeyOutcome, Tab, TabState};
 use crate::theme::Theme;
-use crate::{fonts, t, ui};
+use crate::{errors, fonts, t, ui};
 
 /// Taille initiale de la fenêtre.
 pub const WINDOW: Size = Size::new(1440.0, 900.0);
@@ -291,7 +291,7 @@ impl App {
         let theme = Theme::from_choice(settings.theme);
         let metrics = fonts::terminal_metrics(f32::from(settings.terminal_font_size));
         let store = match &paths {
-            Some(paths) => HostStore::load(&paths.hosts_file).map_err(|e| e.to_string()),
+            Some(paths) => HostStore::load(&paths.hosts_file).map_err(|e| errors::store(&e)),
             None => Err(t!("app-no-home")),
         };
         // Coffre existant : écran de verrouillage dès le démarrage (contournable à ce stade).
@@ -459,7 +459,7 @@ impl App {
     /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
     pub(crate) fn save_store(&mut self) -> Result<(), String> {
         match &self.store {
-            Ok(store) => store.save().map_err(|e| e.to_string()),
+            Ok(store) => store.save().map_err(|e| errors::store(&e)),
             Err(e) => Err(e.clone()),
         }
     }
@@ -508,7 +508,7 @@ impl App {
         let status = match known.check(&host.address, host.port, &key) {
             Ok(status) => status,
             Err(e) => {
-                self.error(e.to_string());
+                self.error(errors::core(&e));
                 return Task::none();
             }
         };
@@ -544,7 +544,7 @@ impl App {
             // Migration de l'étape 4 : l'empreinte avait été approuvée dans `hosts.toml`.
             HostKeyStatus::Unknown { .. } if host.fingerprint.as_deref() == Some(&fingerprint) => {
                 if let Err(e) = known.learn(&host.address, host.port, &key) {
-                    self.error(e.to_string());
+                    self.error(errors::core(&e));
                     return Task::none();
                 }
                 self.clear_legacy_fingerprint(host_id);
@@ -602,7 +602,7 @@ impl App {
         self.modal = None;
         let known = paths.known_hosts();
         if let Err(e) = known.replace(&host.address, host.port, &key) {
-            self.error(e.to_string());
+            self.error(errors::core(&e));
             return Task::none();
         }
         self.clear_legacy_fingerprint(host_id);
@@ -613,7 +613,7 @@ impl App {
                 Task::none()
             }
             Err(e) => {
-                self.error(e.to_string());
+                self.error(errors::core(&e));
                 Task::none()
             }
         }
@@ -1189,7 +1189,7 @@ impl App {
                     return match learned {
                         Ok(()) => self.continue_connect(host_id),
                         Err(e) => {
-                            self.error(e.to_string());
+                            self.error(errors::core(&e));
                             Task::none()
                         }
                     };
@@ -1277,7 +1277,7 @@ impl App {
             &storage::default_user(),
         ) {
             Ok(hosts) => hosts,
-            Err(e) => return self.error(e.to_string()),
+            Err(e) => return self.error(errors::import(&e)),
         };
         let Ok(store) = &mut self.store else {
             return;

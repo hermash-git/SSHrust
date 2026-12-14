@@ -8,7 +8,9 @@ pub mod sftp;
 mod shell;
 pub mod tunnel;
 
-pub use error::{Error, Result};
+pub use error::{
+    AgentProblem, AuthMethod, ChannelRequest, Error, Refusal, Result, SftpProblem, TunnelProblem,
+};
 pub use hosts::{
     Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, Snippet, StoreError,
     import_ssh_config,
@@ -22,6 +24,6 @@ pub use session::{
 pub use sftp::{
     BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,
 };
-pub use shell::{CloseReason, Shell, ShellEvent};
-pub use tunnel::{Tunnel, TunnelKind, TunnelSpec, TunnelStats};
+pub use shell::{CloseReason, LostReason, Shell, ShellEvent};
+pub use tunnel::{ForwardError, Tunnel, TunnelKind, TunnelSpec, TunnelStats};
 pub use zeroize::Zeroizing;

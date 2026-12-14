@@ -237,7 +237,7 @@ impl SftpTab {
         match list_local(Path::new(&path)) {
             Ok(entries) => self.local.set_entries(path, entries),
             Err(e) => {
-                self.local.error = Some(e.to_string());
+                self.local.error = Some(crate::errors::core(&e));
                 self.local.path_input = self.local.path.clone();
             }
         }

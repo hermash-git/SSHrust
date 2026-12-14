@@ -545,3 +545,85 @@ update-installer-failed = impossible de lancer l’installateur : { $error }
 update-dmg-failed = impossible d’ouvrir l’image disque : { $error }
 update-write-failed = écriture de { $file } : { $error }
 update-replace-failed = remplacement de { $file } : { $error }
+
+## Erreurs du cœur SSH (errors.rs)
+
+err-connect = connexion à { $addr } impossible : { $error }
+err-host-key-mismatch = empreinte de l’hôte inattendue : attendue { $expected }, reçue { $actual }
+err-unknown-host-key = clé d’hôte inconnue pour { $host }:{ $port } ({ $key_type }, { $fingerprint })
+err-unknown-host-key-other-types = {" "}; l’hôte est connu avec un autre type de clé
+err-host-key-changed = la clé d’hôte de { $host }:{ $port } a CHANGÉ (reçue { $fingerprint }, autre clé enregistrée dans { $file }) : connexion bloquée
+err-known-hosts = fichier de clés d’hôtes { $file } illisible : { $error }
+err-auth-rejected = authentification refusée pour « { $user } » ({ $method })
+err-method-password = mot de passe
+err-method-public-key = clé publique
+err-method-agent = agent SSH
+err-key-needs-passphrase = la clé { $file } est protégée par une passphrase
+err-wrong-passphrase = passphrase incorrecte pour la clé { $file }
+err-key-load = impossible de charger la clé { $file } : { $error }
+err-tunnel-bind = écoute sur { $addr } impossible : { $error }
+err-tunnel-refused = le serveur refuse d’écouter sur { $address }:{ $port } (redirections interdites ou port déjà pris)
+err-tunnel-bind-address = tunnel invalide : l’adresse d’écoute doit être une adresse IP (ex. 127.0.0.1)
+err-tunnel-name = tunnel invalide : le nom est trop long ou contient des caractères de contrôle
+err-tunnel-dest-port = tunnel invalide : le port de destination doit être compris entre 1 et 65535
+err-tunnel-dest-host = tunnel invalide : l’hôte de destination est vide ou contient des espaces
+err-sftp = SFTP : { $error }
+err-sftp-in-file = SFTP : « { $file } » : { $error }
+err-sftp-not-found = fichier ou dossier introuvable
+err-sftp-permission = permission refusée
+err-sftp-no-space = plus d’espace disque sur le serveur
+err-sftp-timeout = le serveur SFTP ne répond pas
+err-sftp-failed = échec : { $error }
+err-local-io = fichier local { $file } : { $error }
+err-cancelled = transfert annulé
+err-channel-refused = le serveur a refusé { $request }
+err-request-pty = le terminal (PTY)
+err-request-shell = le shell
+err-request-sftp = le service SFTP
+err-agent = agent SSH : { $error }
+err-agent-no-env = aucun agent SSH (variable SSH_AUTH_SOCK absente)
+err-agent-no-socket = socket de l’agent SSH introuvable
+err-agent-unreachable = agent SSH injoignable ({ $pipe }) : { $error }
+err-agent-not-running = aucun agent SSH : démarrez le service « OpenSSH Authentication Agent » (ssh-agent) ou Pageant
+err-agent-unsupported = l’agent SSH n’est pas pris en charge sur ce système
+err-agent-empty = l’agent SSH ne contient aucune clé
+err-timeout = délai dépassé en se connectant à { $addr }
+err-jump = rebond « { $jump } » : { $error }
+err-jump-refused = le rebond { $jump } n’a pas pu joindre { $target } : { $reason }
+err-refusal-prohibited = redirections interdites (AllowTcpForwarding)
+err-refusal-unreachable = destination injoignable
+err-refusal-local-unreachable = destination injoignable depuis ce poste ({ $error })
+err-forward = { $host }:{ $port } : { $reason }
+err-ssh = erreur SSH : { $error }
+err-close-exited = session terminée
+err-close-lost = connexion perdue : { $reason }
+err-close-server = connexion fermée par le serveur
+err-close-server-message = connexion fermée par le serveur : { $message }
+err-lost-keepalive = le serveur ne répond plus (keepalive sans réponse)
+err-lost-inactivity = inactivité prolongée
+err-lost-network = erreur réseau ({ $error })
+err-lost-cut = la connexion a été coupée
+err-lost-interrupted = connexion interrompue
+
+## Erreurs du fichier d’hôtes et des rebonds
+
+err-store-io = impossible de lire ou d’écrire { $file } : { $error }
+err-store-parse = fichier d’hôtes illisible ({ $file }) : { $error }
+err-store-encode = impossible d’encoder les hôtes : { $error }
+err-store-version = format de fichier d’hôtes non pris en charge (version { $version })
+err-jump-missing = le rebond de « { $name } » n’existe plus (hôte supprimé) : choisissez-en un autre
+err-jump-loop = les rebonds de « { $name } » forment une boucle
+err-jump-too-long = plus de { $max } rebonds pour « { $name } »
+err-import = lecture de { $file } impossible : { $error }
+
+## Erreurs du trousseau
+
+err-vault-exists = un trousseau existe déjà ({ $file })
+err-vault-not-found = aucun trousseau ({ $file })
+err-vault-wrong-password = mot de passe maître incorrect
+err-vault-corrupted = trousseau endommagé ou modifié : { $error }
+err-vault-version = format de trousseau non pris en charge (version { $version })
+err-vault-io = lecture ou écriture du trousseau { $file } impossible : { $error }
+err-vault-encrypt = chiffrement impossible : { $error }
+err-master-too-short = Au moins { $min } caractères.
+err-master-mismatch = Les deux saisies ne correspondent pas.

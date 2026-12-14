@@ -67,7 +67,7 @@ fn stream(data: &(u64, Connection, SecretSlot)) -> impl Stream<Item = (u64, Tunn
     iced::stream::channel(64, async move |mut output| {
         if let Err(error) = run(host_id, &connection, &secret, &mut output).await {
             let failed = TunnelEvent::Failed {
-                message: error.to_string(),
+                message: crate::errors::core(&error),
                 retryable: error.is_retryable(),
             };
             let _ = output.send((host_id, failed)).await;
@@ -104,7 +104,7 @@ async fn run(
                             running.insert(index, tunnel);
                             TunnelEvent::Started(index, bound)
                         }
-                        Err(e) => TunnelEvent::StartFailed(index, e.to_string()),
+                        Err(e) => TunnelEvent::StartFailed(index, crate::errors::core(&e)),
                     };
                     let _ = output.send((host_id, event)).await;
                 }
@@ -131,7 +131,7 @@ async fn run(
                             active: s.active.load(Ordering::Relaxed),
                             total: s.total.load(Ordering::Relaxed),
                         };
-                        (*index, counters, s.last_error())
+                        (*index, counters, s.last_error().map(|e| crate::errors::forward(&e)))
                     })
                     .collect();
                 let _ = output.send((host_id, TunnelEvent::Stats(stats))).await;
@@ -140,7 +140,7 @@ async fn run(
                 if session.is_closed() {
                     let message = match session.end_reason() {
                         Some(CloseReason::ConnectionLost(why)) => {
-                            t!("tunnel-link-lost", reason = why.to_string())
+                            t!("tunnel-link-lost", reason = crate::errors::lost(&why))
                         }
                         Some(CloseReason::ServerDisconnected(why)) => {
                             t!("tunnel-link-server-closed", reason = why.to_string())
@@ -191,7 +191,7 @@ mod tests {
             let mut sender = sender;
             run(1, &connection, &secret, &mut sender)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| crate::errors::core(&e))
         });
         let next =
             async |events: &mut iced::futures::channel::mpsc::Receiver<(u64, TunnelEvent)>| {

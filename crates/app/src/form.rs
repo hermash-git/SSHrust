@@ -280,7 +280,7 @@ impl HostForm {
     fn judge(&mut self, address: String, port: u16, key: PublicKey) -> Probe {
         let fingerprint = known_hosts::fingerprint(&key);
         match self.known_hosts.check(&address, port, &key) {
-            Err(e) => Probe::Failed(e.to_string()),
+            Err(e) => Probe::Failed(crate::errors::core(&e)),
             Ok(HostKeyStatus::Known) => Probe::Verified,
             Ok(HostKeyStatus::Changed { file, .. }) => Probe::Mismatch {
                 fingerprint,
@@ -296,7 +296,7 @@ impl HostForm {
             {
                 match self.known_hosts.learn(&address, port, &key) {
                     Ok(()) => Probe::Verified,
-                    Err(e) => Probe::Failed(e.to_string()),
+                    Err(e) => Probe::Failed(crate::errors::core(&e)),
                 }
             }
             Ok(HostKeyStatus::Unknown { .. }) if self.fingerprint.is_some() => Probe::Mismatch {
@@ -373,7 +373,7 @@ impl HostForm {
                         sshrust_core::probe_host_key(&address, port)
                             .await
                             .map(|key| (address, port, key))
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| crate::errors::core(&e))
                     },
                     FormMessage::Tested,
                 ));
@@ -389,7 +389,7 @@ impl HostForm {
                 {
                     self.probe = match self.known_hosts.learn(address, *port, key) {
                         Ok(()) => Probe::Verified,
-                        Err(e) => Probe::Failed(e.to_string()),
+                        Err(e) => Probe::Failed(crate::errors::core(&e)),
                     };
                 }
             }

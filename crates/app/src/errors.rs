@@ -1,0 +1,331 @@
+//! Traduction des erreurs du cœur et du coffre.
+//!
+//! Le cœur et le coffre ne fabriquent pas de phrases pour l'interface : leur `Display` est en
+//! anglais, pour les traces. Ici, chaque variante devient un texte dans la langue choisie. Les
+//! détails techniques venant du système, de russh, de age ou du serveur (texte d'une erreur
+//! réseau, message SFTP du serveur…) restent tels quels.
+
+use std::path::Path;
+
+use sshrust_core::{
+    AgentProblem, AuthMethod, ChannelRequest, CloseReason, Error, ForwardError, ImportError,
+    JumpError, LostReason, Refusal, SftpProblem, StoreError, TunnelProblem,
+};
+use sshrust_vault::{MasterProblem, VaultError};
+
+use crate::t;
+
+fn shown(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// Erreur d'une session SSH (connexion, clé d'hôte, authentification, SFTP, tunnel…).
+pub fn core(error: &Error) -> String {
+    match error {
+        Error::Connect { addr, source } => t!(
+            "err-connect",
+            addr = addr.as_str(),
+            error = source.to_string()
+        ),
+        Error::HostKeyMismatch { expected, actual } => t!(
+            "err-host-key-mismatch",
+            expected = expected.as_str(),
+            actual = actual.as_str()
+        ),
+        Error::UnknownHostKey {
+            host,
+            port,
+            fingerprint,
+            key_type,
+            other_types,
+        } => {
+            let text = t!(
+                "err-unknown-host-key",
+                host = host.as_str(),
+                port = *port,
+                key_type = key_type.as_str(),
+                fingerprint = fingerprint.as_str()
+            );
+            if *other_types {
+                format!("{text}{}", t!("err-unknown-host-key-other-types"))
+            } else {
+                text
+            }
+        }
+        Error::HostKeyChanged {
+            host,
+            port,
+            fingerprint,
+            file,
+        } => t!(
+            "err-host-key-changed",
+            host = host.as_str(),
+            port = *port,
+            fingerprint = fingerprint.as_str(),
+            file = shown(file)
+        ),
+        Error::KnownHosts { path, source } => t!(
+            "err-known-hosts",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        Error::AuthRejected { user, method } => t!(
+            "err-auth-rejected",
+            user = user.as_str(),
+            method = auth_method(*method)
+        ),
+        Error::KeyNeedsPassphrase { path } => t!("err-key-needs-passphrase", file = shown(path)),
+        Error::WrongPassphrase { path } => t!("err-wrong-passphrase", file = shown(path)),
+        Error::KeyLoad { path, source } => t!(
+            "err-key-load",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        Error::TunnelBind { addr, source } => t!(
+            "err-tunnel-bind",
+            addr = addr.as_str(),
+            error = source.to_string()
+        ),
+        Error::TunnelRefused { address, port } => t!(
+            "err-tunnel-refused",
+            address = address.as_str(),
+            port = *port
+        ),
+        Error::InvalidTunnel(problem) => tunnel_problem(*problem),
+        Error::Sftp { file, problem } => match file {
+            Some(file) => t!(
+                "err-sftp-in-file",
+                file = file.as_str(),
+                error = sftp(problem)
+            ),
+            None => t!("err-sftp", error = sftp(problem)),
+        },
+        Error::LocalIo { path, source } => t!(
+            "err-local-io",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        Error::Cancelled => t!("err-cancelled"),
+        Error::ChannelRefused(request) => {
+            t!("err-channel-refused", request = channel_request(*request))
+        }
+        Error::Agent(problem) => t!("err-agent", error = agent(problem)),
+        Error::Timeout { addr } => t!("err-timeout", addr = addr.as_str()),
+        Error::Jump { jump, source } => t!("err-jump", jump = jump.as_str(), error = core(source)),
+        Error::JumpRefused {
+            jump,
+            target,
+            reason,
+        } => t!(
+            "err-jump-refused",
+            jump = jump.as_str(),
+            target = target.as_str(),
+            reason = refusal(reason)
+        ),
+        Error::Ssh(source) => t!("err-ssh", error = source.to_string()),
+    }
+}
+
+fn auth_method(method: AuthMethod) -> String {
+    match method {
+        AuthMethod::Password => t!("err-method-password"),
+        AuthMethod::PublicKey => t!("err-method-public-key"),
+        AuthMethod::Agent => t!("err-method-agent"),
+    }
+}
+
+fn channel_request(request: ChannelRequest) -> String {
+    match request {
+        ChannelRequest::Pty => t!("err-request-pty"),
+        ChannelRequest::Shell => t!("err-request-shell"),
+        ChannelRequest::Sftp => t!("err-request-sftp"),
+    }
+}
+
+fn agent(problem: &AgentProblem) -> String {
+    match problem {
+        AgentProblem::NoEnvVar => t!("err-agent-no-env"),
+        AgentProblem::SocketNotFound => t!("err-agent-no-socket"),
+        AgentProblem::Unreachable { pipe, detail } => t!(
+            "err-agent-unreachable",
+            pipe = pipe.as_str(),
+            error = detail.as_str()
+        ),
+        AgentProblem::NotRunning => t!("err-agent-not-running"),
+        AgentProblem::Unsupported => t!("err-agent-unsupported"),
+        AgentProblem::Empty => t!("err-agent-empty"),
+        AgentProblem::Other(detail) => detail.clone(),
+    }
+}
+
+/// Pourquoi un serveur refuse une redirection.
+pub fn refusal(reason: &Refusal) -> String {
+    match reason {
+        Refusal::Prohibited => t!("err-refusal-prohibited"),
+        Refusal::Unreachable => t!("err-refusal-unreachable"),
+        Refusal::LocalUnreachable(detail) => {
+            t!("err-refusal-local-unreachable", error = detail.as_str())
+        }
+        Refusal::Other(detail) => detail.clone(),
+    }
+}
+
+/// Dernière connexion refusée d'un tunnel.
+pub fn forward(error: &ForwardError) -> String {
+    t!(
+        "err-forward",
+        host = error.host.as_str(),
+        port = error.port,
+        reason = refusal(&error.refusal)
+    )
+}
+
+fn tunnel_problem(problem: TunnelProblem) -> String {
+    match problem {
+        TunnelProblem::BindAddress => t!("err-tunnel-bind-address"),
+        TunnelProblem::Name => t!("err-tunnel-name"),
+        TunnelProblem::DestPort => t!("err-tunnel-dest-port"),
+        TunnelProblem::DestHost => t!("err-tunnel-dest-host"),
+    }
+}
+
+fn sftp(problem: &SftpProblem) -> String {
+    match problem {
+        SftpProblem::NotFound => t!("err-sftp-not-found"),
+        SftpProblem::PermissionDenied => t!("err-sftp-permission"),
+        SftpProblem::NoSpace => t!("err-sftp-no-space"),
+        SftpProblem::Timeout => t!("err-sftp-timeout"),
+        SftpProblem::Failed(detail) => t!("err-sftp-failed", error = detail.as_str()),
+        SftpProblem::Other(detail) => detail.clone(),
+    }
+}
+
+/// Fin d'une session (texte court affiché dans le terminal et le bandeau).
+pub fn close(reason: &CloseReason) -> String {
+    match reason {
+        CloseReason::Exited => t!("err-close-exited"),
+        CloseReason::ConnectionLost(why) => t!("err-close-lost", reason = lost(why)),
+        CloseReason::ServerDisconnected(why) if why.is_empty() => t!("err-close-server"),
+        CloseReason::ServerDisconnected(why) => {
+            t!("err-close-server-message", message = why.as_str())
+        }
+    }
+}
+
+/// Pourquoi une connexion a été perdue.
+pub fn lost(reason: &LostReason) -> String {
+    match reason {
+        LostReason::Keepalive => t!("err-lost-keepalive"),
+        LostReason::Inactivity => t!("err-lost-inactivity"),
+        LostReason::Network(detail) => t!("err-lost-network", error = detail.as_str()),
+        LostReason::Cut => t!("err-lost-cut"),
+        LostReason::Interrupted => t!("err-lost-interrupted"),
+        LostReason::Other(detail) => detail.clone(),
+    }
+}
+
+/// Erreur du fichier d'hôtes.
+pub fn store(error: &StoreError) -> String {
+    match error {
+        StoreError::Io { path, source } => t!(
+            "err-store-io",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        StoreError::Parse { path, source } => t!(
+            "err-store-parse",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        StoreError::Encode(source) => t!("err-store-encode", error = source.to_string()),
+        StoreError::UnsupportedVersion(version) => {
+            t!("err-store-version", version = *version)
+        }
+    }
+}
+
+/// Chaîne de rebonds inutilisable.
+pub fn jump(error: &JumpError) -> String {
+    match error {
+        JumpError::Missing { host } => t!("err-jump-missing", name = host.as_str()),
+        JumpError::Loop { host } => t!("err-jump-loop", name = host.as_str()),
+        JumpError::TooLong { host } => t!(
+            "err-jump-too-long",
+            name = host.as_str(),
+            max = sshrust_core::hosts::MAX_JUMPS
+        ),
+    }
+}
+
+/// Lecture de `~/.ssh/config` impossible.
+pub fn import(error: &ImportError) -> String {
+    t!(
+        "err-import",
+        file = shown(&error.path),
+        error = error.source.to_string()
+    )
+}
+
+/// Erreur du trousseau.
+pub fn vault(error: &VaultError) -> String {
+    match error {
+        VaultError::AlreadyExists(path) => t!("err-vault-exists", file = shown(path)),
+        VaultError::NotFound(path) => t!("err-vault-not-found", file = shown(path)),
+        VaultError::WrongPassword => t!("err-vault-wrong-password"),
+        VaultError::Corrupted(detail) => t!("err-vault-corrupted", error = detail.as_str()),
+        VaultError::UnsupportedVersion(version) => {
+            t!("err-vault-version", version = *version)
+        }
+        VaultError::Io { path, source } => t!(
+            "err-vault-io",
+            file = shown(path),
+            error = source.to_string()
+        ),
+        VaultError::Encrypt(detail) => t!("err-vault-encrypt", error = detail.as_str()),
+    }
+}
+
+/// Nouveau mot de passe maître refusé.
+pub fn master(problem: MasterProblem) -> String {
+    match problem {
+        MasterProblem::TooShort => t!("err-master-too-short", min = sshrust_vault::MIN_MASTER_LEN),
+        MasterProblem::Mismatch => t!("err-master-mismatch"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{self, Lang};
+
+    #[test]
+    fn core_errors_follow_the_language() {
+        let error = Error::Jump {
+            jump: "bastion".into(),
+            source: Box::new(Error::Sftp {
+                file: Some("a.txt".into()),
+                problem: SftpProblem::NotFound,
+            }),
+        };
+        assert_eq!(
+            core(&error),
+            "rebond « bastion » : SFTP : « a.txt » : fichier ou dossier introuvable"
+        );
+        i18n::set(Lang::En);
+        assert_eq!(
+            core(&error),
+            "jump host \"bastion\": SFTP: \"a.txt\": no such file or folder"
+        );
+        assert_eq!(
+            close(&CloseReason::ConnectionLost(LostReason::Keepalive)),
+            "connection lost: the server stopped responding (keepalive)"
+        );
+        assert_eq!(master(MasterProblem::TooShort), "At least 10 characters.");
+        i18n::set(Lang::Fr);
+        assert_eq!(master(MasterProblem::TooShort), "Au moins 10 caractères.");
+        assert_eq!(
+            vault(&VaultError::WrongPassword),
+            "mot de passe maître incorrect"
+        );
+    }
+}

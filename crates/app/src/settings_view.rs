@@ -203,7 +203,7 @@ impl App {
         let result = if !vault.verify_master(&page.master_current) {
             Err(t!("settings-master-wrong"))
         } else {
-            check_master(&page.master_new, &page.master_confirm).map_err(str::to_owned)
+            check_master(&page.master_new, &page.master_confirm).map_err(crate::errors::master)
         };
         if let Err(error) = result {
             page.master_message = Some((error, true));
@@ -219,7 +219,7 @@ impl App {
                 self.request_vault_save()
             }
             Err(e) => {
-                page.master_message = Some((e.to_string(), true));
+                page.master_message = Some((crate::errors::vault(&e), true));
                 Task::none()
             }
         }

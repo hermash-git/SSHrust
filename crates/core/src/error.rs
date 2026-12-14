@@ -1,4 +1,8 @@
-//! Erreurs du cœur SSH, avec des messages lisibles par l'utilisateur.
+//! Erreurs du cœur SSH.
+//!
+//! Le cœur ne fabrique pas de phrases pour l'interface : chaque cas est une variante (ou une
+//! petite énumération) que l'application traduit. `Display` donne un texte anglais, pour les
+//! traces et le petit CLI de test.
 
 use std::path::PathBuf;
 
@@ -11,7 +15,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Le serveur est injoignable (refus, DNS, réseau).
-    #[error("connexion à {addr} impossible : {source}")]
+    #[error("cannot connect to {addr}: {source}")]
     Connect {
         addr: String,
         #[source]
@@ -19,13 +23,13 @@ pub enum Error {
     },
 
     /// L'empreinte de la clé d'hôte ne correspond pas : connexion bloquée.
-    #[error("empreinte de l'hôte inattendue : attendue {expected}, reçue {actual}")]
+    #[error("unexpected host fingerprint: expected {expected}, received {actual}")]
     HostKeyMismatch { expected: String, actual: String },
 
     /// Clé d'hôte jamais approuvée : confirmation requise avant toute connexion.
     #[error(
-        "clé d'hôte inconnue pour {host}:{port} ({key_type}, {fingerprint}){}",
-        if *other_types { " ; l'hôte est connu avec un autre type de clé" } else { "" }
+        "unknown host key for {host}:{port} ({key_type}, {fingerprint}){}",
+        if *other_types { "; the host is known with another key type" } else { "" }
     )]
     UnknownHostKey {
         host: String,
@@ -37,8 +41,8 @@ pub enum Error {
 
     /// Une autre clé est enregistrée pour cet hôte : connexion BLOQUÉE.
     #[error(
-        "la clé d'hôte de {host}:{port} a CHANGÉ (reçue {fingerprint}, autre clé enregistrée \
-         dans {}) : connexion bloquée",
+        "the host key of {host}:{port} has CHANGED (received {fingerprint}, another key is \
+         recorded in {}): connection blocked",
         file.display()
     )]
     HostKeyChanged {
@@ -49,7 +53,7 @@ pub enum Error {
     },
 
     /// Fichier `known_hosts` illisible.
-    #[error("fichier de clés d'hôtes {} illisible : {source}", path.display())]
+    #[error("unreadable host key file {}: {source}", path.display())]
     KnownHosts {
         path: PathBuf,
         #[source]
@@ -57,19 +61,19 @@ pub enum Error {
     },
 
     /// Le serveur a refusé l'authentification.
-    #[error("authentification refusée pour « {user} » ({method})")]
-    AuthRejected { user: String, method: &'static str },
+    #[error("authentication rejected for \"{user}\" ({method})")]
+    AuthRejected { user: String, method: AuthMethod },
 
     /// La clé privée est chiffrée et aucune passphrase n'a été fournie.
-    #[error("la clé {} est protégée par une passphrase", path.display())]
+    #[error("the key {} is protected by a passphrase", path.display())]
     KeyNeedsPassphrase { path: PathBuf },
 
     /// La passphrase fournie ne déchiffre pas la clé privée.
-    #[error("passphrase incorrecte pour la clé {}", path.display())]
+    #[error("wrong passphrase for the key {}", path.display())]
     WrongPassphrase { path: PathBuf },
 
     /// La clé privée n'a pas pu être chargée (fichier absent, format non pris en charge…).
-    #[error("impossible de charger la clé {} : {source}", path.display())]
+    #[error("cannot load the key {}: {source}", path.display())]
     KeyLoad {
         path: PathBuf,
         #[source]
@@ -77,27 +81,37 @@ pub enum Error {
     },
 
     /// Le port local d'un tunnel n'a pas pu être ouvert (déjà pris, adresse absente…).
-    #[error("écoute sur {addr} impossible : {source}")]
+    #[error("cannot listen on {addr}: {source}")]
     TunnelBind {
         addr: String,
         #[source]
         source: std::io::Error,
     },
 
-    /// Le serveur refuse la redirection (souvent `AllowTcpForwarding no`).
-    #[error("le serveur refuse {what}")]
-    TunnelRefused { what: String },
+    /// Le serveur refuse d'écouter pour un tunnel distant (souvent `AllowTcpForwarding no`
+    /// ou port déjà pris sur le serveur).
+    #[error(
+        "the server refuses to listen on {address}:{port} (forwarding prohibited or port \
+         already in use)"
+    )]
+    TunnelRefused { address: String, port: u16 },
 
-    /// Réglage de tunnel invalide (message déjà lisible).
-    #[error("tunnel invalide : {0}")]
-    InvalidTunnel(String),
+    /// Réglage de tunnel invalide.
+    #[error("invalid tunnel: {0}")]
+    InvalidTunnel(TunnelProblem),
 
-    /// Erreur SFTP (message déjà traduit).
-    #[error("SFTP : {0}")]
-    Sftp(String),
+    /// Erreur SFTP, avec le fichier concerné quand il est connu.
+    #[error(
+        "SFTP: {}{problem}",
+        file.as_ref().map(|f| format!("\"{f}\": ")).unwrap_or_default()
+    )]
+    Sftp {
+        file: Option<String>,
+        problem: SftpProblem,
+    },
 
     /// Erreur sur un fichier local pendant un transfert.
-    #[error("fichier local {} : {source}", path.display())]
+    #[error("local file {}: {source}", path.display())]
     LocalIo {
         path: PathBuf,
         #[source]
@@ -105,23 +119,23 @@ pub enum Error {
     },
 
     /// Transfert annulé par l'utilisateur.
-    #[error("transfert annulé")]
+    #[error("transfer cancelled")]
     Cancelled,
 
-    /// Le serveur a refusé le PTY ou le shell.
-    #[error("le serveur a refusé {0}")]
-    ChannelRefused(&'static str),
+    /// Le serveur a refusé le PTY, le shell ou le service SFTP.
+    #[error("the server refused {0}")]
+    ChannelRefused(ChannelRequest),
 
     /// Agent SSH absent, vide ou en erreur.
-    #[error("agent SSH : {0}")]
-    Agent(String),
+    #[error("SSH agent: {0}")]
+    Agent(AgentProblem),
 
     /// Le serveur n'a pas répondu à temps.
-    #[error("délai dépassé en se connectant à {addr}")]
+    #[error("timed out connecting to {addr}")]
     Timeout { addr: String },
 
     /// Échec sur un rebond nommé (clé, authentification, réseau) : le message dit lequel.
-    #[error("rebond « {jump} » : {source}")]
+    #[error("jump host \"{jump}\": {source}")]
     Jump {
         jump: String,
         #[source]
@@ -129,16 +143,134 @@ pub enum Error {
     },
 
     /// Un rebond (`ProxyJump`) n'a pas ouvert la route vers le serveur suivant.
-    #[error("le rebond {jump} n'a pas pu joindre {target} : {reason}")]
+    #[error("the jump host {jump} could not reach {target}: {reason}")]
     JumpRefused {
         jump: String,
         target: String,
-        reason: String,
+        reason: Refusal,
     },
 
     /// Autre erreur du protocole SSH.
-    #[error("erreur SSH : {0}")]
+    #[error("SSH error: {0}")]
     Ssh(#[from] russh::Error),
+}
+
+impl Error {
+    /// Erreur SFTP sans fichier précis.
+    pub fn sftp(problem: SftpProblem) -> Self {
+        Self::Sftp {
+            file: None,
+            problem,
+        }
+    }
+}
+
+/// Méthode d'authentification refusée par le serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AuthMethod {
+    #[error("password")]
+    Password,
+    #[error("public key")]
+    PublicKey,
+    #[error("SSH agent")]
+    Agent,
+}
+
+/// Requête de canal que le serveur peut refuser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ChannelRequest {
+    #[error("the terminal (PTY)")]
+    Pty,
+    #[error("the shell")]
+    Shell,
+    #[error("the SFTP service")]
+    Sftp,
+}
+
+/// Problème d'agent SSH.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AgentProblem {
+    /// Unix : variable `SSH_AUTH_SOCK` absente.
+    #[error("no SSH agent (SSH_AUTH_SOCK is not set)")]
+    NoEnvVar,
+    /// Unix : la socket indiquée n'existe pas.
+    #[error("SSH agent socket not found")]
+    SocketNotFound,
+    /// Windows : tube nommé explicite injoignable.
+    #[error("SSH agent unreachable ({pipe}): {detail}")]
+    Unreachable { pipe: String, detail: String },
+    /// Windows : ni le service OpenSSH ni Pageant ne répondent.
+    #[error("no SSH agent: start the \"OpenSSH Authentication Agent\" service or Pageant")]
+    NotRunning,
+    #[error("the SSH agent is not supported on this system")]
+    Unsupported,
+    #[error("the SSH agent holds no keys")]
+    Empty,
+    /// Autre erreur rapportée par l'agent (texte technique de russh).
+    #[error("{0}")]
+    Other(String),
+}
+
+/// Pourquoi un serveur refuse d'ouvrir une redirection (canal `direct-tcpip`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    /// `AllowTcpForwarding no` ou équivalent.
+    #[error("forwarding is prohibited (AllowTcpForwarding)")]
+    Prohibited,
+    /// Le serveur n'a pas pu joindre la destination.
+    #[error("destination unreachable")]
+    Unreachable,
+    /// Tunnel distant : ce poste n'a pas pu joindre la destination (texte du système).
+    #[error("destination unreachable from this computer ({0})")]
+    LocalUnreachable(String),
+    /// Autre erreur (texte technique de russh).
+    #[error("{0}")]
+    Other(String),
+}
+
+impl Refusal {
+    pub(crate) fn from_russh(error: &russh::Error) -> Self {
+        use russh::ChannelOpenFailure as Failure;
+        match error {
+            russh::Error::ChannelOpenFailure(Failure::AdministrativelyProhibited) => {
+                Self::Prohibited
+            }
+            russh::Error::ChannelOpenFailure(Failure::ConnectFailed) => Self::Unreachable,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+/// Réglage de tunnel refusé par [`crate::TunnelSpec::validate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TunnelProblem {
+    #[error("the listening address must be an IP address (e.g. 127.0.0.1)")]
+    BindAddress,
+    #[error("the name is too long or contains control characters")]
+    Name,
+    #[error("the destination port must be between 1 and 65535")]
+    DestPort,
+    #[error("the destination host is empty or contains spaces")]
+    DestHost,
+}
+
+/// Erreur SFTP.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SftpProblem {
+    #[error("no such file or folder")]
+    NotFound,
+    #[error("permission denied")]
+    PermissionDenied,
+    #[error("no disk space left on the server")]
+    NoSpace,
+    #[error("the SFTP server is not responding")]
+    Timeout,
+    /// Échec avec le message du serveur.
+    #[error("failed: {0}")]
+    Failed(String),
+    /// Autre erreur (texte du serveur ou de la bibliothèque).
+    #[error("{0}")]
+    Other(String),
 }
 
 impl Error {
@@ -207,11 +339,11 @@ mod tests {
         assert!(
             !Error::AuthRejected {
                 user: "u".into(),
-                method: "mot de passe"
+                method: AuthMethod::Password
             }
             .is_retryable()
         );
-        assert!(!Error::ChannelRefused("le shell").is_retryable());
+        assert!(!Error::ChannelRefused(ChannelRequest::Shell).is_retryable());
         // Une erreur de rebond garde la nature de sa cause.
         let on_jump = |source| Error::Jump {
             jump: "bastion".into(),
@@ -223,6 +355,6 @@ mod tests {
             })
             .is_retryable()
         );
-        assert!(!on_jump(Error::ChannelRefused("le shell")).is_retryable());
+        assert!(!on_jump(Error::ChannelRefused(ChannelRequest::Shell)).is_retryable());
     }
 }

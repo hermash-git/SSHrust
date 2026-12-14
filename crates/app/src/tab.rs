@@ -202,7 +202,7 @@ impl Tab {
             SessionEvent::Closed(code, reason) => {
                 self.commands = None;
                 if reason.is_unexpected() {
-                    let why = reason.describe();
+                    let why = crate::errors::close(&reason);
                     self.notice(&why);
                     self.state = TabState::Lost(why);
                 } else {
@@ -506,7 +506,10 @@ pub(crate) mod tests {
     }
 
     fn lost() -> SessionEvent {
-        SessionEvent::Closed(None, CloseReason::ConnectionLost("keepalive".into()))
+        SessionEvent::Closed(
+            None,
+            CloseReason::ConnectionLost(sshrust_core::LostReason::Keepalive),
+        )
     }
 
     fn network_failure() -> SessionEvent {

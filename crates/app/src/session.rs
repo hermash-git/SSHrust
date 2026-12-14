@@ -149,7 +149,7 @@ fn stream(
     iced::stream::channel(64, async move |mut output| {
         if let Err(error) = run(id, &connection, &secret, &mut output).await {
             let failed = SessionEvent::Failed {
-                message: error.to_string(),
+                message: crate::errors::core(&error),
                 retryable: error.is_retryable(),
             };
             let _ = output.send((id, failed)).await;

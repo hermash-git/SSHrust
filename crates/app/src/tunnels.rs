@@ -178,7 +178,7 @@ impl TunnelForm {
             dest_host: self.dest_host.trim().to_owned(),
             dest_port: port(&self.dest_port, t!("tunnel-dest-port"), false)?,
         };
-        spec.validate().map_err(|e| e.to_string())?;
+        spec.validate().map_err(|e| crate::errors::core(&e))?;
         Ok((host.id, spec))
     }
 

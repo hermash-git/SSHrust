@@ -47,7 +47,7 @@ impl App {
         let hops: Vec<u64> = match &self.store {
             Ok(store) => store
                 .jump_chain(host_id)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| crate::errors::jump(&e))?
                 .iter()
                 .map(|h| h.id)
                 .collect(),
@@ -93,7 +93,7 @@ impl App {
                         Err(e) => Err(e),
                     },
                 };
-                key.map_err(|e| e.to_string())
+                key.map_err(|e| crate::errors::core(&e))
             },
             move |result| Message::HostKeyProbed(host_id, result),
         )
