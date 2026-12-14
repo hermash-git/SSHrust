@@ -63,11 +63,11 @@ pub const MAX_JUMPS: usize = 8;
 /// Chaîne de rebonds inutilisable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JumpError {
-    #[error("le rebond de « {host} » n'existe plus (hôte supprimé) : choisissez-en un autre")]
+    #[error("the jump host of \"{host}\" no longer exists (host deleted): choose another one")]
     Missing { host: String },
-    #[error("les rebonds de « {host} » forment une boucle")]
+    #[error("the jump hosts of \"{host}\" form a loop")]
     Loop { host: String },
-    #[error("plus de {MAX_JUMPS} rebonds pour « {host} »")]
+    #[error("more than {MAX_JUMPS} jump hosts for \"{host}\"")]
     TooLong { host: String },
 }
 
@@ -133,21 +133,21 @@ impl Snippet {
 /// Erreurs de lecture ou d'écriture du fichier d'hôtes.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("impossible de lire ou d'écrire {} : {source}", path.display())]
+    #[error("cannot read or write {}: {source}", path.display())]
     Io {
         path: PathBuf,
         #[source]
         source: std::io::Error,
     },
-    #[error("fichier d'hôtes illisible ({}) : {source}", path.display())]
+    #[error("unreadable hosts file ({}): {source}", path.display())]
     Parse {
         path: PathBuf,
         #[source]
         source: toml::de::Error,
     },
-    #[error("impossible d'encoder les hôtes : {0}")]
+    #[error("cannot encode the hosts: {0}")]
     Encode(#[from] toml::ser::Error),
-    #[error("format de fichier d'hôtes non pris en charge (version {0})")]
+    #[error("unsupported hosts file format (version {0})")]
     UnsupportedVersion(u32),
 }
 
@@ -391,7 +391,7 @@ impl HostStore {
 
 /// Erreur de lecture de `~/.ssh/config`.
 #[derive(Debug, thiserror::Error)]
-#[error("lecture de {} impossible : {source}", path.display())]
+#[error("cannot read {}: {source}", path.display())]
 pub struct ImportError {
     pub path: PathBuf,
     #[source]

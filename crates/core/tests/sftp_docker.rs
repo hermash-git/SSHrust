@@ -120,7 +120,7 @@ async fn lists_home_directory() {
         .unwrap_or(entries.len());
     assert!(entries[first_file..].iter().all(|e| !e.is_dir()));
     let err = sftp.list("/n/existe/pas").await.unwrap_err();
-    assert!(err.to_string().contains("introuvable"), "{err}");
+    assert!(err.to_string().contains("no such file"), "{err}");
     session.disconnect().await.unwrap();
 }
 
@@ -259,7 +259,7 @@ async fn permission_errors_are_clear() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("permission refusée"), "{err}");
+    assert!(err.to_string().contains("permission denied"), "{err}");
     let err = sftp
         .download(
             "/n/existe/pas",
@@ -269,7 +269,7 @@ async fn permission_errors_are_clear() {
         )
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("introuvable"), "{err}");
+    assert!(err.to_string().contains("no such file"), "{err}");
     assert!(!dir.join("x").exists() && !part_path(&dir.join("x")).exists());
     session.disconnect().await.unwrap();
 }

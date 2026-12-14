@@ -19,6 +19,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::app::{App, Message};
 use crate::session::{Connection, SecretSlot};
+use crate::t;
 use crate::tunnel_session::{Counters, TunnelCommand, TunnelEvent, TunnelIndex};
 use crate::ui::{self, Status};
 
@@ -157,27 +158,27 @@ impl TunnelForm {
 
     /// Tunnel prêt à enregistrer, ou message d'erreur lisible.
     pub fn to_spec(&self) -> Result<(u64, TunnelSpec), String> {
-        let host = self.host.as_ref().ok_or("choisissez un hôte")?;
-        let port = |value: &str, what: &str, zero_ok: bool| {
+        let host = self
+            .host
+            .as_ref()
+            .ok_or_else(|| t!("tunnel-error-no-host"))?;
+        let port = |value: &str, what: String, zero_ok: bool| {
             value
                 .trim()
                 .parse::<u16>()
                 .ok()
                 .filter(|p| zero_ok || *p != 0)
-                .ok_or(format!(
-                    "{what} : nombre entre {} et 65535",
-                    u8::from(!zero_ok)
-                ))
+                .ok_or_else(|| t!("tunnel-error-port", what = what, min = u8::from(!zero_ok)))
         };
         let spec = TunnelSpec {
             name: self.name.trim().to_owned(),
             kind: self.kind,
             bind_address: self.listen_address(),
-            bind_port: port(&self.bind_port, "port d'écoute", true)?,
+            bind_port: port(&self.bind_port, t!("tunnel-listen-port"), true)?,
             dest_host: self.dest_host.trim().to_owned(),
-            dest_port: port(&self.dest_port, "port de destination", false)?,
+            dest_port: port(&self.dest_port, t!("tunnel-dest-port"), false)?,
         };
-        spec.validate().map_err(|e| e.to_string())?;
+        spec.validate().map_err(|e| crate::errors::core(&e))?;
         Ok((host.id, spec))
     }
 
@@ -282,7 +283,7 @@ impl App {
                     };
                     let mut form = TunnelForm::from_spec(editing, choice, &spec);
                     if editing.is_none() {
-                        form.name = format!("{} (copie)", spec.title());
+                        form.name = t!("tunnel-copy-name", name = spec.title());
                     }
                     self.tunnels.form = Some(form);
                 }
@@ -551,19 +552,16 @@ impl App {
         let can_add = !self.tunnel_hosts().is_empty();
         let header = row![
             column![
-                text("Tunnels").size(t.text.h1).color(c.text),
-                text(
-                    "Redirections de ports locales (-L) et distantes (-R). Activez-les d'un \
-                     clic ; elles écoutent sur 127.0.0.1 sauf choix contraire."
-                )
-                .size(t.text.md)
-                .color(c.text_muted),
+                text(t!("page-tunnels")).size(t.text.h1).color(c.text),
+                text(t!("tunnels-subtitle"))
+                    .size(t.text.md)
+                    .color(c.text_muted),
             ]
             .spacing(t.spacing.x(0.5))
             .width(Length::Fill),
             ui::primary_button(
                 t,
-                "+ Nouveau tunnel",
+                t!("tunnels-new"),
                 can_add.then_some(Message::Tunnels(TunnelMsg::New))
             ),
         ]
@@ -573,16 +571,15 @@ impl App {
         let body: Element<'_, Message> = if list.is_empty() {
             ui::empty_state(
                 t,
-                "Aucun tunnel",
+                t!("tunnels-empty"),
                 if can_add {
-                    "Un tunnel local (-L) rend un service du serveur accessible sur votre \
-                     poste ; un tunnel distant (-R) fait l'inverse."
+                    t!("tunnels-empty-hint")
                 } else {
-                    "Ajoutez d'abord un hôte : chaque tunnel passe par un hôte enregistré."
+                    t!("tunnels-empty-no-host")
                 },
                 ui::primary_button(
                     t,
-                    "+ Nouveau tunnel",
+                    t!("tunnels-new"),
                     can_add.then_some(Message::Tunnels(TunnelMsg::New)),
                 ),
             )
@@ -616,15 +613,18 @@ impl App {
     fn tunnel_status(&self, key: TunnelKey) -> (Status, String) {
         match self.tunnels.runs.get(&key).map(|r| &r.state) {
             Some(RunState::Starting) if self.tunnel_link_stalled(key.0) => {
-                (Status::Idle, "Arrêté".into())
+                (Status::Idle, t!("tunnel-stopped"))
             }
-            Some(RunState::Starting) => (Status::Pending, "Démarrage…".into()),
+            Some(RunState::Starting) => (Status::Pending, t!("tunnel-starting")),
             Some(RunState::Running { since, .. }) => (
                 Status::Ok,
-                format!("Actif · {}", crate::app::format_duration(since.elapsed())),
+                t!(
+                    "tunnel-running",
+                    duration = crate::app::format_duration(since.elapsed())
+                ),
             ),
             Some(RunState::Failed(why)) => (Status::Error, why.clone()),
-            None => (Status::Idle, "Arrêté".into()),
+            None => (Status::Idle, t!("tunnel-stopped")),
         }
     }
 
@@ -641,8 +641,8 @@ impl App {
         let failed = status == Status::Error;
         let selected = self.tunnels.selected == Some(key);
         let (kind_label, kind_fg, kind_bg) = match spec.kind {
-            TunnelKind::Local => ("Local  -L", c.accent, c.accent_tint),
-            TunnelKind::Remote => ("Distant  -R", c.warning, c.warning_tint),
+            TunnelKind::Local => (t!("tunnel-kind-local"), c.accent, c.accent_tint),
+            TunnelKind::Remote => (t!("tunnel-kind-remote"), c.warning, c.warning_tint),
         };
         let mut route = row![
             text(spec.route())
@@ -655,7 +655,7 @@ impl App {
         if spec.is_exposed() {
             route = route.push(ui::pill(
                 t,
-                text("réseau").size(t.text.xs).color(c.error),
+                text(t!("tunnel-network")).size(t.text.xs).color(c.error),
                 c.error_tint,
             ));
         }
@@ -670,7 +670,7 @@ impl App {
                 kind_bg
             ))
             .width(Length::FillPortion(2)),
-            text(format!("via {}", host.name))
+            text(t!("palette-via", jump = host.name.as_str()))
                 .size(t.text.md)
                 .color(c.text_muted)
                 .width(Length::FillPortion(2)),
@@ -728,16 +728,24 @@ impl App {
         let on = self.tunnels.is_on(key);
         let msg = |m: TunnelMsg| Message::Tunnels(m);
         let actions = row![
-            ui::link_button(t, "Modifier", (!on).then(|| msg(TunnelMsg::Edit(key)))),
+            ui::link_button(t, t!("menu-edit"), (!on).then(|| msg(TunnelMsg::Edit(key)))),
             ui::caption(t, "·"),
-            ui::link_button(t, "Dupliquer", Some(msg(TunnelMsg::Duplicate(key)))),
+            ui::link_button(
+                t,
+                t!("menu-duplicate"),
+                Some(msg(TunnelMsg::Duplicate(key)))
+            ),
             ui::caption(t, "·"),
-            ui::link_button(t, "Supprimer", (!on).then(|| msg(TunnelMsg::Delete(key)))),
+            ui::link_button(
+                t,
+                t!("common-delete"),
+                (!on).then(|| msg(TunnelMsg::Delete(key)))
+            ),
         ]
         .spacing(t.spacing.x(1.0))
         .align_y(Alignment::Center);
         let header = row![
-            text(format!("Aperçu · {}", spec.title()))
+            text(t!("tunnel-preview", name = spec.title()))
                 .size(t.text.base)
                 .color(c.text)
                 .width(Length::Fill),
@@ -747,21 +755,24 @@ impl App {
 
         let bind = format!("{}:{}", spec.bind_address, spec.bind_port);
         let dest = format!("{}:{}", spec.dest_host, spec.dest_port);
-        let server = format!("serveur SSH · {}", host.address);
+        let server = t!("tunnel-ssh-server", address = host.address.as_str());
         let (first, middle, last, link1, link2) = match spec.kind {
             TunnelKind::Local => (
-                ("Votre ordinateur".to_owned(), bind.clone()),
+                (t!("tunnel-your-computer"), bind.clone()),
                 (host.name.clone(), server),
                 (spec.dest_host.clone(), dest.clone()),
-                "tunnel SSH chiffré",
-                "réseau du serveur",
+                t!("tunnel-encrypted"),
+                t!("tunnel-server-network"),
             ),
             TunnelKind::Remote => (
-                (host.name.clone(), format!("écoute {bind}")),
-                ("Votre ordinateur".to_owned(), "client SSHRUST".to_owned()),
+                (
+                    host.name.clone(),
+                    t!("tunnel-listening", bind = bind.as_str()),
+                ),
+                (t!("tunnel-your-computer"), t!("tunnel-client")),
                 (spec.dest_host.clone(), dest.clone()),
-                "tunnel SSH chiffré",
-                "réseau de ce poste",
+                t!("tunnel-encrypted"),
+                t!("tunnel-local-network"),
             ),
         };
         let radius = t.radius.lg;
@@ -789,7 +800,7 @@ impl App {
                 ..container::Style::default()
             })
         };
-        let wire = move |label: &'static str, strong: bool| {
+        let wire = move |label: String, strong: bool| {
             column![
                 container(Space::new())
                     .height(2)
@@ -814,13 +825,17 @@ impl App {
         .align_y(Alignment::Center);
 
         let explanation = match spec.kind {
-            TunnelKind::Local => format!(
-                "Toute connexion vers {bind} sur ce poste est transmise à {dest} en passant par {}.",
-                host.name
+            TunnelKind::Local => t!(
+                "tunnel-explain-local",
+                bind = bind.as_str(),
+                dest = dest.as_str(),
+                host = host.name.as_str()
             ),
-            TunnelKind::Remote => format!(
-                "Toute connexion vers {bind} sur {} revient vers {dest}, vu depuis ce poste.",
-                host.name
+            TunnelKind::Remote => t!(
+                "tunnel-explain-remote",
+                bind = bind.as_str(),
+                dest = dest.as_str(),
+                host = host.name.as_str()
             ),
         };
         let mut info = column![text(explanation).size(t.text.md).color(c.text_muted)]
@@ -829,14 +844,13 @@ impl App {
             if let RunState::Running { bound, .. } = &run.state {
                 let n = run.counters.active;
                 info = info.push(
-                    text(format!(
-                        "Écoute effective {bound} · trafic ↑ {} ↓ {} · {n} connexion{} ouverte{} \
-                         · {} au total",
-                        format_rate(run.rate.0),
-                        format_rate(run.rate.1),
-                        if n > 1 { "s" } else { "" },
-                        if n > 1 { "s" } else { "" },
-                        run.counters.total,
+                    text(t!(
+                        "tunnel-traffic",
+                        bound = bound.to_string(),
+                        up = format_rate(run.rate.0),
+                        down = format_rate(run.rate.1),
+                        open = n,
+                        total = run.counters.total
                     ))
                     .size(t.text.md)
                     .color(c.text),
@@ -844,7 +858,7 @@ impl App {
             }
             if let Some(why) = &run.last_error {
                 info = info.push(
-                    text(format!("Dernière connexion en échec : {why}"))
+                    text(t!("tunnel-last-error", error = why.as_str()))
                         .size(t.text.sm)
                         .color(c.warning),
                 );
@@ -852,20 +866,16 @@ impl App {
         }
         if spec.is_exposed() {
             info = info.push(
-                text(format!(
-                    "Attention : écoute sur {} — d'autres machines du réseau peuvent utiliser ce \
-                     tunnel.",
-                    spec.bind_address
+                text(t!(
+                    "tunnel-exposed-warning",
+                    address = spec.bind_address.as_str()
                 ))
                 .size(t.text.sm)
                 .color(c.error),
             );
         }
         if on {
-            info = info.push(ui::caption(
-                t,
-                "Arrêtez le tunnel pour le modifier ou le supprimer.",
-            ));
+            info = info.push(ui::caption(t, t!("tunnel-stop-to-edit")));
         }
         container(column![header, diagram, info].spacing(t.spacing.x(3.0)))
             .padding(t.spacing.x(3.0))
@@ -882,46 +892,40 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let f = |m: FormMsg| Message::Tunnels(TunnelMsg::Form(m));
-        let label = |s: &'static str| text(s).size(t.text.sm).color(c.text_muted);
+        let label = |s: String| text(s).size(t.text.sm).color(c.text_muted);
         let hosts = self.tunnel_hosts();
         let picker = pick_list(hosts, form.host.clone(), move |h| f(FormMsg::Host(h)))
-            .placeholder("Choisir un hôte")
+            .placeholder(t!("tunnel-choose-host"))
             .text_size(t.text.base)
             .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
             .width(Length::Fill)
             .style(ui::pick_list_style(t));
         let (listen_label, dest_label) = match form.kind {
-            TunnelKind::Local => (
-                "Port d'écoute sur ce poste",
-                "Destination (vue depuis le serveur)",
-            ),
-            TunnelKind::Remote => (
-                "Port d'écoute sur le serveur",
-                "Destination (vue depuis ce poste)",
-            ),
+            TunnelKind::Local => (t!("tunnel-listen-local"), t!("tunnel-dest-from-server")),
+            TunnelKind::Remote => (t!("tunnel-listen-remote"), t!("tunnel-dest-from-local")),
         };
         let field = |placeholder: &str, value: &str, on: fn(String) -> FormMsg| {
             ui::text_field(t, placeholder, value, false, move |v| f(on(v)))
         };
         let mut content = column![
             text(if form.editing.is_some() {
-                "Modifier le tunnel"
+                t!("tunnel-edit-title")
             } else {
-                "Nouveau tunnel"
+                t!("palette-new-tunnel")
             })
             .size(t.text.h3)
             .color(c.text),
-            column![label("Hôte (serveur SSH)"), picker].spacing(t.spacing.x(0.75)),
+            column![label(t!("tunnel-host")), picker].spacing(t.spacing.x(0.75)),
             column![
-                label("Nom (facultatif)"),
-                field("Base de données", &form.name, FormMsg::Name)
+                label(t!("tunnel-name")),
+                field(&t!("tunnel-name-placeholder"), &form.name, FormMsg::Name)
             ]
             .spacing(t.spacing.x(0.75)),
             ui::segmented(
                 t,
                 &[
-                    (TunnelKind::Local, "Local  -L"),
-                    (TunnelKind::Remote, "Distant  -R"),
+                    (TunnelKind::Local, t!("tunnel-kind-local")),
+                    (TunnelKind::Remote, t!("tunnel-kind-remote")),
                 ],
                 form.kind,
                 move |k| f(FormMsg::Kind(k)),
@@ -929,7 +933,11 @@ impl App {
             row![
                 column![
                     label(listen_label),
-                    field("8080 (0 = automatique)", &form.bind_port, FormMsg::BindPort)
+                    field(
+                        &t!("tunnel-port-placeholder"),
+                        &form.bind_port,
+                        FormMsg::BindPort
+                    )
                 ]
                 .spacing(t.spacing.x(0.75))
                 .width(Length::FillPortion(2)),
@@ -946,14 +954,14 @@ impl App {
             ]
             .spacing(t.spacing.x(0.75)),
             checkbox(form.exposed)
-                .label(if form.exposed {
-                    format!(
-                        "Accessible depuis le réseau (écoute sur {})",
+                .label(t!(
+                    "tunnel-exposed",
+                    address = if form.exposed {
                         form.listen_address()
-                    )
-                } else {
-                    "Accessible depuis le réseau (écoute sur 0.0.0.0)".to_owned()
-                })
+                    } else {
+                        "0.0.0.0".to_owned()
+                    }
+                ))
                 .on_toggle(move |v| f(FormMsg::Exposed(v)))
                 .size(t.text.base)
                 .text_size(t.text.md),
@@ -961,12 +969,9 @@ impl App {
         .spacing(t.spacing.x(2.0));
         if form.exposed {
             content = content.push(
-                text(
-                    "D'autres machines du réseau pourront utiliser ce tunnel. Ne cochez que si \
-                     vous savez pourquoi.",
-                )
-                .size(t.text.sm)
-                .color(c.error),
+                text(t!("tunnel-exposed-hint"))
+                    .size(t.text.sm)
+                    .color(c.error),
             );
         }
         if let Some(why) = &form.error {
@@ -975,8 +980,8 @@ impl App {
         content = content.push(
             row![
                 Space::new().width(Length::Fill),
-                ui::secondary_button(t, "Annuler", Some(f(FormMsg::Cancel))),
-                ui::primary_button(t, "Enregistrer", Some(f(FormMsg::Save))),
+                ui::secondary_button(t, t!("common-cancel"), Some(f(FormMsg::Cancel))),
+                ui::primary_button(t, t!("common-save"), Some(f(FormMsg::Save))),
             ]
             .spacing(t.spacing.x(1.0)),
         );

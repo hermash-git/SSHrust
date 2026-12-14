@@ -8,6 +8,7 @@ use sshrust_core::{Host, HostKeyPolicy, Zeroizing};
 
 use crate::app::{App, Message};
 use crate::session::{self, Connection, Hop, SecretSlot};
+use crate::t;
 use crate::tunnels::HostChoice;
 
 /// Parcours en cours vers `target` à travers `hops` (du premier au dernier).
@@ -46,7 +47,7 @@ impl App {
         let hops: Vec<u64> = match &self.store {
             Ok(store) => store
                 .jump_chain(host_id)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| crate::errors::jump(&e))?
                 .iter()
                 .map(|h| h.id)
                 .collect(),
@@ -72,10 +73,7 @@ impl App {
         if !self.probing.insert(host_id) {
             return Task::none();
         }
-        self.info(format!(
-            "Vérification de la clé d'hôte de « {} »…",
-            host.name
-        ));
+        self.info(t!("chain-checking-key", name = host.name.as_str()));
         let (address, port) = (host.address.clone(), host.port);
         let via = self
             .chain
@@ -95,7 +93,7 @@ impl App {
                         Err(e) => Err(e),
                     },
                 };
-                key.map_err(|e| e.to_string())
+                key.map_err(|e| crate::errors::core(&e))
             },
             move |result| Message::HostKeyProbed(host_id, result),
         )
@@ -136,7 +134,7 @@ impl App {
     /// Le secret de `host` est obtenu (ou inutile) : saut suivant, ou connexion complète.
     pub(crate) fn chain_step(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Step {
         let Some(paths) = &self.paths else {
-            return Step::Blocked("dossier de configuration introuvable".into());
+            return Step::Blocked(t!("chain-no-config-dir"));
         };
         let target = host.target(HostKeyPolicy::KnownHosts(paths.known_hosts()));
         match &mut self.chain {
@@ -148,10 +146,7 @@ impl App {
             Some(chain) if chain.target == host.id && chain.secrets.len() == chain.hops.len() => {
                 let chain = self.chain.take().expect("parcours présent");
                 let Some(jumps) = self.hops(&chain.hops) else {
-                    return Step::Blocked(format!(
-                        "« {} » : un rebond a été supprimé pendant la connexion.",
-                        host.name
-                    ));
+                    return Step::Blocked(t!("chain-jump-removed", name = host.name.as_str()));
                 };
                 Step::Open(
                     Connection {
@@ -164,10 +159,9 @@ impl App {
                 )
             }
             // Jamais de connexion directe vers un hôte qui doit passer par un rebond.
-            _ if host.jump.is_some() => Step::Blocked(format!(
-                "« {} » passe par un rebond : connexion interrompue, recommencez.",
-                host.name
-            )),
+            _ if host.jump.is_some() => {
+                Step::Blocked(t!("chain-direct-refused", name = host.name.as_str()))
+            }
             _ => Step::Open(
                 Connection {
                     host_id: host.id,

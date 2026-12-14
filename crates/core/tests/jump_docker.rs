@@ -152,7 +152,7 @@ async fn unreachable_server_behind_the_jump_is_a_clear_error() {
         }) => {
             assert_eq!(jump, "127.0.0.1:2222");
             assert_eq!(target, "127.0.0.1:1");
-            assert!(reason.contains("injoignable"), "{reason}");
+            assert_eq!(reason, sshrust_core::Refusal::Unreachable, "{reason}");
         }
         Err(other) => panic!("erreur inattendue : {other}"),
         Ok(_) => panic!("connexion inattendue"),

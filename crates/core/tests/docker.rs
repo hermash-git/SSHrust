@@ -353,7 +353,7 @@ async fn agent_authentication_with_real_ssh_agent() {
     // Agent vide : erreur claire, sans connexion au serveur.
     let err = Session::connect(&target(), &auth).await.err().unwrap();
     assert!(
-        matches!(&err, Error::Agent(m) if m.contains("aucune clé")),
+        matches!(&err, Error::Agent(sshrust_core::AgentProblem::Empty)),
         "{err}"
     );
 

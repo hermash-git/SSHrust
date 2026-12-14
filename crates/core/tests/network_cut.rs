@@ -93,10 +93,12 @@ async fn keepalive_detects_a_frozen_server() {
     println!(
         "coupure détectée en {:.1} s : {}",
         elapsed.as_secs_f64(),
-        closed.describe()
+        closed
     );
     match &closed {
-        CloseReason::ConnectionLost(why) => assert!(why.contains("keepalive"), "{why}"),
+        CloseReason::ConnectionLost(why) => {
+            assert_eq!(*why, sshrust_core::LostReason::Keepalive, "{why}")
+        }
         other => panic!("raison inattendue : {other:?}"),
     }
     assert!(closed.is_unexpected());

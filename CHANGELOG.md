@@ -1,49 +1,63 @@
-# Journal des versions
+**English** · [Français](CHANGELOG.fr.md)
 
-Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
+# Changelog
+
+Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
+
+## [0.2.1] — 2026-12-14
+
+### Added
+
+- **Languages**: the interface is available in English and French, chosen in Settings › Appearance › Language (System / Français / English) and applied without a restart. "System" follows the computer's language (English unless it is French). Every screen, error message, unit (MB / Mo) and number (8.4 / 8,4) follows the language. Texts live in `crates/app/locales/*.ftl` (Fluent format): a new language can be added without touching the code.
+- **English documentation**: the README, the security document, the screen specification and this changelog exist in English (the reference) and French; screenshots in both languages.
+
+### Changed
+
+- Errors from the SSH core and the keychain are precise types translated by the application (instead of French sentences); technical details coming from the system or the server are shown as they are.
 
 ## [0.2.0] — 2026-12-13
 
-### Ajouté
+### Added
 
-- **Terminal** : souris dans vim, tmux et htop (clic, molette, glisser ; Maj+clic garde la sélection locale), recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`).
-- **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur, état et débit en direct ; écoute sur 127.0.0.1 par défaut, 0.0.0.0 seulement sur choix explicite et signalé.
-- **Rebonds (ProxyJump)** : un ou plusieurs rebonds par hôte (champ « Rebond », import de `ProxyJump` depuis `~/.ssh/config`) ; clé vérifiée et secret demandé à chaque saut ; terminal, SFTP et tunnels passent par les rebonds.
-- **Snippets et palette de commandes** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette (Ctrl+Maj+K partout, Ctrl+K hors terminal) avec recherche approximative.
-- **SFTP** : sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de dossiers entiers, une seule confirmation pour tous les remplacements.
-- **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) et dans Réglages › Mises à jour ; chaque paquet est vérifié par sa signature minisign avant l'installation. Les paquets publiés sont accompagnés d'un fichier `.minisig`.
+- **Terminal**: mouse in vim, tmux and htop (click, wheel, drag; Shift+click keeps the local selection), scrollback search (Ctrl+Shift+F, highlighting, counter), clickable links (Ctrl+click, only `http(s)://` and `mailto:`).
+- **Tunnels**: local (-L) and remote (-R) port forwarding saved per host, on/off switch, live status and throughput; listens on 127.0.0.1 by default, 0.0.0.0 only by an explicit and flagged choice.
+- **Jump hosts (ProxyJump)**: one or more jump hosts per host ("Jump host" field, `ProxyJump` imported from `~/.ssh/config`); key checked and secret requested at every hop; terminal, SFTP and tunnels go through the jump hosts.
+- **Snippets and command palette**: saved commands sent to one or several sessions (confirmation before sending to several); palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) with fuzzy search.
+- **SFTP**: multiple selection (Ctrl+click, Shift+click), upload and download of whole folders, a single confirmation for all replacements.
+- **Updates**: check at startup (at most once a day, can be turned off) and in Settings › Updates; each package is verified by its minisign signature before installation. Published packages come with a `.minisig` file.
 
-### Modifié
+### Changed
 
-- La sélection du terminal s'arrête à la fin du texte de chaque ligne, et les espaces de fin ne sont plus copiés.
+- Terminal selection stops at the end of each line's text, and trailing spaces are no longer copied.
 
-### Limites connues
+### Known limitations
 
-- Depuis la v0.1.0, la mise à jour vers la v0.2.0 se fait à la main une fois (la v0.1.0 ne sait pas vérifier les mises à jour) ; les suivantes seront proposées dans l'application.
-- Paquet `.deb` : l'application le télécharge et le vérifie, l'installation se lance ensuite avec la commande affichée (droits administrateur).
-- Tests de bout en bout faits contre OpenSSH 9.2 ; rebonds testés avec un seul serveur qui se rejoint lui-même.
-- Le DMG macOS n'est toujours pas signé (clic droit › Ouvrir au premier lancement).
+- From v0.1.0, updating to v0.2.0 has to be done by hand once (v0.1.0 cannot check for updates); later versions are offered in the application.
+- `.deb` package: the application downloads and verifies it, then installation runs with the command shown (administrator rights).
+- End-to-end tests run against OpenSSH 9.2; jump hosts tested with a single server reaching itself.
+- The macOS DMG is still unsigned (right-click › Open on first launch).
 
 ## [0.1.0] — 2026-12-08
 
-Première version publique : client SSH desktop 100 % Rust (iced, alacritty_terminal, russh), pour Linux, Windows et macOS.
+First public release: a 100% Rust desktop SSH client (iced, alacritty_terminal, russh), for Linux, Windows and macOS.
 
-### Ajouté
+### Added
 
-- **Hôtes** : cartes groupées avec étiquettes colorées, recherche, filtre « En ligne », formulaire en modale (général, authentification, clé du serveur), menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config`.
-- **Authentification** : mot de passe, clé privée avec passphrase, agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
-- **Terminal** : onglets multiples, vim / htop / tmux, 256 couleurs et vraies couleurs, historique, sélection à la souris, copier-coller sûr (*bracketed paste* nettoyé), forme du curseur réglable, barre d'état (algorithmes négociés, taille).
-- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, connexion **bloquée** si elle change, empreintes enregistrée et reçue affichées, remplacement seulement en retapant le nom de l'hôte) ; `~/.ssh/known_hosts` lu sans jamais être modifié ; trousseau chiffré facultatif (age + scrypt) derrière un mot de passe maître, verrouillage automatique et Ctrl+Maj+L. Détails : [docs/securite.md](docs/securite.md).
-- **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun secret n'est à redemander.
-- **SFTP** : deux volets (taille, date, droits), envoi et téléchargement avec progression, débit, temps restant, annulation et historique des transferts.
-- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, curseur, aperçu en direct, délai de verrouillage, changement du mot de passe maître.
-- **Paquets** : AppImage, `.deb` et PKGBUILD (Linux), installeur NSIS (Windows), DMG (macOS Apple Silicon), construits par GitHub Actions.
+- **Hosts**: grouped cards with coloured tags, search, "Online" filter, form in a modal (general, authentication, server key), context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config`.
+- **Authentication**: password, private key with passphrase, SSH agent (`SSH_AUTH_SOCK`; on Windows also the "OpenSSH Authentication Agent" service and Pageant).
+- **Terminal**: multiple tabs, vim / htop / tmux, 256 colours and true colour, scrollback, mouse selection, safe copy and paste (sanitised *bracketed paste*), adjustable cursor shape, status bar (negotiated algorithms, size).
+- **Security**: server key checked at every connection (confirmation the first time, connection **blocked** if it changes, recorded and received fingerprints shown, replacement only by retyping the host name); `~/.ssh/known_hosts` read but never modified; optional encrypted keychain (age + scrypt) behind a master password, automatic locking and Ctrl+Shift+L. Details: [docs/security.md](docs/security.md).
+- **Reliability**: connection loss detected in ~45 s (keepalive), "Reconnect" banner, automatic reconnection (3 attempts) when no secret has to be asked again.
+- **SFTP**: two panes (size, date, permissions), upload and download with progress, throughput, time left, cancellation and transfer history.
+- **Settings**: dark / light theme, terminal font (bundled or installed), size, cursor, live preview, lock delay, master password change.
+- **Packages**: AppImage, `.deb` and PKGBUILD (Linux), NSIS installer (Windows), DMG (macOS Apple Silicon), built by GitHub Actions.
 
-### Limites connues
+### Known limitations
 
-- Le DMG macOS n'est pas signé : clic droit › Ouvrir au premier lancement. Pas de paquet pour les Mac Intel.
-- L'installeur macOS et l'agent SSH sous Windows n'ont pas encore été essayés sur une vraie machine (le code est compilé et testé par la CI sur les trois systèmes).
-- Hors v1 : tunnels, snippets, bastion en chaîne, palette de commandes, souris dans vim/tmux, recherche dans le terminal.
+- The macOS DMG is not signed: right-click › Open on first launch. No package for Intel Macs.
+- The macOS installer and the SSH agent on Windows have not been tried on a real machine yet (the code is built and tested by CI on all three systems).
+- Outside v1: tunnels, chained bastions, snippets, command palette, mouse in vim/tmux, terminal search.
 
+[0.2.1]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.1.0

@@ -13,6 +13,8 @@ use std::time::Duration;
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
 
+use crate::t;
+
 /// Version de cette application.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
@@ -163,7 +165,7 @@ pub fn parse_release(
     platform: Platform,
 ) -> Result<Option<Release>, String> {
     let release: GhRelease =
-        serde_json::from_str(json).map_err(|e| format!("réponse de GitHub illisible : {e}"))?;
+        serde_json::from_str(json).map_err(|e| t!("update-bad-json", error = e.to_string()))?;
     let Some(version) = Version::parse(&release.tag_name) else {
         return Ok(None);
     };
@@ -204,9 +206,9 @@ fn agent() -> ureq::Agent {
 
 fn http_error(error: ureq::Error) -> String {
     match error {
-        ureq::Error::StatusCode(code) => format!("le serveur a répondu {code}"),
-        ureq::Error::BodyExceedsLimit(_) => "réponse trop volumineuse".to_owned(),
-        other => format!("connexion impossible ({other})"),
+        ureq::Error::StatusCode(code) => t!("update-http-status", code = code),
+        ureq::Error::BodyExceedsLimit(_) => t!("update-too-large"),
+        other => t!("update-connection-failed", error = other.to_string()),
     }
 }
 
@@ -239,17 +241,16 @@ fn check_from(current: Version, platform: Platform) -> Result<Option<Release>, S
 /// doit nommer CE fichier : une ancienne version, même bien signée, ne peut pas être
 /// présentée sous le nom d'une nouvelle.
 pub fn verify(bytes: &[u8], signature: &str, file_name: &str, key: &str) -> Result<(), String> {
-    let key = PublicKey::from_base64(key).map_err(|_| "clé publique invalide".to_owned())?;
-    let signature =
-        Signature::decode(signature).map_err(|_| "signature illisible : fichier refusé")?;
+    let key = PublicKey::from_base64(key).map_err(|_| t!("update-bad-public-key"))?;
+    let signature = Signature::decode(signature).map_err(|_| t!("update-unreadable-signature"))?;
     key.verify(bytes, &signature, false)
-        .map_err(|_| "signature invalide : fichier refusé".to_owned())?;
+        .map_err(|_| t!("update-invalid-signature"))?;
     let named = signature
         .trusted_comment()
         .split_whitespace()
         .any(|part| part == format!("file:{file_name}"));
     if !named {
-        return Err("la signature ne correspond pas à ce fichier : refusé".to_owned());
+        return Err(t!("update-signature-other-file"));
     }
     Ok(())
 }
@@ -291,7 +292,7 @@ pub fn download(package: &Package, progress: &Arc<Download>) -> Result<Vec<u8>, 
     loop {
         let n = reader
             .read(&mut buffer)
-            .map_err(|e| format!("téléchargement interrompu ({e})"))?;
+            .map_err(|e| t!("update-download-interrupted", error = e.to_string()))?;
         if n == 0 {
             break;
         }
@@ -319,7 +320,7 @@ pub enum Installed {
 pub fn install(package: &Package, bytes: &[u8]) -> Result<Installed, String> {
     match package.kind {
         Kind::AppImage => {
-            let target = appimage_path().ok_or("AppImage introuvable")?;
+            let target = appimage_path().ok_or_else(|| t!("update-no-appimage"))?;
             replace_file(&target, bytes)?;
             Ok(Installed::Restart(target))
         }
@@ -328,7 +329,7 @@ pub fn install(package: &Package, bytes: &[u8]) -> Result<Installed, String> {
             write_new(&path, bytes)?;
             std::process::Command::new(&path)
                 .spawn()
-                .map_err(|e| format!("impossible de lancer l'installateur : {e}"))?;
+                .map_err(|e| t!("update-installer-failed", error = e.to_string()))?;
             Ok(Installed::Launched)
         }
         Kind::Dmg => {
@@ -337,7 +338,7 @@ pub fn install(package: &Package, bytes: &[u8]) -> Result<Installed, String> {
             std::process::Command::new("open")
                 .arg(&path)
                 .spawn()
-                .map_err(|e| format!("impossible d'ouvrir l'image disque : {e}"))?;
+                .map_err(|e| t!("update-dmg-failed", error = e.to_string()))?;
             Ok(Installed::Opened(path))
         }
         Kind::Deb => {
@@ -361,13 +362,25 @@ fn shell_quote(path: &Path) -> String {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    std::fs::write(path, bytes).map_err(|e| format!("écriture de {} : {e}", path.display()))
+    std::fs::write(path, bytes).map_err(|e| {
+        t!(
+            "update-write-failed",
+            file = path.display().to_string(),
+            error = e.to_string()
+        )
+    })
 }
 
 /// Remplace `target` sans jamais le laisser à moitié écrit : fichier temporaire à côté,
 /// exécutable, puis renommage (atomique sur un même disque).
 fn replace_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
-    let error = |e: std::io::Error| format!("remplacement de {} : {e}", target.display());
+    let error = |e: std::io::Error| {
+        t!(
+            "update-replace-failed",
+            file = target.display().to_string(),
+            error = e.to_string()
+        )
+    };
     let mut name = target.file_name().unwrap_or_default().to_os_string();
     name.push(".update");
     let temp = target.with_file_name(name);

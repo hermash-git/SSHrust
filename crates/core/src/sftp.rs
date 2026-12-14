@@ -12,7 +12,7 @@ use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileType, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::{Error, Result};
+use crate::{Error, Result, SftpProblem};
 
 /// Taille des blocs lus/écrits (et granularité de la progression).
 const CHUNK: usize = 256 * 1024;
@@ -192,7 +192,10 @@ fn walk_local(dir: &Path, remote: &str, label: &str, depth: usize, plan: &mut Pl
 /// Ajoute le nom du fichier à un message d'erreur SFTP (les erreurs locales le portent déjà).
 fn in_file(label: &str, error: Error) -> Error {
     match error {
-        Error::Sftp(message) => Error::Sftp(format!("« {label} » : {message}")),
+        Error::Sftp { problem, .. } => Error::Sftp {
+            file: Some(label.to_owned()),
+            problem,
+        },
         other => other,
     }
 }
@@ -213,32 +216,32 @@ impl CancelFlag {
 
 /// Traduit une erreur SFTP en message lisible.
 fn sftp_error(error: SftpError) -> Error {
-    let message = match &error {
+    let problem = match &error {
         SftpError::Status(status) => match status.status_code {
-            StatusCode::NoSuchFile => "fichier ou dossier introuvable".to_owned(),
-            StatusCode::PermissionDenied => "permission refusée".to_owned(),
+            StatusCode::NoSuchFile => SftpProblem::NotFound,
+            StatusCode::PermissionDenied => SftpProblem::PermissionDenied,
             StatusCode::Failure if !status.error_message.is_empty() => {
-                format!("échec : {}", status.error_message)
+                SftpProblem::Failed(status.error_message.clone())
             }
-            _ => status.error_message.clone(),
+            _ => SftpProblem::Other(status.error_message.clone()),
         },
-        SftpError::Timeout => "le serveur SFTP ne répond pas".to_owned(),
-        other => other.to_string(),
+        SftpError::Timeout => SftpProblem::Timeout,
+        other => SftpProblem::Other(other.to_string()),
     };
-    Error::Sftp(message)
+    Error::sftp(problem)
 }
 
 /// Erreur d'entrée/sortie pendant un transfert distant (écritures pipelinées).
 fn remote_io(error: std::io::Error) -> Error {
     let text = error.to_string();
-    let message = if text.to_lowercase().contains("permission") {
-        "permission refusée".to_owned()
+    let problem = if text.to_lowercase().contains("permission") {
+        SftpProblem::PermissionDenied
     } else if text.to_lowercase().contains("no space") || text.to_lowercase().contains("quota") {
-        "plus d'espace disque sur le serveur".to_owned()
+        SftpProblem::NoSpace
     } else {
-        text
+        SftpProblem::Other(text)
     };
-    Error::Sftp(message)
+    Error::sftp(problem)
 }
 
 fn local_io(path: &Path) -> impl Fn(std::io::Error) -> Error + '_ {
@@ -747,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn sftp_errors_are_translated() {
+    fn sftp_errors_are_classified() {
         let status = |code| {
             SftpError::Status(russh_sftp::protocol::Status {
                 id: 1,
@@ -756,17 +759,25 @@ mod tests {
                 language_tag: "en".into(),
             })
         };
+        let problem = |error| match error {
+            Error::Sftp { problem, .. } => problem,
+            other => panic!("{other}"),
+        };
         assert_eq!(
-            sftp_error(status(StatusCode::NoSuchFile)).to_string(),
-            "SFTP : fichier ou dossier introuvable"
+            problem(sftp_error(status(StatusCode::NoSuchFile))),
+            SftpProblem::NotFound
         );
         assert_eq!(
-            sftp_error(status(StatusCode::PermissionDenied)).to_string(),
-            "SFTP : permission refusée"
+            problem(sftp_error(status(StatusCode::PermissionDenied))),
+            SftpProblem::PermissionDenied
         );
         assert_eq!(
-            remote_io(std::io::Error::other("Permission denied")).to_string(),
-            "SFTP : permission refusée"
+            problem(remote_io(std::io::Error::other("Permission denied"))),
+            SftpProblem::PermissionDenied
+        );
+        assert_eq!(
+            in_file("a.txt", sftp_error(status(StatusCode::NoSuchFile))).to_string(),
+            "SFTP: \"a.txt\": no such file or folder"
         );
     }
 

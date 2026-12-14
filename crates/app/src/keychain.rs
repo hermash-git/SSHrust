@@ -7,6 +7,7 @@ use sshrust_core::HostAuth;
 use crate::app::{App, Message};
 use crate::locking::{VaultMessage, VaultState};
 use crate::settings_view::Section;
+use crate::t;
 use crate::ui::{self, Status};
 
 impl App {
@@ -14,13 +15,10 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let header = column![
-            text("Trousseau").size(t.text.h1).color(c.text),
-            text(
-                "Mots de passe et passphrases chiffrés localement (age, scrypt), protégés par \
-                 votre mot de passe maître."
-            )
-            .size(t.text.md)
-            .color(c.text_muted),
+            text(t!("page-keychain")).size(t.text.h1).color(c.text),
+            text(t!("keychain-subtitle"))
+                .size(t.text.md)
+                .color(c.text_muted),
         ]
         .spacing(t.spacing.x(0.5));
         let action = Message::Vault(VaultMessage::StatusClicked);
@@ -28,40 +26,34 @@ impl App {
         let body: Element<'_, Message> = match &self.vault {
             VaultState::Absent => self.keychain_card(
                 Status::Idle,
-                "Aucun trousseau",
-                "Créez un trousseau pour ne plus retaper vos mots de passe et passphrases. \
-                 Sans lui, ils sont demandés à chaque connexion.",
-                ui::primary_button(t, "Créer le trousseau", enabled.then_some(action)),
+                t!("keychain-absent"),
+                &t!("keychain-absent-detail"),
+                ui::primary_button(t, t!("vault-create-title"), enabled.then_some(action)),
             ),
             VaultState::Locked => self.keychain_card(
                 Status::Pending,
-                "Trousseau verrouillé",
-                "Les secrets enregistrés restent chiffrés tant que le trousseau est verrouillé.",
-                ui::primary_button(t, "Déverrouiller", enabled.then_some(action)),
+                t!("vault-card-locked"),
+                &t!("keychain-locked-detail"),
+                ui::primary_button(t, t!("vault-unlock"), enabled.then_some(action)),
             ),
             VaultState::Unlocked(vault) => {
-                let delay = match self.settings.auto_lock_minutes {
-                    0 => "Verrouillage automatique désactivé".to_owned(),
-                    60 => "Verrouillage automatique après 1 h d'inactivité".to_owned(),
-                    m => format!("Verrouillage automatique après {m} min d'inactivité"),
-                };
+                let delay = t!(
+                    "auto-lock-status",
+                    minutes = self.settings.auto_lock_minutes
+                );
                 let state = self.keychain_card(
                     Status::Ok,
-                    "Trousseau déverrouillé",
+                    t!("vault-card-unlocked"),
                     &delay,
-                    ui::link_button(t, "Verrouiller maintenant (Ctrl+Maj+L)", Some(action)),
+                    ui::link_button(t, t!("keychain-lock-now"), Some(action)),
                 );
-                let count = match vault.len() {
-                    0 => "Aucun secret".to_owned(),
-                    1 => "1 secret".to_owned(),
-                    n => format!("{n} secrets"),
-                };
+                let count = t!("keychain-secret-count", count = vault.len());
                 let summary = container(
                     column![
                         text(count).size(t.text.h2).color(c.text),
                         ui::link_button(
                             t,
-                            "Changer le mot de passe maître",
+                            t!("settings-master-change"),
                             Some(Message::OpenSettingsAt(Section::Security))
                         ),
                     ]
@@ -91,7 +83,7 @@ impl App {
     fn keychain_card<'a>(
         &'a self,
         status: Status,
-        title: &'a str,
+        title: String,
         detail: &str,
         action: Element<'a, Message>,
     ) -> Element<'a, Message> {
@@ -120,15 +112,19 @@ impl App {
     fn secrets_card(&self) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let mut list = column![text("Secrets enregistrés").size(t.text.lg).color(c.text)]
-            .spacing(t.spacing.x(1.75));
+        let mut list = column![
+            text(t!("keychain-saved-secrets"))
+                .size(t.text.lg)
+                .color(c.text)
+        ]
+        .spacing(t.spacing.x(1.75));
         let hosts = self.store.as_ref().map(|s| s.hosts()).unwrap_or_default();
         let mut any = false;
         for host in hosts.iter().filter(|h| self.vault_contains(h.id)) {
             any = true;
             let kind = match host.auth {
-                HostAuth::Key { .. } => "passphrase de la clé",
-                _ => "mot de passe",
+                HostAuth::Key { .. } => t!("keychain-kind-passphrase"),
+                _ => t!("keychain-kind-password"),
             };
             list = list.push(
                 row![
@@ -146,7 +142,7 @@ impl App {
                         .width(Length::FillPortion(1)),
                     ui::link_button(
                         t,
-                        "Oublier",
+                        t!("keychain-forget"),
                         Some(Message::Vault(VaultMessage::Forget(host.id)))
                     ),
                 ]
@@ -155,11 +151,7 @@ impl App {
             );
         }
         if !any {
-            list = list.push(ui::caption(
-                t,
-                "Aucun secret enregistré : cochez « Enregistrer dans le trousseau » quand un mot \
-                 de passe ou une passphrase est demandé à la connexion.",
-            ));
+            list = list.push(ui::caption(t, t!("keychain-no-secret")));
         }
         container(column![list, Space::new().height(0)])
             .padding([t.spacing.x(2.5), t.spacing.x(3.0)])

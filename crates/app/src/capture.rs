@@ -3,6 +3,9 @@
 //! sans réseau), capture sa propre fenêtre en PNG pour chaque scène, puis quitte.
 //!
 //! Aucun fichier réel n'est lu ni écrit : tout passe par un dossier temporaire vide.
+//!
+//! Langue : `SSHRUST_SCREENSHOT_LANG=en` (ou `fr`, par défaut) ; les données de démonstration
+//! suivent la langue.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,6 +15,7 @@ use sshrust_core::{Entry, EntryKind, Host, HostAuth, HostKeyPolicy, HostStore, T
 
 use crate::app::{App, Message, Modal};
 use crate::form::{HostForm, Probe};
+use crate::i18n::{self, Lang};
 use crate::session::{Connection, SecretSlot};
 use crate::settings::{Settings, ThemeChoice};
 use crate::settings_view::{Section, SettingsPage};
@@ -41,6 +45,19 @@ pub const SCENES: [&str; 15] = [
 /// Dossier de sortie demandé, s'il y en a un.
 pub fn requested_dir() -> Option<PathBuf> {
     std::env::var_os("SSHRUST_SCREENSHOT").map(PathBuf::from)
+}
+
+/// Langue des captures (français par défaut).
+fn requested_lang() -> Lang {
+    std::env::var("SSHRUST_SCREENSHOT_LANG").map_or(Lang::Fr, |tag| Lang::from_locale(&tag))
+}
+
+/// Donnée de démonstration dans la langue des captures (noms d'hôtes, snippets…).
+fn tr(fr: &'static str, en: &'static str) -> &'static str {
+    match i18n::current() {
+        Lang::Fr => fr,
+        Lang::En => en,
+    }
 }
 
 /// Clé publique fictive (Ed25519) pour la modale « clé inconnue ».
@@ -74,6 +91,29 @@ fn demo_host(
 }
 
 /// Contenu du terminal de démonstration (séquences ANSI, comme un vrai shell).
+const TERMINAL_DEMO_EN: &str = "\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ ls -la --color\r\n\
+total 48\r\n\
+drwxr-xr-x  6 deploy deploy 4096 Dec  8 09:12 \x1b[1;34m.\x1b[0m\r\n\
+drwxr-xr-x 12 deploy deploy 4096 Dec  2 17:40 \x1b[1;34m..\x1b[0m\r\n\
+-rw-r--r--  1 deploy deploy  812 Dec  8 09:10 Cargo.toml\r\n\
+drwxr-xr-x  3 deploy deploy 4096 Dec  8 09:12 \x1b[1;34mconfig\x1b[0m\r\n\
+-rwxr-xr-x  1 deploy deploy 2316 Dec  6 11:05 \x1b[1;32mdeploy.sh\x1b[0m\r\n\
+drwxr-xr-x  2 deploy deploy 4096 Dec  8 08:59 \x1b[1;34mlogs\x1b[0m\r\n\
+-rw-r--r--  1 deploy deploy 1043 Dec  1 14:22 README.md\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ git log --oneline -4\r\n\
+\x1b[33m4f2a9c1\x1b[0m (\x1b[1;36mHEAD -> main\x1b[0m) feat: response cache\r\n\
+\x1b[33m9b07e3d\x1b[0m fix: database connection timeout\r\n\
+\x1b[33m1c88d20\x1b[0m docs: deployment guide\r\n\
+\x1b[33m7e51b6a\x1b[0m chore: update dependencies\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ systemctl status app --no-pager | head -3\r\n\
+\x1b[1;32m●\x1b[0m app.service - Web application\r\n\
+\x20    Loaded: loaded (/etc/systemd/system/app.service; enabled)\r\n\
+\x20    Active: \x1b[1;32mactive (running)\x1b[0m since Mon 2026-12-07 18:02:11 CET\r\n\
+\r\n\
+\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ ";
+
 const TERMINAL_DEMO: &str = "\x1b[1;32mdeploy@web-01\x1b[0m:\x1b[1;34m~/app\x1b[0m$ ls -la --color\r\n\
 total 48\r\n\
 drwxr-xr-x  6 deploy deploy 4096 déc.  8 09:12 \x1b[1;34m.\x1b[0m\r\n\
@@ -111,6 +151,7 @@ impl App {
     /// Application de démonstration : dossier temporaire vide, hôtes fictifs, onglets sans
     /// connexion. `None` si le dossier temporaire ne peut pas être créé.
     pub fn demo() -> Option<Self> {
+        i18n::set(requested_lang());
         let root = std::env::temp_dir().join(format!("sshrust-demo-{}", std::process::id()));
         std::fs::create_dir_all(&root).ok()?;
         let paths = Paths {
@@ -144,28 +185,28 @@ impl App {
             ),
             demo_host(
                 3,
-                "base-de-données",
+                tr("base-de-données", "database"),
                 "postgres",
                 "198.51.100.20",
                 "Production",
-                &["prod", "bdd"],
+                &["prod", tr("bdd", "db")],
                 3 * 86_400,
             ),
             demo_host(
                 4,
-                "sauvegarde",
+                tr("sauvegarde", "backup"),
                 "backup",
                 "198.51.100.40",
-                "Interne",
-                &["maison"],
+                tr("Interne", "Internal"),
+                &[tr("maison", "home")],
                 0,
             ),
             demo_host(
                 5,
-                "intégration",
+                tr("intégration", "ci-runner"),
                 "ci",
                 "192.0.2.15",
-                "Interne",
+                tr("Interne", "Internal"),
                 &["dev"],
                 7_200,
             ),
@@ -204,7 +245,7 @@ impl App {
         terminal.state = TabState::Connected {
             since: Instant::now() - Duration::from_secs(754),
         };
-        terminal.show(TERMINAL_DEMO.as_bytes());
+        terminal.show(tr(TERMINAL_DEMO, TERMINAL_DEMO_EN).as_bytes());
         app.tabs.push(terminal);
 
         let mut sftp = SftpTab::new(
@@ -217,7 +258,7 @@ impl App {
         sftp.demo = true;
         sftp.state = SftpState::Ready;
         sftp.local.error = None;
-        sftp.local.path = "/home/demo/Projets/app".into();
+        sftp.local.path = tr("/home/demo/Projets/app", "/home/demo/Projects/app").into();
         sftp.local.path_input = sftp.local.path.clone();
         sftp.local.entries = vec![
             entry("assets", EntryKind::Dir, 0, 3_600),
@@ -238,7 +279,7 @@ impl App {
         ];
         sftp.start_transfer(
             crate::sftp_session::Direction::Upload,
-            "/home/demo/Projets/app".into(),
+            sftp.local.path.clone().into(),
             "/home/deploy/releases".into(),
             vec!["app-1.4.2.tar.gz".into(), "assets".into()],
             false,
@@ -269,7 +310,7 @@ impl App {
             Finished {
                 direction: Direction::Download,
                 name: "CHANGELOG.md".into(),
-                destination: "/home/demo/Projets/app".into(),
+                destination: tr("/home/demo/Projets/app", "/home/demo/Projects/app").into(),
                 result: Ok(sshrust_core::BatchSummary {
                     files: 1,
                     bytes: 9_870,
@@ -316,7 +357,8 @@ impl App {
             }
             "07-verrouillage" => {
                 let mut screen = crate::locking::LockScreen::new(false);
-                screen.value = sshrust_core::Zeroizing::new("exemple-fictif".into());
+                screen.value =
+                    sshrust_core::Zeroizing::new(tr("exemple-fictif", "fake-example").into());
                 self.lock_screen = Some(screen);
             }
             "08-cle-modifiee" => {
@@ -369,14 +411,14 @@ impl App {
                     (
                         3,
                         named(
-                            "Base de données",
+                            tr("Base de données", "Database"),
                             TunnelSpec::new(TunnelKind::Local, 5432, "localhost", 5432),
                         ),
                     ),
                     (
                         1,
                         named(
-                            "Webhook de test",
+                            tr("Webhook de test", "Test webhook"),
                             TunnelSpec::new(TunnelKind::Remote, 9000, "localhost", 3000),
                         ),
                     ),
@@ -407,7 +449,11 @@ impl App {
                 self.tunnels.runs.insert(
                     (5, 0),
                     Run::new(RunState::Failed(
-                        "écoute sur 127.0.0.1:3000 impossible : adresse déjà utilisée".into(),
+                        tr(
+                            "écoute sur 127.0.0.1:3000 impossible : adresse déjà utilisée",
+                            "cannot listen on 127.0.0.1:3000: address already in use",
+                        )
+                        .into(),
                     )),
                 );
                 self.tunnels.selected = Some((3, 0));
@@ -418,19 +464,25 @@ impl App {
                 if let Ok(store) = &mut self.store {
                     for (name, command) in [
                         (
-                            "Redémarrer l'API",
+                            tr("Redémarrer l'API", "Restart the API"),
                             "sudo systemctl restart api\nsystemctl status api --no-pager",
                         ),
-                        ("Logs en direct", "tail -f /var/log/app.log"),
                         (
-                            "Mise à jour système",
+                            tr("Logs en direct", "Live logs"),
+                            "tail -f /var/log/app.log",
+                        ),
+                        (
+                            tr("Mise à jour système", "System update"),
                             "sudo apt update && sudo apt upgrade -y",
                         ),
                         (
-                            "Démarrer la stack Docker",
+                            tr("Démarrer la stack Docker", "Start the Docker stack"),
                             "cd /srv/app && docker compose up -d",
                         ),
-                        ("Espace disque", "df -h && du -sh /var/* | sort -h"),
+                        (
+                            tr("Espace disque", "Disk space"),
+                            "df -h && du -sh /var/* | sort -h",
+                        ),
                     ] {
                         store.upsert_snippet(sshrust_core::Snippet {
                             id: 0,

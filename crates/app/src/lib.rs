@@ -3,10 +3,12 @@
 pub mod app;
 pub mod capture;
 pub mod chain;
+pub mod errors;
 pub mod fonts;
 pub mod form;
 pub mod fuzzy;
 pub mod home;
+pub mod i18n;
 pub mod keychain;
 pub mod locking;
 pub mod nav;

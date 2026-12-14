@@ -13,11 +13,12 @@ use sshrust_core::sftp::{list_local, remote_join, remote_parent};
 use sshrust_core::{BatchProgress, BatchSummary, CancelFlag, Entry};
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::i18n::{self, Lang};
 use crate::session::{Connection, SecretSlot, TabId};
 use crate::sftp_session::{Direction, SftpCommand, SftpEvent};
 use crate::theme::Theme;
 use crate::ui::{self, Status};
-use crate::{fonts, storage};
+use crate::{fonts, storage, t};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -120,17 +121,15 @@ impl Pane {
         let dirs = items.iter().filter(|e| e.is_dir()).count();
         let bytes: u64 = items.iter().filter(|e| !e.is_dir()).map(|e| e.size).sum();
         match items.as_slice() {
-            [] => "Aucun élément sélectionné".to_owned(),
-            [one] if one.is_dir() => format!("{}/ · dossier entier", one.name),
+            [] => t!("sftp-nothing-selected"),
+            [one] if one.is_dir() => t!("sftp-whole-folder", name = one.name.as_str()),
             [one] => format!("{} · {}", one.name, human_size(one.size)),
-            many => {
-                let folders = match dirs {
-                    0 => String::new(),
-                    1 => " dont 1 dossier".to_owned(),
-                    n => format!(" dont {n} dossiers"),
-                };
-                format!("{} éléments{folders} · {}", many.len(), human_size(bytes))
-            }
+            many => t!(
+                "sftp-selection",
+                count = many.len(),
+                folders = dirs,
+                size = human_size(bytes)
+            ),
         }
     }
 }
@@ -238,7 +237,7 @@ impl SftpTab {
         match list_local(Path::new(&path)) {
             Ok(entries) => self.local.set_entries(path, entries),
             Err(e) => {
-                self.local.error = Some(e.to_string());
+                self.local.error = Some(crate::errors::core(&e));
                 self.local.path_input = self.local.path.clone();
             }
         }
@@ -273,7 +272,7 @@ impl SftpTab {
         }
         let name = match names.as_slice() {
             [one] => one.clone(),
-            many => format!("{} éléments", many.len()),
+            many => t!("sftp-items", count = many.len()),
         };
         let cancel = CancelFlag::default();
         let destination = match direction {
@@ -414,10 +413,21 @@ impl SftpTab {
                 }
                 self.last_result = Some(match result {
                     Ok(summary) => (
-                        format!("« {name} » transféré ({})", summary_text(&summary)),
+                        t!(
+                            "sftp-transferred",
+                            name = name.as_str(),
+                            summary = summary_text(&summary)
+                        ),
                         false,
                     ),
-                    Err(error) => (format!("« {name} » : {error}"), true),
+                    Err(error) => (
+                        t!(
+                            "sftp-transfer-error",
+                            name = name.as_str(),
+                            error = error.as_str()
+                        ),
+                        true,
+                    ),
                 });
                 // Actualise le volet de destination.
                 match transfer.map(|t| t.direction) {
@@ -447,26 +457,25 @@ impl SftpTab {
         let busy = self.transfer.is_some();
 
         let header = column![
-            text("Fichiers SFTP").size(t.text.h1).color(c.text),
-            text(
-                "Envoyez et téléchargez des fichiers entre cet ordinateur et le serveur ; \
-                 l'interface reste utilisable pendant un transfert."
-            )
-            .size(t.text.md)
-            .color(c.text_muted),
+            text(t!("page-sftp")).size(t.text.h1).color(c.text),
+            text(t!("sftp-subtitle"))
+                .size(t.text.md)
+                .color(c.text_muted),
         ]
         .spacing(t.spacing.x(0.5));
 
-        let local_title: Element<'a, SftpMsg> =
-            text("Cet ordinateur").size(t.text.lg).color(c.text).into();
+        let local_title: Element<'a, SftpMsg> = text(t!("sftp-this-computer"))
+            .size(t.text.lg)
+            .color(c.text)
+            .into();
         let (status, detail) = match &self.state {
-            SftpState::Connecting => (Status::Pending, "connexion…".to_owned()),
+            SftpState::Connecting => (Status::Pending, t!("sftp-connecting")),
             SftpState::Ready => (
                 Status::Ok,
                 format!("SFTP · {}", self.connection.target.host),
             ),
-            SftpState::Failed(_) => (Status::Error, "déconnecté".to_owned()),
-            SftpState::Closed => (Status::Idle, "fermé".to_owned()),
+            SftpState::Failed(_) => (Status::Error, t!("sftp-disconnected")),
+            SftpState::Closed => (Status::Idle, t!("sftp-closed")),
         };
         let host_name = self.title.strip_prefix("SFTP · ").unwrap_or(&self.title);
         let remote_title: Element<'a, SftpMsg> = row![
@@ -488,7 +497,7 @@ impl SftpTab {
             row![
                 ui::primary_button(
                     t,
-                    "Envoyer →",
+                    t!("sftp-upload"),
                     (connected && !busy && !self.local.selected.is_empty())
                         .then_some(SftpMsg::Upload)
                 ),
@@ -500,7 +509,7 @@ impl SftpTab {
             row![
                 ui::secondary_button(
                     t,
-                    "← Télécharger",
+                    t!("sftp-download"),
                     (connected && !busy && !self.remote.selected.is_empty())
                         .then_some(SftpMsg::Download)
                 ),
@@ -530,27 +539,27 @@ impl SftpTab {
         let failed = self.history.len() - done;
         let mut summary = Vec::new();
         if self.transfer.is_some() {
-            summary.push("1 en cours".to_owned());
+            summary.push(t!("sftp-in-progress"));
         }
-        match done {
-            0 => {}
-            1 => summary.push("1 terminé".into()),
-            n => summary.push(format!("{n} terminés")),
+        if done > 0 {
+            summary.push(t!("sftp-done-count", count = done));
         }
-        match failed {
-            0 => {}
-            1 => summary.push("1 échec".into()),
-            n => summary.push(format!("{n} échecs")),
+        if failed > 0 {
+            summary.push(t!("sftp-failed-count", count = failed));
         }
         let mut title = row![
-            text("Transferts").size(t.text.lg).color(c.text),
+            text(t!("sftp-transfers")).size(t.text.lg).color(c.text),
             ui::caption(t, summary.join(" · ")),
             Space::new().width(Length::Fill),
         ]
         .spacing(t.spacing.x(2.0))
         .align_y(Alignment::Center);
         if self.transfer.is_some() {
-            title = title.push(ui::link_button(t, "Annuler", Some(SftpMsg::Cancel)));
+            title = title.push(ui::link_button(
+                t,
+                t!("common-cancel"),
+                Some(SftpMsg::Cancel),
+            ));
         }
 
         let mut rows = column![].spacing(t.spacing.x(2.0));
@@ -571,15 +580,24 @@ impl SftpTab {
             let speed = done as f64 / elapsed;
             let eta = if speed > 0.0 && total > done {
                 format!(
-                    " · {} restantes",
-                    human_duration((total - done) as f64 / speed)
+                    " · {}",
+                    t!(
+                        "sftp-remaining",
+                        time = human_duration((total - done) as f64 / speed)
+                    )
                 )
             } else {
                 String::new()
             };
             // Plusieurs fichiers : le fichier en cours suit le nom du lot.
             let name = if count > 1 {
-                format!("{} · fichier {index}/{count} : {current}", transfer.name)
+                t!(
+                    "sftp-current-file",
+                    name = transfer.name.as_str(),
+                    index = index,
+                    count = count,
+                    current = current.as_str()
+                )
             } else {
                 transfer.name.clone()
             };
@@ -590,10 +608,11 @@ impl SftpTab {
                 &transfer.destination,
                 ratio,
                 c.primary,
-                format!(
-                    "{:.0} % · {}/s{eta}",
-                    ratio * 100.0,
-                    human_size(speed as u64)
+                t!(
+                    "sftp-progress",
+                    percent = format!("{:.0}", ratio * 100.0),
+                    speed = human_size(speed as u64),
+                    eta = eta
                 ),
                 c.text_muted,
             ));
@@ -603,7 +622,7 @@ impl SftpTab {
                 Ok(summary) => (
                     1.0,
                     c.success,
-                    format!("Terminé · {}", summary_text(summary)),
+                    t!("sftp-finished", summary = summary_text(summary)),
                     c.success,
                 ),
                 Err(error) => (0.0, c.error, error.clone(), c.error),
@@ -620,11 +639,7 @@ impl SftpTab {
             ));
         }
         if self.transfer.is_none() && self.history.is_empty() {
-            rows = rows.push(ui::caption(
-                t,
-                "Aucun transfert pour l'instant : sélectionnez des fichiers ou dossiers \
-                 (Ctrl+clic, Maj+clic pour plusieurs), puis « Envoyer → » ou « ← Télécharger ».",
-            ));
+            rows = rows.push(ui::caption(t, t!("sftp-no-transfer")));
         }
         let rows = container(rows).padding(iced::Padding {
             right: t.spacing.x(2.0),
@@ -701,12 +716,20 @@ fn pane_view<'a>(
     let header = row![
         title,
         Space::new().width(Length::Fill),
-        ui::ghost_button(t, "↑ Parent", enabled.then_some(SftpMsg::Parent(side))),
-        ui::ghost_button(t, "Actualiser", enabled.then_some(SftpMsg::Refresh(side))),
+        ui::ghost_button(
+            t,
+            t!("sftp-parent"),
+            enabled.then_some(SftpMsg::Parent(side))
+        ),
+        ui::ghost_button(
+            t,
+            t!("sftp-refresh"),
+            enabled.then_some(SftpMsg::Refresh(side))
+        ),
     ]
     .spacing(t.spacing.x(0.5))
     .align_y(Alignment::Center);
-    let path = text_input("Chemin", &pane.path_input)
+    let path = text_input(&t!("sftp-path"), &pane.path_input)
         .on_input(move |v| SftpMsg::PathInput(side, v))
         .on_submit_maybe(enabled.then_some(SftpMsg::PathSubmit(side)))
         .font(fonts::MONO)
@@ -729,12 +752,12 @@ fn pane_view<'a>(
             selection: c.primary_tint,
         });
 
-    let column_header = |label: &'a str| text(label).size(t.text.xs).color(c.text_subtle);
+    let column_header = |label: String| text(label).size(t.text.xs).color(c.text_subtle);
     let headers = row![
-        column_header("NOM").width(Length::Fill),
-        column_header("TAILLE").width(SIZE_WIDTH),
-        column_header("MODIFIÉ").width(DATE_WIDTH),
-        column_header("DROITS").width(MODE_WIDTH),
+        column_header(t!("sftp-col-name")).width(Length::Fill),
+        column_header(t!("sftp-col-size")).width(SIZE_WIDTH),
+        column_header(t!("sftp-col-modified")).width(DATE_WIDTH),
+        column_header(t!("sftp-col-permissions")).width(MODE_WIDTH),
     ]
     .spacing(t.spacing.x(1.0))
     .padding([0.0, t.spacing.x(1.25)]);
@@ -825,19 +848,22 @@ const SIZE_WIDTH: f32 = 72.0;
 const DATE_WIDTH: f32 = 96.0;
 const MODE_WIDTH: f32 = 84.0;
 
-/// « 12,3 Mo », « 512 o »…
+/// « 12,3 Mo », « 512 o » en français ; « 12.3 MB », « 512 B » en anglais.
 pub fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
+    let units: [&str; 5] = match i18n::current() {
+        Lang::Fr => ["o", "Ko", "Mo", "Go", "To"],
+        Lang::En => ["B", "KB", "MB", "GB", "TB"],
+    };
     let mut value = bytes as f64;
     let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
+    while value >= 1024.0 && unit < units.len() - 1 {
         value /= 1024.0;
         unit += 1;
     }
     if unit == 0 {
-        format!("{bytes} o")
+        format!("{bytes} {}", units[0])
     } else {
-        format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+        format!("{} {}", i18n::decimal(value as f32, 1), units[unit])
     }
 }
 
@@ -845,16 +871,11 @@ pub fn human_size(bytes: u64) -> String {
 fn summary_text(summary: &BatchSummary) -> String {
     let mut parts = Vec::new();
     if summary.files != 1 || summary.dirs > 0 {
-        parts.push(match summary.files {
-            n @ (0 | 1) => format!("{n} fichier"),
-            n => format!("{n} fichiers"),
-        });
+        parts.push(t!("sftp-file-count", count = summary.files));
     }
     parts.push(human_size(summary.bytes));
-    match summary.skipped {
-        0 => {}
-        1 => parts.push("1 ignoré".to_owned()),
-        n => parts.push(format!("{n} ignorés")),
+    if summary.skipped > 0 {
+        parts.push(t!("sftp-skipped-count", count = summary.skipped));
     }
     parts.join(" · ")
 }
@@ -1067,5 +1088,11 @@ mod tests {
         assert_eq!(human_size(100 * 1024 * 1024), "100,0 Mo");
         assert_eq!(human_duration(4.2), "5 s");
         assert_eq!(human_duration(185.0), "3 min 05 s");
+        // Unités et séparateur décimal suivent la langue.
+        i18n::set(Lang::En);
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(1536), "1.5 KB");
+        assert_eq!(summary_text(&summary(0, 0)), "0 files · 0 B");
+        i18n::set(Lang::Fr);
     }
 }

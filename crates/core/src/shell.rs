@@ -13,9 +13,30 @@ pub enum CloseReason {
     /// Le serveur a fermé le canal normalement (commande `exit`, fin du shell).
     Exited,
     /// Connexion perdue (keepalives sans réponse, erreur réseau) : reconnexion envisageable.
-    ConnectionLost(String),
+    ConnectionLost(LostReason),
     /// Le serveur a mis fin à la connexion (message éventuel du serveur).
     ServerDisconnected(String),
+}
+
+/// Pourquoi une connexion a été perdue.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LostReason {
+    /// Keepalives sans réponse : le serveur ne répond plus.
+    #[error("the server stopped responding (keepalive)")]
+    Keepalive,
+    #[error("prolonged inactivity")]
+    Inactivity,
+    /// Erreur réseau (texte du système).
+    #[error("network error ({0})")]
+    Network(String),
+    #[error("the connection was cut")]
+    Cut,
+    /// Le canal s'est fermé sans raison connue.
+    #[error("connection interrupted")]
+    Interrupted,
+    /// Autre erreur (texte technique).
+    #[error("{0}")]
+    Other(String),
 }
 
 impl CloseReason {
@@ -23,16 +44,18 @@ impl CloseReason {
     pub fn is_unexpected(&self) -> bool {
         !matches!(self, Self::Exited)
     }
+}
 
-    /// Texte court pour l'interface.
-    pub fn describe(&self) -> String {
+/// Texte anglais pour les traces et le CLI ; l'interface traduit chaque cas.
+impl std::fmt::Display for CloseReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Exited => "session terminée".into(),
-            Self::ConnectionLost(why) => format!("connexion perdue : {why}"),
+            Self::Exited => f.write_str("session ended"),
+            Self::ConnectionLost(why) => write!(f, "connection lost: {why}"),
             Self::ServerDisconnected(why) if why.is_empty() => {
-                "connexion fermée par le serveur".into()
+                f.write_str("connection closed by the server")
             }
-            Self::ServerDisconnected(why) => format!("connexion fermée par le serveur : {why}"),
+            Self::ServerDisconnected(why) => write!(f, "connection closed by the server: {why}"),
         }
     }
 }
@@ -119,9 +142,7 @@ impl Shell {
                         .lock()
                         .ok()
                         .and_then(|slot| slot.clone())
-                        .unwrap_or_else(|| {
-                            CloseReason::ConnectionLost("connexion interrompue".into())
-                        });
+                        .unwrap_or(CloseReason::ConnectionLost(LostReason::Interrupted));
                     return Some(ShellEvent::Closed {
                         exit_status: self.exit_status,
                         reason,

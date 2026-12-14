@@ -9,9 +9,9 @@ use iced::widget::{
 use iced::{Alignment, Background, Border, Color, Element, Length, Task};
 
 use crate::app::{App, Message, Page, TabKind};
-use crate::fuzzy;
 use crate::session::TabId;
 use crate::ui::{self, Status};
+use crate::{fuzzy, t};
 
 pub(crate) const PALETTE_INPUT: &str = "palette-input";
 const PALETTE_LIST: &str = "palette-list";
@@ -30,12 +30,12 @@ pub enum Filter {
 impl Filter {
     const ORDER: [Filter; 4] = [Self::All, Self::Hosts, Self::Actions, Self::Snippets];
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::All => "Tout",
-            Self::Hosts => "Hôtes",
-            Self::Actions => "Actions",
-            Self::Snippets => "Snippets",
+            Self::All => t!("palette-filter-all"),
+            Self::Hosts => t!("page-hosts"),
+            Self::Actions => t!("palette-filter-actions"),
+            Self::Snippets => t!("page-snippets"),
         }
     }
 
@@ -120,16 +120,22 @@ impl App {
                 detail.push_str(&format!(":{}", host.port));
             }
             if let Some(group) = &host.group {
-                detail.push_str(&format!(" · groupe {group}"));
+                detail.push_str(&format!(
+                    " · {}",
+                    t!("palette-group", group = group.as_str())
+                ));
             }
             if let Some(jump) = host.jump.and_then(|id| self.host(id)) {
-                detail.push_str(&format!(" · via {}", jump.name));
+                detail.push_str(&format!(
+                    " · {}",
+                    t!("palette-via", jump = jump.name.as_str())
+                ));
             }
             items.push(Item {
                 group: Filter::Hosts,
                 title: host.name.clone(),
                 detail,
-                hint: "Connecter  ↵".into(),
+                hint: format!("{}  ↵", t!("palette-connect")),
                 status: Some(if self.host_online(host.id) {
                     Status::Ok
                 } else {
@@ -139,6 +145,7 @@ impl App {
             });
         }
 
+        let open_tab = t!("palette-open-tab");
         let action = |title: String, detail: &str, hint: &str, action| Item {
             group: Filter::Actions,
             title,
@@ -149,51 +156,56 @@ impl App {
         };
         for tab in &self.tabs {
             items.push(action(
-                format!("Aller au terminal « {} »", tab.title),
-                "onglet ouvert",
+                t!("palette-go-terminal", title = tab.title.as_str()),
+                &open_tab,
                 "",
                 Action::Tab(tab.id),
             ));
         }
         for tab in &self.sftp_tabs {
             items.push(action(
-                format!("Aller à « {} »", tab.title),
-                "onglet ouvert",
+                t!("palette-go-tab", title = tab.title.as_str()),
+                &open_tab,
                 "",
                 Action::Tab(tab.id),
             ));
         }
-        items.push(action("Nouvel hôte".into(), "", "", Action::NewHost));
-        items.push(action("Nouveau snippet".into(), "", "", Action::NewSnippet));
-        items.push(action("Nouveau tunnel".into(), "", "", Action::NewTunnel));
+        items.push(action(t!("palette-new-host"), "", "", Action::NewHost));
         items.push(action(
-            "Importer ~/.ssh/config".into(),
+            t!("palette-new-snippet"),
             "",
             "",
-            Action::Import,
+            Action::NewSnippet,
         ));
+        items.push(action(t!("palette-new-tunnel"), "", "", Action::NewTunnel));
+        items.push(action(t!("home-import-ssh-config"), "", "", Action::Import));
         if self.can_lock() {
             items.push(action(
-                "Verrouiller le trousseau".into(),
+                t!("shortcut-lock"),
                 "",
-                "Ctrl Maj L",
+                &format!("Ctrl {} L", t!("key-shift")),
                 Action::Lock,
             ));
         }
         for (page, name) in [
-            (Page::Hosts, "Hôtes"),
-            (Page::Terminal, "Terminal"),
-            (Page::Sftp, "Fichiers SFTP"),
-            (Page::Tunnels, "Tunnels"),
-            (Page::Snippets, "Snippets"),
-            (Page::Keychain, "Trousseau"),
-            (Page::Settings, "Réglages"),
+            (Page::Hosts, t!("page-hosts")),
+            (Page::Terminal, t!("page-terminal")),
+            (Page::Sftp, t!("page-sftp")),
+            (Page::Tunnels, t!("page-tunnels")),
+            (Page::Snippets, t!("page-snippets")),
+            (Page::Keychain, t!("page-keychain")),
+            (Page::Settings, t!("page-settings")),
         ] {
-            items.push(action(format!("Page {name}"), "", "", Action::Page(page)));
+            items.push(action(
+                t!("palette-page", name = name),
+                "",
+                "",
+                Action::Page(page),
+            ));
         }
         for host in hosts {
             items.push(action(
-                format!("Ouvrir le SFTP sur {}", host.name),
+                t!("palette-open-sftp", host = host.name.as_str()),
                 "",
                 "",
                 Action::Sftp(host.id),
@@ -217,8 +229,8 @@ impl App {
                     .unwrap_or_default()
                     .to_owned(),
                 hint: match target {
-                    Some(tab) => format!("Exécuter dans {}  ↵", tab.title),
-                    None => "Ouvrir  ↵".into(),
+                    Some(tab) => format!("{}  ↵", t!("palette-run-in", title = tab.title.as_str())),
+                    None => format!("{}  ↵", t!("palette-open")),
                 },
                 status: None,
                 action: Action::Snippet(snippet.id),
@@ -385,7 +397,7 @@ impl App {
         let f = Message::Palette;
         let results = self.palette_results();
 
-        let input = text_input("Rechercher un hôte, une action, un snippet…", &state.query)
+        let input = text_input(&t!("palette-search"), &state.query)
             .id(PALETTE_INPUT)
             .on_input(|q| Message::Palette(PaletteMsg::Query(q)))
             .on_submit(f(PaletteMsg::Submit))
@@ -401,7 +413,7 @@ impl App {
             });
         let escape = ui::pill(
             t,
-            text("Échap").size(t.text.xs).color(c.text_muted),
+            text(t!("key-escape")).size(t.text.xs).color(c.text_muted),
             c.surface_2,
         );
         let top = row![input, escape]
@@ -453,10 +465,14 @@ impl App {
             list = list.push(self.palette_row(i, item, i == state.selected));
         }
         let body: Element<'_, Message> = if results.is_empty() {
-            container(text("Aucun résultat").size(t.text.base).color(c.text_muted))
-                .center_x(Length::Fill)
-                .padding(t.spacing.x(4.0))
-                .into()
+            container(
+                text(t!("home-no-result"))
+                    .size(t.text.base)
+                    .color(c.text_muted),
+            )
+            .center_x(Length::Fill)
+            .padding(t.spacing.x(4.0))
+            .into()
         } else {
             scrollable(list.padding([t.spacing.x(1.0), t.spacing.x(1.5)]))
                 .id(PALETTE_LIST)
@@ -469,7 +485,7 @@ impl App {
                 .width(Length::Fill)
                 .style(move |_| ui::surface(c.border, None))
         };
-        let help = text("↑ ↓ naviguer      ↵ ouvrir      Tab changer de filtre      Échap fermer")
+        let help = text(t!("palette-help"))
             .size(t.text.sm)
             .color(c.text_subtle);
         let card = container(

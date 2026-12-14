@@ -25,6 +25,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 
+use crate::error::{Refusal, TunnelProblem};
 use crate::{Error, Result};
 
 /// Sens de la redirection.
@@ -84,24 +85,24 @@ impl TunnelSpec {
     /// Vérifie le réglage avant tout réseau. L'adresse d'écoute doit être une IP (ou
     /// `localhost`) : un nom résolu par DNS pourrait viser une interface inattendue.
     pub fn validate(&self) -> Result<()> {
-        let invalid = |m: &str| Err(Error::InvalidTunnel(m.to_owned()));
+        let invalid = |problem| Err(Error::InvalidTunnel(problem));
         let address = self.bind_address.trim();
         if !address.eq_ignore_ascii_case("localhost") && address.parse::<IpAddr>().is_err() {
-            return invalid("l'adresse d'écoute doit être une adresse IP (ex. 127.0.0.1)");
+            return invalid(TunnelProblem::BindAddress);
         }
         // Port 0 = choisi par le système (local) ou par le serveur (distant).
         if self.name.chars().any(char::is_control) || self.name.chars().count() > 80 {
-            return invalid("le nom est trop long ou contient des caractères de contrôle");
+            return invalid(TunnelProblem::Name);
         }
         if self.dest_port == 0 {
-            return invalid("le port de destination doit être compris entre 1 et 65535");
+            return invalid(TunnelProblem::DestPort);
         }
         let host = self.dest_host.trim();
         if host.is_empty()
             || host.len() > 253
             || host.chars().any(|c| c.is_whitespace() || c.is_control())
         {
-            return invalid("l'hôte de destination est vide ou contient des espaces");
+            return invalid(TunnelProblem::DestHost);
         }
         Ok(())
     }
@@ -148,17 +149,27 @@ pub struct TunnelStats {
     /// Connexions depuis le démarrage.
     pub total: AtomicU64,
     /// Dernière erreur d'une connexion (refus du serveur, destination injoignable…).
-    last_error: Mutex<Option<String>>,
+    last_error: Mutex<Option<ForwardError>>,
+}
+
+/// Connexion d'un tunnel refusée par le serveur SSH.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{host}:{port}: {refusal}")]
+pub struct ForwardError {
+    /// Destination demandée.
+    pub host: String,
+    pub port: u16,
+    pub refusal: Refusal,
 }
 
 impl TunnelStats {
-    pub fn last_error(&self) -> Option<String> {
+    pub fn last_error(&self) -> Option<ForwardError> {
         self.last_error.lock().ok().and_then(|e| e.clone())
     }
 
-    fn fail(&self, message: String) {
+    fn fail(&self, error: ForwardError) {
         if let Ok(mut slot) = self.last_error.lock() {
-            *slot = Some(message);
+            *slot = Some(error);
         }
     }
 }
@@ -298,7 +309,11 @@ pub(crate) async fn open_local(
                     .await;
                 match channel {
                     Ok(channel) => pipe(tcp, channel, &stats, stop).await,
-                    Err(e) => stats.fail(refusal(&e, &host, port)),
+                    Err(e) => stats.fail(ForwardError {
+                        host,
+                        port,
+                        refusal: Refusal::from_russh(&e),
+                    }),
                 }
             });
         }
@@ -326,10 +341,8 @@ pub(crate) async fn open_remote(
         .await
         .map_err(|e| match e {
             russh::Error::RequestDenied => Error::TunnelRefused {
-                what: format!(
-                    "d'écouter sur {address}:{} (redirections interdites ou port déjà pris)",
-                    spec.bind_port
-                ),
+                address: address.clone(),
+                port: spec.bind_port,
             },
             other => Error::Ssh(other),
         })?;
@@ -363,7 +376,11 @@ pub(crate) async fn open_remote(
                     Ok(tcp) => pipe(tcp, channel, &stats, stop).await,
                     Err(e) => {
                         let _ = channel.close().await;
-                        stats.fail(format!("{host}:{dest_port} injoignable ({e})"));
+                        stats.fail(ForwardError {
+                            host,
+                            port: dest_port,
+                            refusal: Refusal::LocalUnreachable(e.to_string()),
+                        });
                     }
                 }
             });
@@ -376,19 +393,6 @@ pub(crate) async fn open_remote(
         stop,
         remote: Some((handle, forwards)),
     })
-}
-
-/// Message lisible pour un canal `direct-tcpip` refusé.
-fn refusal(error: &russh::Error, host: &str, port: u16) -> String {
-    match error {
-        russh::Error::ChannelOpenFailure(ChannelOpenFailure::AdministrativelyProhibited) => {
-            "le serveur interdit les redirections (AllowTcpForwarding)".to_owned()
-        }
-        russh::Error::ChannelOpenFailure(ChannelOpenFailure::ConnectFailed) => {
-            format!("le serveur n'a pas pu joindre {host}:{port}")
-        }
-        other => format!("{host}:{port} : {other}"),
-    }
 }
 
 /// Relie une connexion TCP et un canal SSH jusqu'à la fin de l'un des deux (ou l'arrêt du

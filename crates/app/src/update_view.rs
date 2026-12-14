@@ -9,9 +9,9 @@ use iced::{Alignment, Background, Border, Element, Length, Task};
 
 use crate::app::{App, Message};
 use crate::settings_view::Section;
-use crate::storage;
 use crate::ui::{self, Status};
 use crate::update::{self, Download, Installed, Platform, Release};
+use crate::{storage, t};
 
 /// Où en est la mise à jour.
 #[derive(Debug, Default)]
@@ -85,7 +85,7 @@ impl App {
             async {
                 tokio::task::spawn_blocking(|| update::check(Platform::current()))
                     .await
-                    .unwrap_or_else(|_| Err("vérification interrompue".to_owned()))
+                    .unwrap_or_else(|_| Err(t!("update-check-interrupted")))
             },
             |result| Message::Update(UpdateMsg::Checked(result)),
         )
@@ -122,7 +122,7 @@ impl App {
                             update::install(&package, &bytes)
                         })
                         .await
-                        .unwrap_or_else(|_| Err("installation interrompue".to_owned()))
+                        .unwrap_or_else(|_| Err(t!("update-install-interrupted")))
                     },
                     |result| Message::Update(UpdateMsg::Installed(result)),
                 );
@@ -148,8 +148,9 @@ impl App {
                     match std::process::Command::new(path).spawn() {
                         Ok(_) => return iced::exit(),
                         Err(e) => {
-                            self.update = UpdateState::Failed(format!(
-                                "relance impossible ({e}) : relancez SSHRUST vous-même"
+                            self.update = UpdateState::Failed(t!(
+                                "update-restart-failed",
+                                error = e.to_string()
                             ));
                         }
                     }
@@ -178,13 +179,8 @@ impl App {
         );
         let auto = row![
             column![
-                text("Vérifier au démarrage")
-                    .size(t.text.md)
-                    .color(c.text),
-                ui::caption(
-                    t,
-                    "Au plus une fois par jour ; contacte api.github.com, rien d'autre n'est envoyé."
-                ),
+                text(t!("update-auto")).size(t.text.md).color(c.text),
+                ui::caption(t, t!("update-auto-hint")),
             ]
             .spacing(t.spacing.x(0.25))
             .width(Length::Fill),
@@ -196,21 +192,24 @@ impl App {
         .spacing(t.spacing.x(2.0));
 
         let status: Element<'_, Message> = match &self.update {
-            UpdateState::Idle => ui::caption(t, "Aucune vérification depuis le lancement."),
-            UpdateState::Checking => ui::caption(t, "Recherche en cours…"),
-            UpdateState::UpToDate => text("SSHRUST est à jour.")
+            UpdateState::Idle => ui::caption(t, t!("update-idle")),
+            UpdateState::Checking => ui::caption(t, t!("update-checking")),
+            UpdateState::UpToDate => text(t!("update-up-to-date"))
                 .size(t.text.md)
                 .color(c.success)
                 .into(),
-            UpdateState::Failed(error) => text(format!("Échec : {error}"))
+            UpdateState::Failed(error) => text(t!("update-failed", error = error.as_str()))
                 .size(t.text.md)
                 .color(c.error)
                 .into(),
             UpdateState::Available(release) => {
                 let mut col = column![
-                    text(format!("SSHRUST {} est disponible", release.version))
-                        .size(t.text.lg)
-                        .color(c.text),
+                    text(t!(
+                        "update-available",
+                        version = release.version.to_string()
+                    ))
+                    .size(t.text.lg)
+                    .color(c.text),
                 ]
                 .spacing(t.spacing.x(1.0));
                 col = match &release.package {
@@ -218,38 +217,36 @@ impl App {
                         .push(ui::caption(
                             t,
                             format!(
-                                "{} · {} · la signature est vérifiée avant toute installation.",
+                                "{} · {} · {}",
                                 package.name,
-                                crate::sftp_tab::human_size(package.size)
+                                crate::sftp_tab::human_size(package.size),
+                                t!("update-signature-checked-first")
                             ),
                         ))
                         .push(
                             row![
                                 ui::primary_button(
                                     t,
-                                    "Télécharger et installer",
+                                    t!("update-install"),
                                     Some(Message::Update(UpdateMsg::Install))
                                 ),
                                 ui::link_button(
                                     t,
-                                    "Notes de version",
+                                    t!("update-notes"),
                                     Some(Message::Update(UpdateMsg::Notes))
                                 ),
                             ]
                             .spacing(t.spacing.x(2.0))
                             .align_y(Alignment::Center),
                         ),
-                    None => col
-                        .push(ui::caption(
-                            t,
-                            "Aucun paquet signé pour ce système : installation manuelle depuis \
-                             la page de la version.",
-                        ))
-                        .push(ui::link_button(
-                            t,
-                            "Ouvrir la page de la version",
-                            Some(Message::Update(UpdateMsg::Notes)),
-                        )),
+                    None => {
+                        col.push(ui::caption(t, t!("update-no-package")))
+                            .push(ui::link_button(
+                                t,
+                                t!("update-open-page"),
+                                Some(Message::Update(UpdateMsg::Notes)),
+                            ))
+                    }
                 };
                 col.into()
             }
@@ -262,9 +259,12 @@ impl App {
                     done as f32 / total as f32
                 };
                 column![
-                    text(format!("Téléchargement de SSHRUST {}…", release.version))
-                        .size(t.text.md)
-                        .color(c.text),
+                    text(t!(
+                        "update-downloading",
+                        version = release.version.to_string()
+                    ))
+                    .size(t.text.md)
+                    .color(c.text),
                     progress_bar(0.0..=1.0, ratio).girth(6).style(move |_| {
                         progress_bar::Style {
                             background: Background::Color(c.surface_2),
@@ -277,11 +277,11 @@ impl App {
                     }),
                     ui::caption(
                         t,
-                        format!(
-                            "{:.0} % · {} sur {} · puis vérification de la signature",
-                            ratio * 100.0,
-                            crate::sftp_tab::human_size(done),
-                            crate::sftp_tab::human_size(total)
+                        t!(
+                            "update-progress",
+                            percent = format!("{:.0}", ratio * 100.0),
+                            done = crate::sftp_tab::human_size(done),
+                            total = crate::sftp_tab::human_size(total)
                         )
                     ),
                 ]
@@ -290,16 +290,16 @@ impl App {
                 .into()
             }
             UpdateState::Done { release, installed } => {
-                let title = text(format!("SSHRUST {} : signature vérifiée", release.version))
+                let title = text(t!("update-verified", version = release.version.to_string()))
                     .size(t.text.md)
                     .color(c.success);
                 match installed {
                     Installed::Restart(_) => column![
                         title,
-                        ui::caption(t, "La nouvelle version est installée."),
+                        ui::caption(t, t!("update-installed")),
                         ui::primary_button(
                             t,
-                            "Redémarrer SSHRUST",
+                            t!("update-restart"),
                             Some(Message::Update(UpdateMsg::Restart))
                         ),
                     ],
@@ -307,22 +307,12 @@ impl App {
                         title,
                         ui::caption(
                             t,
-                            format!(
-                                "Image disque ouverte ({}) : glissez SSHRUST dans Applications, \
-                                 puis relancez-le.",
-                                path.display()
-                            )
+                            t!("update-dmg-opened", file = path.display().to_string())
                         ),
                     ],
                     Installed::Saved { path, command } => column![
                         title,
-                        ui::caption(
-                            t,
-                            format!(
-                                "Paquet enregistré dans {}. Installez-le dans un terminal :",
-                                path.display()
-                            )
-                        ),
+                        ui::caption(t, t!("update-deb-saved", file = path.display().to_string())),
                         text(command.as_str())
                             .font(crate::fonts::MONO)
                             .size(t.text.sm)
@@ -337,14 +327,14 @@ impl App {
 
         column![
             column![
-                text("Mises à jour").size(t.text.xl).color(c.text),
-                ui::caption(t, format!("Version installée : {}", update::CURRENT)),
+                text(t!("update-title")).size(t.text.xl).color(c.text),
+                ui::caption(t, t!("update-current", version = update::CURRENT)),
             ]
             .spacing(t.spacing.x(0.5)),
             auto,
             row![ui::secondary_button(
                 t,
-                "Rechercher maintenant",
+                t!("update-check-now"),
                 (!busy).then_some(Message::Update(UpdateMsg::Check))
             )],
             status,
@@ -359,19 +349,22 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let detail = match &self.update {
-            UpdateState::Downloading { .. } => "Téléchargement…",
-            UpdateState::Done { .. } => "Prête à finir",
-            _ => "Voir dans les réglages",
+            UpdateState::Downloading { .. } => t!("update-card-downloading"),
+            UpdateState::Done { .. } => t!("update-card-ready"),
+            _ => t!("update-card-see-settings"),
         };
         let radius = t.radius.md;
         let card = container(
             row![
                 ui::status_dot(t, Status::Ok),
                 column![
-                    text(format!("Version {} disponible", release.version))
-                        .size(t.text.md)
-                        .font(ui::SEMIBOLD)
-                        .color(c.text),
+                    text(t!(
+                        "update-card-title",
+                        version = release.version.to_string()
+                    ))
+                    .size(t.text.md)
+                    .font(ui::SEMIBOLD)
+                    .color(c.text),
                     text(detail).size(t.text.xs).color(c.text_subtle),
                 ]
                 .spacing(2),

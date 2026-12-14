@@ -1,0 +1,81 @@
+**English** · [Français](ecrans.md)
+
+# SSHRUST: screen specification
+
+Stack: Rust + iced, 100% Rust, no web and no Tauri.
+Theme: dark by default, teal accent palette, status colours (green, orange, red) reserved for states.
+Design inspiration: Termius (simple, modern, clean).
+Scope: everything marked **[v1]** comes first. The rest is **[final]**.
+
+> This is the original specification, written before development. The application now goes further: see the [README](../README.md).
+
+---
+
+## 1. Home: host list [v1]
+
+Goal: see and start your connections.
+
+- Left sidebar: collapsible host groups, search field at the top, "+ New host" button at the bottom.
+- Main area: host list with name, `user@address:port`, status dot (green / grey) and last connection.
+- Single click: selects the host.
+- Double-click or Enter: opens a session.
+- Right-click: context menu (Edit, Duplicate, Delete).
+- Empty state: short message and an "Add your first host" button.
+- Search filters by name and address as you type.
+
+## 2. Host form (add / edit) [v1]
+
+- Fields: name, address, port (default 22), user.
+- Authentication: password, private key (file picker) or SSH agent.
+- Group and tags: plain fields.
+- Buttons: "Test connection", "Save", "Cancel".
+- Validation: errors shown under the field concerned; "Save" is disabled while the form is invalid.
+- The connection test shows an in-progress state, then a readable success or failure.
+
+## 3. Terminal session [v1]
+
+Goal: the main screen, the one used most.
+
+- Tab bar at the top: one tab per session, with a status dot and a close button.
+- Terminal area: dark background, monospace font, visible cursor, smooth scrolling.
+- Status bar at the bottom: connected host, session duration, useful shortcuts.
+- Shortcuts: new tab, close tab, switch between tabs.
+- If the connection is lost: banner at the top of the area with "Reconnect" and "Close".
+
+## 4. Modal prompts [v1]
+
+- Password or passphrase: masked field, "Remember for this session" checkbox, OK / Cancel buttons.
+- Unknown host fingerprint: shows the full fingerprint, offers "Accept and continue" or "Cancel".
+- Changed fingerprint: explicit red warning, with no "Accept" button by default.
+
+## 5. Settings
+
+- [v1]: dark / light theme, terminal font and size.
+- [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
+- Layout: page with sections on the left.
+
+## 6. SSH key manager [final]
+
+- List: name, type (Ed25519, RSA), fingerprint, date.
+- Actions: generate, import, delete, copy the public key.
+
+## 7. SFTP browser [final]
+
+- Two panes: local on the left, remote on the right, each with a path bar.
+- Drag and drop to transfer.
+- Progress bar at the bottom, cancellable.
+
+## 8. Tunnels and port forwarding [final]
+
+- List of tunnels (local, remote, dynamic), on/off switch per tunnel.
+- Creation: source port, target host, target port.
+
+## 9. Command snippets [final]
+
+- List: name, command, "Run in the active session" button.
+
+## Cross-cutting
+
+- Notifications: messages at the bottom right that disappear on their own; connection errors stay until closed.
+- Keyboard accessibility: every screen can be used without a mouse.
+- States to plan for every screen: empty, loading, error, normal.

@@ -1,9 +1,13 @@
+[English](screens.md) · **Français**
+
 # SSHRUST : spécification des écrans
 
 Stack : Rust + iced, 100 % Rust, sans web ni Tauri.
 Thème : sombre par défaut, palette sarcelle en accent, couleurs de statut (vert, orange, rouge) réservées aux états.
 Inspiration de design : Termius (simple, moderne, épuré).
 Périmètre : tout ce qui est marqué **[v1]** est à faire en premier. Le reste est **[final]**.
+
+> Spécification d'origine, écrite avant le développement. L'application va maintenant plus loin : voir le [README](../README.fr.md).
 
 ---
 

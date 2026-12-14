@@ -72,10 +72,10 @@ pub fn now_secs() -> u64 {
 pub fn relative_time(now: u64, then: u64) -> String {
     let elapsed = now.saturating_sub(then);
     match elapsed {
-        0..60 => "à l'instant".into(),
-        60..3600 => format!("il y a {} min", elapsed / 60),
-        3600..86_400 => format!("il y a {} h", elapsed / 3600),
-        _ => format!("il y a {} j", elapsed / 86_400),
+        0..60 => crate::t!("time-just-now"),
+        60..3600 => crate::t!("time-minutes-ago", n = elapsed / 60),
+        3600..86_400 => crate::t!("time-hours-ago", n = elapsed / 3600),
+        _ => crate::t!("time-days-ago", n = elapsed / 86_400),
     }
 }
 

@@ -8,8 +8,12 @@ use sshrust_vault::check_master;
 use sshrust_vault::secrecy::SecretString;
 
 use crate::app::{App, Message, Page};
+use crate::i18n::{self, Lang};
 use crate::locking::VaultState;
-use crate::settings::{AUTO_LOCK_CHOICES, CursorChoice, DEFAULT_FONT, FONT_SIZES, ThemeChoice};
+use crate::settings::{
+    AUTO_LOCK_CHOICES, CursorChoice, DEFAULT_FONT, FONT_SIZES, LanguageChoice, ThemeChoice,
+};
+use crate::t;
 use crate::theme::Theme;
 use crate::{fonts, ui};
 
@@ -25,6 +29,7 @@ pub enum Section {
 #[derive(Debug, Clone)]
 pub enum SettingsMsg {
     Section(Section),
+    Language(LanguageChoice),
     Theme(ThemeChoice),
     Cursor(CursorChoice),
     Font(String),
@@ -55,18 +60,21 @@ pub struct SettingsPage {
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
-const SHORTCUTS: &[(&str, &str)] = &[
-    ("Nouvel onglet", "Ctrl Maj T"),
-    ("Fermer l'onglet", "Ctrl Maj W"),
-    ("Onglet suivant", "Ctrl Tab"),
-    ("Copier la sélection", "Ctrl Maj C"),
-    ("Coller", "Ctrl Maj V"),
-    ("Verrouiller le trousseau", "Ctrl Maj L"),
-];
+fn shortcuts() -> [(String, String); 6] {
+    let shift = t!("key-shift");
+    [
+        (t!("shortcut-new-tab"), format!("Ctrl {shift} T")),
+        (t!("shortcut-close-tab"), format!("Ctrl {shift} W")),
+        (t!("shortcut-next-tab"), "Ctrl Tab".to_owned()),
+        (t!("shortcut-copy"), format!("Ctrl {shift} C")),
+        (t!("shortcut-paste"), format!("Ctrl {shift} V")),
+        (t!("shortcut-lock"), format!("Ctrl {shift} L")),
+    ]
+}
 
 fn lock_label(minutes: u32) -> String {
     match minutes {
-        0 => "Jamais".into(),
+        0 => t!("settings-lock-never"),
         60 => "1 h".into(),
         m => format!("{m} min"),
     }
@@ -122,6 +130,11 @@ impl App {
                     page.section = section;
                 }
             }
+            SettingsMsg::Language(choice) => {
+                self.settings.language = choice;
+                i18n::set(choice.resolve());
+                self.save_settings();
+            }
             SettingsMsg::Theme(choice) => self.set_theme(choice),
             SettingsMsg::Cursor(choice) => self.set_cursor(choice),
             SettingsMsg::Font(family) => {
@@ -141,8 +154,10 @@ impl App {
             } => match metrics {
                 Some(metrics) => self.apply_terminal_font(&family, size, metrics),
                 None => {
-                    self.error(format!(
-                        "Police « {family} » illisible : retour à {DEFAULT_FONT}."
+                    self.error(t!(
+                        "settings-font-unreadable",
+                        family = family.as_str(),
+                        default = DEFAULT_FONT
                     ));
                     let metrics = fonts::terminal_metrics(f32::from(size));
                     self.apply_terminal_font(DEFAULT_FONT, size, metrics);
@@ -186,9 +201,9 @@ impl App {
             return Task::none();
         };
         let result = if !vault.verify_master(&page.master_current) {
-            Err("Mot de passe maître actuel incorrect.".to_owned())
+            Err(t!("settings-master-wrong"))
         } else {
-            check_master(&page.master_new, &page.master_confirm).map_err(str::to_owned)
+            check_master(&page.master_new, &page.master_confirm).map_err(crate::errors::master)
         };
         if let Err(error) = result {
             page.master_message = Some((error, true));
@@ -200,14 +215,11 @@ impl App {
                 page.master_current = Zeroizing::new(String::new());
                 page.master_new = Zeroizing::new(String::new());
                 page.master_confirm = Zeroizing::new(String::new());
-                page.master_message = Some((
-                    "Mot de passe maître changé (trousseau rechiffré).".into(),
-                    false,
-                ));
+                page.master_message = Some((t!("settings-master-changed"), false));
                 self.request_vault_save()
             }
             Err(e) => {
-                page.master_message = Some((e.to_string(), true));
+                page.master_message = Some((crate::errors::vault(&e), true));
                 Task::none()
             }
         }
@@ -219,7 +231,7 @@ impl App {
         let Some(page) = &self.settings_page else {
             return Space::new().into();
         };
-        let item = |label: &'static str, section: Section| {
+        let item = |label: String, section: Section| {
             ui::nav_item(
                 t,
                 label,
@@ -229,10 +241,10 @@ impl App {
             )
         };
         let sections = column![
-            item("Apparence", Section::Appearance),
-            item("Terminal", Section::Terminal),
-            item("Sécurité", Section::Security),
-            item("Mises à jour", Section::Updates),
+            item(t!("settings-section-appearance"), Section::Appearance),
+            item(t!("settings-section-terminal"), Section::Terminal),
+            item(t!("settings-section-security"), Section::Security),
+            item(t!("settings-section-updates"), Section::Updates),
         ]
         .spacing(t.spacing.x(0.5))
         .width(216);
@@ -244,8 +256,8 @@ impl App {
             Section::Updates => self.updates_section(),
         };
         let header = column![
-            text("Réglages").size(t.text.h1).color(c.text),
-            text("Les changements s'appliquent immédiatement et sont enregistrés.")
+            text(t!("page-settings")).size(t.text.h1).color(c.text),
+            text(t!("settings-subtitle"))
                 .size(t.text.md)
                 .color(c.text_muted),
         ]
@@ -272,7 +284,7 @@ impl App {
             .into()
     }
 
-    fn heading<'a>(&'a self, title: &'a str, hint: &'a str) -> Element<'a, Message> {
+    fn heading<'a>(&'a self, title: String, hint: String) -> Element<'a, Message> {
         let t = &self.theme;
         column![
             text(title).size(t.text.xl).color(t.colors.text),
@@ -282,7 +294,7 @@ impl App {
         .into()
     }
 
-    fn label<'a>(&self, label: &'a str) -> Element<'a, Message> {
+    fn label<'a>(&self, label: String) -> Element<'a, Message> {
         text(label)
             .size(self.theme.text.md)
             .color(self.theme.colors.text_muted)
@@ -291,14 +303,36 @@ impl App {
 
     fn appearance_section(&self) -> Element<'_, Message> {
         let t = &self.theme;
-        column![
-            self.heading(
-                "Thème",
-                "S'applique immédiatement, terminaux ouverts compris."
+        let languages = [
+            (
+                LanguageChoice::System,
+                t!(
+                    "settings-language-system",
+                    lang = Lang::system().native_name()
+                ),
             ),
+            (LanguageChoice::Fr, Lang::Fr.native_name().to_owned()),
+            (LanguageChoice::En, Lang::En.native_name().to_owned()),
+        ];
+        let language = container(ui::segmented(
+            t,
+            &languages,
+            self.settings.language,
+            |choice| Message::Settings(SettingsMsg::Language(choice)),
+        ))
+        .width(460);
+        column![
+            self.heading(t!("settings-language"), t!("settings-language-hint")),
+            language,
+            Space::new().height(t.spacing.x(1.0)),
+            self.heading(t!("settings-theme"), t!("settings-theme-hint")),
             row![
-                self.theme_card("Sombre", ThemeChoice::Dark, Theme::dark()),
-                self.theme_card("Clair", ThemeChoice::Light, Theme::light()),
+                self.theme_card(t!("settings-theme-dark"), ThemeChoice::Dark, Theme::dark()),
+                self.theme_card(
+                    t!("settings-theme-light"),
+                    ThemeChoice::Light,
+                    Theme::light()
+                ),
             ]
             .spacing(t.spacing.x(2.0)),
         ]
@@ -309,7 +343,7 @@ impl App {
     /// Carte de thème : aperçu miniature dans les couleurs du thème, nom, coche si choisi.
     fn theme_card<'a>(
         &'a self,
-        label: &'a str,
+        label: String,
         value: ThemeChoice,
         preview: Theme,
     ) -> Element<'a, Message> {
@@ -349,7 +383,7 @@ impl App {
         let name = if selected {
             format!("{label}  ✓")
         } else {
-            label.to_owned()
+            label
         };
         let radius = t.radius.md;
         button(
@@ -414,7 +448,7 @@ impl App {
         let size_box = container(
             row![
                 ui::ghost_button(t, "−", Some(Message::Settings(SettingsMsg::FontSize(-1)))),
-                text(format!("{size} pt"))
+                text(t!("settings-font-size", size = size))
                     .size(t.text.base)
                     .color(c.text)
                     .width(Length::Fill)
@@ -435,7 +469,7 @@ impl App {
             ..container::Style::default()
         });
         let mut font = column![
-            self.label("Police et taille"),
+            self.label(t!("settings-font")),
             row![picker, size_box]
                 .spacing(t.spacing.x(2.0))
                 .align_y(Alignment::Center),
@@ -444,37 +478,35 @@ impl App {
         font = font.push(ui::caption(
             t,
             match &page.system_fonts {
-                None => "Recherche des polices installées…".to_owned(),
-                Some(_) => format!(
-                    "Cellule mesurée : {:.1} × {:.0} px. Une police illisible fait revenir à \
-                     {DEFAULT_FONT}.",
-                    self.metrics.width, self.metrics.height
+                None => t!("settings-font-searching"),
+                Some(_) => t!(
+                    "settings-font-measured",
+                    width = i18n::decimal(self.metrics.width, 1),
+                    height = i18n::decimal(self.metrics.height, 0),
+                    default = DEFAULT_FONT
                 ),
             },
         ));
         let cursor = column![
-            self.label("Forme du curseur"),
+            self.label(t!("settings-cursor")),
             container(ui::segmented(
                 t,
                 &[
-                    (CursorChoice::Block, "Bloc"),
-                    (CursorChoice::Beam, "Barre"),
-                    (CursorChoice::Underline, "Souligné"),
+                    (CursorChoice::Block, t!("settings-cursor-block")),
+                    (CursorChoice::Beam, t!("settings-cursor-beam")),
+                    (CursorChoice::Underline, t!("settings-cursor-underline")),
                 ],
                 self.settings.cursor,
                 |choice| Message::Settings(SettingsMsg::Cursor(choice)),
             ))
             .width(300),
-            ui::caption(
-                t,
-                "vim ou tmux peuvent la changer le temps de leur exécution."
-            ),
+            ui::caption(t, t!("settings-cursor-hint")),
         ]
         .spacing(t.spacing.x(1.0));
         column![
             self.heading(
-                "Terminal",
-                "Police, taille et curseur de tous les terminaux."
+                t!("settings-section-terminal"),
+                t!("settings-terminal-hint")
             ),
             font,
             cursor,
@@ -491,7 +523,7 @@ impl App {
         let palette = t.ansi;
         let size = f32::from(self.settings.terminal_font_size);
         let font = self.terminal_font;
-        let line = |s: &'static str, color: Color| text(s).font(font).size(size).color(color);
+        let line = |s: String, color: Color| text(s).font(font).size(size).color(color);
         let (cw, ch) = (self.metrics.width, self.metrics.height);
         let (cursor_w, cursor_h) = match self.settings.cursor {
             CursorChoice::Block => (cw, ch),
@@ -508,12 +540,12 @@ impl App {
         .align_y(Alignment::End);
         let terminal = container(
             column![
-                line("user@prod:~$ ls", palette.normal[2]),
-                line("app  logs  README", palette.foreground),
-                line("[WARN] disque à 80 %", palette.normal[3]),
-                line("[ERR] délai dépassé", palette.normal[1]),
+                line("user@prod:~$ ls".into(), palette.normal[2]),
+                line("app  logs  README".into(), palette.foreground),
+                line(t!("settings-preview-warn"), palette.normal[3]),
+                line(t!("settings-preview-error"), palette.normal[1]),
                 Space::new().height(t.spacing.x(1.0)),
-                row![line("user@prod:~$ ", palette.normal[2]), cursor],
+                row![line("user@prod:~$ ".into(), palette.normal[2]), cursor],
             ]
             .spacing(2),
         )
@@ -543,9 +575,9 @@ impl App {
         }
         container(
             column![
-                text("Aperçu en direct").size(t.text.lg).color(c.text),
+                text(t!("settings-preview")).size(t.text.lg).color(c.text),
                 terminal,
-                self.label("Palette du terminal"),
+                self.label(t!("settings-palette")),
                 swatches,
             ]
             .spacing(t.spacing.x(2.0)),
@@ -560,16 +592,16 @@ impl App {
     fn shortcuts_card(&self) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let mut list = column![text("Raccourcis clavier").size(t.text.lg).color(c.text)]
+        let mut list = column![text(t!("settings-shortcuts")).size(t.text.lg).color(c.text)]
             .spacing(t.spacing.x(1.75));
-        for (action, keys) in SHORTCUTS {
+        for (action, keys) in shortcuts() {
             list = list.push(
                 row![
-                    text(*action)
+                    text(action)
                         .size(t.text.md)
                         .color(c.text)
                         .width(Length::Fill),
-                    text(*keys).size(t.text.sm).color(c.text_subtle),
+                    text(keys).size(t.text.sm).color(c.text_subtle),
                 ]
                 .align_y(Alignment::Center),
             );
@@ -596,20 +628,14 @@ impl App {
         ))
         .width(460);
         let master: Element<'a, Message> = match &self.vault {
-            VaultState::Absent => ui::caption(
-                t,
-                "Aucun trousseau : créez-en un depuis la barre latérale (Trousseau).",
-            ),
-            VaultState::Locked => ui::caption(
-                t,
-                "Déverrouillez le trousseau pour changer son mot de passe maître.",
-            ),
+            VaultState::Absent => ui::caption(t, t!("settings-master-no-vault")),
+            VaultState::Locked => ui::caption(t, t!("settings-master-locked")),
             VaultState::Unlocked(_) => {
                 let submit = Message::Settings(SettingsMsg::ChangeMaster);
                 let mut col = column![
                     ui::secret_field(
                         t,
-                        "Mot de passe maître actuel",
+                        &t!("settings-master-current"),
                         &page.master_current,
                         "settings-master-current",
                         |v| Message::Settings(SettingsMsg::MasterCurrent(v)),
@@ -617,7 +643,7 @@ impl App {
                     ),
                     ui::secret_field(
                         t,
-                        "Nouveau mot de passe maître (10 caractères minimum)",
+                        &t!("settings-master-new"),
                         &page.master_new,
                         "settings-master-new",
                         |v| Message::Settings(SettingsMsg::MasterNew(v)),
@@ -625,13 +651,13 @@ impl App {
                     ),
                     ui::secret_field(
                         t,
-                        "Confirmation",
+                        &t!("settings-master-confirm"),
                         &page.master_confirm,
                         "settings-master-confirm",
                         |v| Message::Settings(SettingsMsg::MasterConfirm(v)),
                         submit.clone(),
                     ),
-                    ui::primary_button(t, "Changer le mot de passe maître", Some(submit)),
+                    ui::primary_button(t, t!("settings-master-change"), Some(submit)),
                 ]
                 .spacing(t.spacing.x(1.0))
                 .max_width(420);
@@ -646,16 +672,10 @@ impl App {
             }
         };
         column![
-            self.heading(
-                "Verrouillage automatique",
-                "Après cette durée sans clavier, clic ni molette, le trousseau se verrouille."
-            ),
+            self.heading(t!("settings-auto-lock"), t!("settings-auto-lock-hint")),
             locks,
             Space::new().height(t.spacing.x(2.0)),
-            self.heading(
-                "Mot de passe maître",
-                "Le trousseau est rechiffré avec le nouveau mot de passe."
-            ),
+            self.heading(t!("settings-master"), t!("settings-master-hint")),
             master,
         ]
         .spacing(t.spacing.x(1.5))
@@ -681,5 +701,23 @@ mod tests {
         assert!(app.settings_page.is_some());
         let _ = app.update(Message::ShowHome);
         assert_eq!(app.page, Page::Hosts);
+    }
+
+    #[test]
+    fn choosing_a_language_applies_it_at_once_and_keeps_it() {
+        let mut app = App::demo().expect("application de démonstration");
+        let _ = app.update(Message::OpenSettings);
+        assert_eq!(t!("page-settings"), "Réglages");
+        let _ = app.update(Message::Settings(SettingsMsg::Language(LanguageChoice::En)));
+        assert_eq!(app.settings.language, LanguageChoice::En);
+        assert_eq!(i18n::current(), Lang::En);
+        assert_eq!(t!("page-settings"), "Settings");
+        assert_eq!(lock_label(0), "Never");
+        assert_eq!(shortcuts()[0].1, "Ctrl Shift T");
+        // La vue se construit dans la nouvelle langue sans redémarrer.
+        let _ = app.view();
+        let _ = app.update(Message::Settings(SettingsMsg::Language(LanguageChoice::Fr)));
+        assert_eq!(t!("page-settings"), "Réglages");
+        assert_eq!(shortcuts()[0].1, "Ctrl Maj T");
     }
 }

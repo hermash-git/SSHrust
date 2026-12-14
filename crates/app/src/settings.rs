@@ -1,4 +1,4 @@
-//! Réglages de l'application (`settings.toml`) : thème, police du terminal, verrouillage.
+//! Réglages de l'application (`settings.toml`) : langue, thème, police du terminal, verrouillage.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -19,6 +19,26 @@ pub enum ThemeChoice {
     #[default]
     Dark,
     Light,
+}
+
+/// Langue de l'interface (« système » = celle du système d'exploitation, lue au démarrage).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum LanguageChoice {
+    #[default]
+    System,
+    Fr,
+    En,
+}
+
+impl LanguageChoice {
+    pub fn resolve(self) -> crate::i18n::Lang {
+        match self {
+            Self::System => crate::i18n::Lang::system(),
+            Self::Fr => crate::i18n::Lang::Fr,
+            Self::En => crate::i18n::Lang::En,
+        }
+    }
 }
 
 /// Forme du curseur du terminal (les programmes distants peuvent la changer).
@@ -44,6 +64,7 @@ impl CursorChoice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub language: LanguageChoice,
     pub theme: ThemeChoice,
     /// Famille de la police du terminal.
     pub terminal_font: String,
@@ -60,6 +81,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: LanguageChoice::System,
             theme: ThemeChoice::Dark,
             terminal_font: DEFAULT_FONT.into(),
             // 13 pt, comme le design (les réglages déjà enregistrés sont conservés).
@@ -150,6 +172,7 @@ mod tests {
     fn round_trip_and_partial_files() {
         let path = temp_path();
         let settings = Settings {
+            language: LanguageChoice::En,
             theme: ThemeChoice::Light,
             terminal_font: "Fira Code".into(),
             terminal_font_size: 16,
@@ -165,11 +188,18 @@ mod tests {
                 .unwrap()
                 .contains("theme = \"light\"")
         );
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("language = \"en\"")
+        );
         // Champs manquants : valeurs par défaut pour eux seulement.
         std::fs::write(&path, "theme = \"light\"\n").unwrap();
         let partial = Settings::load(&path);
         assert_eq!(partial.theme, ThemeChoice::Light);
         assert_eq!(partial.terminal_font_size, 13);
+        // Fichier d'avant l'étape 17 : la langue suit le système.
+        assert_eq!(partial.language, LanguageChoice::System);
     }
 
     #[test]
