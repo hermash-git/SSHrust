@@ -1,0 +1,140 @@
+# SSHRUST
+
+[English](README.md) · **Français**
+
+Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
+Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
+
+> Statut : **v0.2.0** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. v0.3 prévue : surlignage de mots-clés, barre de boutons, journal de session, volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+
+![Accueil](docs/captures/01-accueil.png)
+
+| Terminal | SFTP |
+|---|---|
+| ![Terminal](docs/captures/03-terminal.png) | ![SFTP](docs/captures/04-sftp.png) |
+| **Formulaire d'hôte** | **Réglages** |
+| ![Formulaire](docs/captures/02-formulaire.png) | ![Réglages](docs/captures/06-reglages.png) |
+| **Clé d'hôte inconnue** | **Clé d'hôte modifiée (bloquant)** |
+| ![Clé inconnue](docs/captures/05-cle-inconnue.png) | ![Clé modifiée](docs/captures/08-cle-modifiee.png) |
+| **Trousseau verrouillé** | **Trousseau** |
+| ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
+| **Thème clair** | |
+| ![Accueil clair](docs/captures/09-accueil-clair.png) | |
+| **Tunnels** | |
+| ![Tunnels](docs/captures/12-tunnels.png) | |
+
+## Fonctionnalités
+
+- **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
+- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
+- **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
+- **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur marche / arrêt, état, débit et connexions en direct, aperçu du trajet ; écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement sur choix explicite, signalé en rouge) ; une connexion SSH dédiée par hôte, ouverte avec les mêmes vérifications (clé d'hôte, trousseau).
+- **Rebonds (ProxyJump)** : un hôte peut passer par un ou plusieurs rebonds (champ « Rebond » du formulaire, import de `ProxyJump` depuis `~/.ssh/config`) ; la clé de chaque saut est vérifiée comme en direct (confirmation, blocage si elle change), chaque saut a son propre secret ; terminal, SFTP et tunnels passent par les rebonds.
+- **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
+- **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
+- **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
+- **Réglages** : thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
+
+## Installation
+
+Paquets prêts à l’emploi sur la [page des releases](https://github.com/hermash-git/SSHrust/releases) : installeur Windows (NSIS `.exe`), macOS (`.dmg`, Apple Silicon, non signé : clic droit › Ouvrir au premier lancement), AppImage et `.deb` Linux. Chaque paquet est accompagné de sa signature `.minisig`. Ils sont construits par GitHub Actions (workflow « Paquets », lancement manuel ou tag `v*`).
+
+### Construire soi-même les paquets Linux
+
+Les paquets se construisent avec [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) :
+
+```bash
+cargo install cargo-packager --locked
+```
+
+```bash
+cargo packager --release -p sshrust-app
+```
+
+Résultat dans `dist/` :
+
+- `sshrust_0.2.0_x86_64.AppImage` : exécutable portable (`chmod +x`, puis lancer) ;
+- `PKGBUILD` + `sshrust_0.2.0_x86_64.tar.gz` : paquet pour Arch / CachyOS (`cd dist && makepkg -si`).
+
+La construction de l'AppImage télécharge linuxdeploy et appimagetool dans `~/.cache/.cargo-packager/`.
+
+Ou directement depuis les sources :
+
+```bash
+cargo run --release -p sshrust-app
+```
+
+## Prise en main
+
+1. Page **Hôtes** : « + Nouvel hôte » (ou « Importer ~/.ssh/config »), puis « Tester la connexion » et « Faire confiance à cette clé ».
+2. « Terminal » sur la carte (ou double-clic, ou Entrée) pour ouvrir une session ; le mot de passe est demandé à la connexion, ou pris dans le trousseau. « SFTP » ouvre les fichiers.
+3. Facultatif : page **Trousseau** (barre latérale) pour créer, déverrouiller ou verrouiller le trousseau chiffré, voir quels hôtes y ont un secret et les oublier.
+
+## Raccourcis
+
+| Action | Raccourci |
+|---|---|
+| Nouvel onglet (page Hôtes) / fermer l'onglet | Ctrl+Maj+T / Ctrl+Maj+W |
+| Onglet suivant / précédent | Ctrl+Tab / Ctrl+Maj+Tab |
+| Palette de commandes | Ctrl+Maj+K (Ctrl+K hors terminal) |
+| Verrouiller le trousseau | Ctrl+Maj+L |
+| Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
+| Sélectionner quand l'application capte la souris (vim, tmux, htop) | Maj + glisser |
+| Rechercher dans l'historique (Entrée : plus ancien, Maj+Entrée : plus récent, Échap : fermer) | Ctrl+Maj+F |
+| Ouvrir un lien dans le navigateur (souligné quand Ctrl est tenu ; Cmd sur macOS) | Ctrl + clic |
+| Historique du terminal | molette, Maj+PageHaut / Maj+PageBas |
+| Hôtes : choisir, se connecter, supprimer | ↑↓, Entrée, Suppr ; clic droit pour le menu |
+
+## Fichiers
+
+Sous Linux dans `~/.config/sshrust/`, sous Windows dans `%APPDATA%\sshrust\config\`, sous macOS dans `~/Library/Application Support/` (dossier sshrust) :
+
+| Fichier | Contenu |
+|---|---|
+| `hosts.toml` | Hôtes, snippets et tunnels (aucun secret) |
+| `known_hosts` | Clés d'hôtes approuvées dans SSHRUST (format OpenSSH) |
+| `vault.age` | Trousseau chiffré (mots de passe, passphrases), si créé |
+| `settings.toml` | Réglages |
+
+Variables d'essai (pour ne pas toucher à la vraie configuration) : `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`.
+
+## Développement
+
+Prérequis : Rust ≥ 1.92 (edition 2024), Docker + Docker Compose pour le serveur de test.
+
+```bash
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```bash
+cargo test --workspace
+```
+
+Tests de bout en bout contre le serveur Docker local (voir [docker/README.md](docker/README.md)) :
+
+```bash
+SSHRUST_TEST_FP=$(docker exec sshrust-test ssh-keygen -lf /config/ssh_host_keys/ssh_host_ed25519_key.pub | awk '{print $2}') cargo test --workspace -- --include-ignored
+```
+
+Autres outils :
+
+- CLI SSH minimal : `cargo run -p sshrust-core --example shell -- <SHA256:…> [--key docker/test_key]` ;
+- fluidité du terminal : `cargo run --release -p sshrust-app --example flood` ;
+- coût du trousseau : `cargo run --release -p sshrust-vault --example kdf_timing` ;
+- icône : `cargo run -p sshrust-app --example icon` ;
+- captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app`.
+
+| Dossier | Rôle |
+|---|---|
+| `crates/core` | SSH, sessions, known_hosts, SFTP, tunnels (sans dépendance à iced) |
+| `crates/vault` | Trousseau chiffré (age) |
+| `crates/terminal` | Moteur de terminal, saisie clavier, widget iced |
+| `crates/app` | Application iced (écrans, thème, polices, réglages) |
+| `docs/` | Spécification des écrans, document de sécurité, captures |
+| `docker/` | Serveur SSH de test local (identifiants jetables) |
+
+## Licence
+
+Au choix : [MIT](LICENSE-MIT) ou [Apache-2.0](LICENSE-APACHE) (`MIT OR Apache-2.0`), comme l'essentiel de l'écosystème Rust. Polices embarquées : JetBrains Mono et Inter, sous SIL OFL 1.1 (voir `crates/app/assets/fonts/`).
