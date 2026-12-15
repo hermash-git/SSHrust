@@ -19,6 +19,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Secrets in logs | No `println!`/`tracing` of a secret; masked `Debug` (`Auth`, `SecretSlot`) |
 | Malicious paste into the terminal | `encode_paste` removes every control character (including `ESC [ 201 ~`) |
 | Traffic recorded today, decrypted later by a quantum computer | Hybrid post-quantum key exchange first (ML-KEM, sntrup761), shown in the status bar |
+| Session log read by someone else | Off by default, warning, files `0600` (Linux, macOS), escape sequences removed |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -333,6 +334,37 @@ negotiated, the client order wins over a server that prefers curve25519, a class
 still connects and is flagged; `key_exchange_is_post_quantum` (Docker): the test server
 negotiates `sntrup761x25519-sha512` (Debian OpenSSH 9.2) or `mlkem768x25519-sha256`
 (OpenSSH 10.3 image).
+
+## Session logs (20) — 2026-12-15
+
+Threat: the log is **a copy on disk, in clear text, of everything the server displays**. It
+may contain secrets shown on screen (a password printed by a script, a key, a token, a
+configuration). Passwords typed at a prompt are not logged, because the server does not echo
+them; everything else that is typed is echoed by the server and logged.
+
+Code: `crates/terminal/src/log_text.rs` (text extraction), `crates/app/src/session_log.rs`
+(files), `crates/app/src/session.rs` (copy of the output).
+
+- **Off by default**: a global switch (Settings › Session logs) and a per-host switch (host
+  form). A visible warning explains the risk in both places.
+- **Files `0600`, folders created `0700`** (Linux, macOS). An existing folder chosen by the
+  user keeps its permissions. On Windows, files inherit the permissions of the user profile.
+  **Logs are not encrypted** (possible later).
+- **The file name never leaves the folder**: the variables (`{host}`, `{user}`…) and the
+  template are cleaned (`/`, `\`, `:`, `..` and control characters replaced).
+- **Plain text only**: every escape sequence (colours, titles, OSC 8 links, clipboard
+  requests…) is removed by the `vte` parser that alacritty uses; a full-screen application
+  (vim, htop, less) is replaced by one line. A log opened in a terminal (`cat`) cannot send it
+  sequences.
+- **Never slows the session**: the bytes go to a dedicated thread through a queue bounded to
+  32 MiB of pending bytes (memory cannot grow without limit), without waiting; if the disk cannot keep up, the missing bytes are counted and the log says
+  so (`[N bytes lost…]`). A write error (full disk) stops the log, not the session.
+- **Rotation without deletion**: past the chosen size, output goes to `name.2.log`,
+  `name.3.log`…; SSHRUST never deletes a log.
+
+Tests: `log_text::tests` (sequences, UTF-8 split between packets, corrections, full screen,
+endless line), `session_log::tests` (names, 0600 / 0700, reconnection, rotation, full queue),
+`tests/log_docker.rs` (real session: no ESC byte, 0600; 20 MB flood with and without log).
 
 ## Secrets (current state)
 

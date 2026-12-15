@@ -30,6 +30,7 @@ Objectif : voir et lancer ses connexions.
 - Groupe et tags : champs simples.
 - Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
 - Boutons [v0.3] : snippets affichés en boutons sous le terminal de cet hôte (ordre, suppression, 20 au plus), enregistrés avec l’hôte.
+- Journal [v0.3] : interrupteur pour journaliser les sessions terminal de cet hôte, avec l’avertissement sur les secrets écrits en clair.
 - Boutons : « Tester la connexion », « Enregistrer », « Annuler ».
 - Validation : erreurs affichées sous le champ concerné, bouton « Enregistrer » désactivé tant que le formulaire est invalide.
 - Le test de connexion affiche un état en cours, puis un succès ou un échec lisible.
@@ -44,6 +45,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - Raccourcis : nouvel onglet, fermer l'onglet, passer d'un onglet à l'autre.
 - Si la connexion est perdue : bandeau en haut de la zone avec « Reconnecter » et « Fermer ».
 - Barre de boutons [v0.3] : sous le terminal, seulement pour les hôtes qui ont des boutons ; un clic envoie le snippet dans la session affichée (sans confirmation), boutons grisés hors connexion, commande affichée au survol, « Modifier » ouvre la section Boutons de l’hôte. Masquée partout par Ctrl+Maj+B, la palette ou Réglages › Terminal ; le terminal reprend la place.
+- Journal [v0.3] : pastille « Journal » dans l’en-tête de session quand la session est journalisée (chemin du fichier au survol) ; si le fichier ne peut pas être écrit, une ligne du terminal le dit et la session continue sans journal.
 
 ## 4. Invites modales [v1]
 
@@ -56,6 +58,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - [v1] : thème sombre / clair, taille et police du terminal.
 - [v0.3] Surlignage : préréglages réseau (désactivés par défaut, chacun avec un exemple dans sa couleur) et règles personnelles pour toutes les sessions (mot ou expression, couleur du thème, ordre = priorité).
 - [v0.3] Terminal : afficher ou masquer la barre de boutons.
+- [v0.3] Journaux : avertissement, interrupteur « Journaliser toutes les sessions », dossier (Choisir…, Par défaut), modèle de nom avec un exemple, horodatage, nouveau fichier après 10 / 50 / 100 / 500 Mo.
 - [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
 - Présentation : page avec sections à gauche.
 

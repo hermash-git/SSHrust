@@ -14,6 +14,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Barre de boutons** : une rangée de boutons sous le terminal, un par snippet choisi pour l’hôte (section Boutons du formulaire d’hôte, 20 au plus). Un clic envoie la commande dans la session affichée seulement. Chaque hôte a sa barre ; supprimer un snippet le retire des barres. Masquable par Ctrl+Maj+B, la palette de commandes ou Réglages › Terminal.
 
+- **Journaux de session** (Réglages › Journaux, et section Journal du formulaire d’hôte), désactivés par défaut : la sortie des sessions terminal est écrite en texte brut (sans séquences ANSI ; les corrections comme le retour arrière ou les barres de progression ne laissent que la ligne finale ; les applications plein écran sont remplacées par une ligne), pour toutes les sessions ou pour les hôtes choisis. Dossier, modèle de nom (`{host}`, `{user}`, `{date}`, `{time}`), horodatage optionnel et rotation par taille (`nom.2.log`…, rien n’est supprimé). Fichiers en `0600`, écrits par un fil dédié qui ne ralentit jamais la session (les octets que le disque n’a pas suivis sont comptés et signalés dans le journal). Une pastille « Journal » dans l’en-tête de session indique le fichier.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

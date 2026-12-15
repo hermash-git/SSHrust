@@ -30,6 +30,7 @@ Goal: see and start your connections.
 - Group and tags: plain fields.
 - Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
 - Buttons [v0.3]: snippets shown as buttons below this host's terminal (order, removal, at most 20), saved with the host.
+- Session log [v0.3]: switch to log this host's terminal sessions, with the warning about secrets shown in clear text.
 - Buttons: "Test connection", "Save", "Cancel".
 - Validation: errors shown under the field concerned; "Save" is disabled while the form is invalid.
 - The connection test shows an in-progress state, then a readable success or failure.
@@ -44,6 +45,7 @@ Goal: the main screen, the one used most.
 - Shortcuts: new tab, close tab, switch between tabs.
 - If the connection is lost: banner at the top of the area with "Reconnect" and "Close".
 - Button bar [v0.3]: below the terminal, only for hosts that have buttons; one click sends the snippet to the displayed session (no confirmation), buttons greyed out while disconnected, command shown on hover, "Edit" opens the host's Buttons section. Hidden everywhere with Ctrl+Shift+B, the palette or Settings › Terminal; the terminal takes the room back.
+- Session log [v0.3]: a "Log" badge in the session header when the session is logged (file path on hover); if the file cannot be written, a line in the terminal says so and the session goes on without a log.
 
 ## 4. Modal prompts [v1]
 
@@ -56,6 +58,7 @@ Goal: the main screen, the one used most.
 - [v1]: dark / light theme, terminal font and size.
 - [v0.3] Highlighting: network presets (off by default, each with a sample in its colour) and personal rules for all sessions (word or regex, theme colour, order = priority).
 - [v0.3] Terminal: show or hide the button bar.
+- [v0.3] Session logs: warning, "Log every session" switch, folder (Choose…, Default), file name template with an example, timestamps, new file after 10 / 50 / 100 / 500 MB.
 - [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
 - Layout: page with sections on the left.
 

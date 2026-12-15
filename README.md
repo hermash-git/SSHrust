@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting and button bar (done, unreleased), session logging, split panes, nested folders, logon actions, serial port and Telnet.
+> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar and session logs (done, unreleased), split panes, nested folders, logon actions, serial port and Telnet.
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
@@ -26,6 +26,8 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Tunnels](docs/captures/en/12-tunnels.png) | ![Keyword highlighting](docs/captures/en/16-surlignage.png) |
 | **Highlighting settings** | **Button bar** |
 | ![Highlighting settings](docs/captures/en/17-reglages-surlignage.png) | ![Button bar](docs/captures/en/18-barre-boutons.png) |
+| **Session logs** | |
+| ![Session logs](docs/captures/en/19-reglages-journaux.png) | |
 
 ## Features
 
@@ -39,6 +41,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Jump hosts (ProxyJump)**: a host can go through one or more jump hosts ("Rebond (ProxyJump)" field in the host form, `ProxyJump` imported from `~/.ssh/config`); the key of each hop is checked as for a direct connection (confirmation, blocked if it changes), each hop has its own secret; terminal, SFTP and tunnels all go through the jumps.
 - **Snippets and palette**: saved commands sent to one or several sessions (confirmation before sending to several); command palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) to open hosts, tabs, pages, snippets and actions from the keyboard, with fuzzy search.
 - **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar).
+- **Session logs** (off by default): terminal output saved as plain text, without ANSI sequences, for every session or for chosen hosts; optional timestamps, file name template, size-based rotation (nothing is ever deleted), files readable by you only (`0600`). Full-screen applications (vim, htop) are not logged.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
 - **Settings**: interface language (English, French, or the system language), dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.

@@ -14,6 +14,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Button bar**: a row of buttons below the terminal, one per snippet chosen for the host (Buttons section of the host form, at most 20). One click sends the command to the displayed session only. Each host has its own bar; deleting a snippet removes it from the bars. Hidden with Ctrl+Shift+B, the command palette or Settings › Terminal.
 
+- **Session logs** (Settings › Session logs, and a Session log section in the host form), off by default: the output of terminal sessions is written as plain text (no ANSI sequences; corrections such as backspace or progress bars leave only the final line; full-screen applications replaced by one line), for every session or for chosen hosts. Folder, file name template (`{host}`, `{user}`, `{date}`, `{time}`), optional timestamps and size-based rotation (`name.2.log`…, nothing deleted). Files `0600`, written by a dedicated thread that never slows the session (bytes the disk could not keep up with are counted and reported in the log). A "Log" badge in the session header shows the file.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

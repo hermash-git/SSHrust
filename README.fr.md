@@ -5,7 +5,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés et barre de boutons (faits, non publiés), journal de session, volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons et journaux de session (faits, non publiés), volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -24,6 +24,8 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Tunnels](docs/captures/12-tunnels.png) | ![Surlignage de mots-clés](docs/captures/16-surlignage.png) |
 | **Réglages du surlignage** | **Barre de boutons** |
 | ![Réglages du surlignage](docs/captures/17-reglages-surlignage.png) | ![Barre de boutons](docs/captures/18-barre-boutons.png) |
+| **Journaux de session** | |
+| ![Journaux de session](docs/captures/19-reglages-journaux.png) | |
 
 ## Fonctionnalités
 
@@ -37,6 +39,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Rebonds (ProxyJump)** : un hôte peut passer par un ou plusieurs rebonds (champ « Rebond » du formulaire, import de `ProxyJump` depuis `~/.ssh/config`) ; la clé de chaque saut est vérifiée comme en direct (confirmation, blocage si elle change), chaque saut a son propre secret ; terminal, SFTP et tunnels passent par les rebonds.
 - **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
 - **Barre de boutons** : des snippets en boutons sous le terminal, une barre différente par hôte ; un clic envoie la commande dans la session affichée (Ctrl+Maj+B masque la barre).
+- **Journaux de session** (désactivés par défaut) : sortie du terminal enregistrée en texte brut, sans séquences ANSI, pour toutes les sessions ou pour les hôtes choisis ; horodatage optionnel, modèle de nom, rotation par taille (rien n’est jamais supprimé), fichiers lisibles par toi seul (`0600`). Les applications plein écran (vim, htop) ne sont pas journalisées.
 - **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
 - **Réglages** : langue de l’interface (français, anglais, ou celle du système), thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.

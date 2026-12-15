@@ -19,6 +19,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Secrets dans les journaux | Aucun `println!`/`tracing` de secret ; `Debug` masqué (`Auth`, `SecretSlot`) |
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
 | Trafic enregistré aujourd’hui, déchiffré plus tard par un ordinateur quantique | Échange de clés hybride post-quantique en tête (ML-KEM, sntrup761), affiché dans la barre d’état |
+| Journal de session lu par quelqu’un d’autre | Désactivé par défaut, avertissement, fichiers en `0600` (Linux, macOS), séquences d’échappement retirées |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -322,6 +323,40 @@ négociés, l'ordre du client l'emporte sur un serveur qui préfère curve25519,
 classique reste joignable et est signalé ; `key_exchange_is_post_quantum` (Docker) : le
 serveur de test négocie `sntrup761x25519-sha512` (OpenSSH 9.2 de Debian) ou
 `mlkem768x25519-sha256` (image OpenSSH 10.3).
+
+## Journaux de session (20) — 2026-12-15
+
+Menace : le journal est **une copie sur disque, en clair, de tout ce que le serveur
+affiche**. Il peut contenir des secrets affichés à l’écran (mot de passe imprimé par un
+script, clé, jeton, configuration). Les mots de passe tapés à une invite ne sont pas
+journalisés, car le serveur ne les renvoie pas ; tout le reste de ce qui est tapé est renvoyé
+par le serveur, donc journalisé.
+
+Code : `crates/terminal/src/log_text.rs` (extraction du texte), `crates/app/src/session_log.rs`
+(fichiers), `crates/app/src/session.rs` (copie de la sortie).
+
+- **Désactivé par défaut** : un interrupteur global (Réglages › Journaux) et un par hôte
+  (formulaire d’hôte). Un avertissement visible explique le risque aux deux endroits.
+- **Fichiers en `0600`, dossiers créés en `0700`** (Linux, macOS). Un dossier existant choisi
+  par l’utilisateur garde ses droits. Sous Windows, les fichiers héritent des droits du profil
+  de l’utilisateur. **Les journaux ne sont pas chiffrés** (possible plus tard).
+- **Le nom du fichier ne sort jamais du dossier** : les variables (`{host}`, `{user}`…) et le
+  modèle sont nettoyés (`/`, `\`, `:`, `..` et caractères de contrôle remplacés).
+- **Texte brut seulement** : toutes les séquences d’échappement (couleurs, titres, liens
+  OSC 8, demandes de presse-papiers…) sont retirées par le décodeur `vte` d’alacritty ; une
+  application plein écran (vim, htop, less) est remplacée par une ligne. Un journal affiché
+  dans un terminal (`cat`) ne peut pas lui envoyer de séquences.
+- **Ne ralentit jamais la session** : les octets passent à un fil dédié par une file bornée à
+  32 Mio d’octets en attente (la mémoire ne peut pas grossir sans limite), sans attente ; si le disque ne suit pas, les octets manquants sont comptés et le journal le
+  dit (`[N octets perdus…]`). Une erreur d’écriture (disque plein) arrête le journal, pas la
+  session.
+- **Rotation sans suppression** : au-delà de la taille choisie, la suite va dans
+  `nom.2.log`, `nom.3.log`… ; SSHRUST ne supprime jamais un journal.
+
+Tests : `log_text::tests` (séquences, UTF-8 coupé entre paquets, corrections, plein écran,
+ligne sans fin), `session_log::tests` (noms, 0600 / 0700, reconnexion, rotation, file
+pleine), `tests/log_docker.rs` (vraie session : aucun octet ESC, 0600 ; flot de 20 Mo avec
+et sans journal).
 
 ## Secrets (état actuel)
 
