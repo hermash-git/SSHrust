@@ -622,6 +622,7 @@ mod tests {
                 import_jump: None,
                 highlights: Vec::new(),
                 buttons: Vec::new(),
+                log: false,
             });
         }
         store.upsert_snippet(Snippet {

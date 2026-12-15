@@ -806,6 +806,14 @@ impl App {
             return Task::none();
         }
         let rules = self.highlights_for(host.id);
+        let mut connection = connection;
+        connection.log = crate::session_log::spec(
+            &self.settings,
+            host,
+            &paths.home,
+            &jiff::ZonedDateTime::now(),
+        )
+        .map(Box::new);
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
@@ -1167,6 +1175,7 @@ impl App {
                     );
                     form.jump_choices = self.jump_choices(0);
                     form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
                     self.form = Some(form);
                 }
                 self.menu = None;
@@ -1176,6 +1185,7 @@ impl App {
                     let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
                     form.jump_choices = self.jump_choices(id);
                     form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
                     self.form = Some(form);
                 }
                 self.menu = None;
@@ -1881,34 +1891,55 @@ impl App {
             _ => tab.connection.label(),
         };
         let sftp = Message::OpenSftp(tab.connection.host_id);
-        container(
-            row![
-                ui::status_dot(t, tab.status()),
-                iced::widget::text(tab.title.as_str())
-                    .size(t.text.md)
-                    .font(ui::SEMIBOLD)
+        let mut header = row![
+            ui::status_dot(t, tab.status()),
+            iced::widget::text(tab.title.as_str())
+                .size(t.text.md)
+                .font(ui::SEMIBOLD)
+                .color(c.text),
+            ui::caption(t, detail),
+        ];
+        // Journal en cours : pastille, chemin du fichier au survol.
+        if let Some(path) = &tab.log {
+            let pill = ui::pill(
+                t,
+                iced::widget::text(t!("log-pill"))
+                    .size(t.text.xs)
+                    .color(c.warning),
+                c.warning_tint,
+            );
+            let tip = container(
+                iced::widget::text(path.display().to_string())
+                    .font(crate::fonts::MONO)
+                    .size(t.text.sm)
                     .color(c.text),
-                ui::caption(t, detail),
-                iced::widget::Space::new().width(Length::Fill),
-                ui::link_button(t, t!("menu-open-sftp"), Some(sftp)),
-            ]
-            .spacing(t.spacing.x(1.25))
-            .align_y(Alignment::Center),
-        )
-        .height(t.layout.session_header_height)
-        .width(Length::Fill)
-        .padding([0.0, t.layout.terminal_padding])
-        .align_y(Alignment::Center)
-        .style(move |_| container::Style {
-            background: Some(iced::Background::Color(c.terminal)),
-            border: iced::Border {
-                color: c.border,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
+            )
+            .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(c.surface_2, Some(c.border_strong)));
+            header = header.push(iced::widget::tooltip(
+                pill,
+                tip,
+                iced::widget::tooltip::Position::Bottom,
+            ));
+        }
+        let header = header
+            .push(iced::widget::Space::new().width(Length::Fill))
+            .push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
+        container(header.spacing(t.spacing.x(1.25)).align_y(Alignment::Center))
+            .height(t.layout.session_header_height)
+            .width(Length::Fill)
+            .padding([0.0, t.layout.terminal_padding])
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(c.terminal)),
+                border: iced::Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// Onglet SFTP, avec un bandeau « Reconnecter » si la connexion a échoué.

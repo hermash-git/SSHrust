@@ -28,6 +28,9 @@ pub struct Connection {
     pub auth: HostAuth,
     /// Rebonds à traverser, du premier (joint en direct) au dernier ; vide = direct.
     pub jumps: Vec<Hop>,
+    /// Journal de session (terminal seulement), choisi à l'ouverture de l'onglet : une
+    /// reconnexion continue le même fichier.
+    pub log: Option<Box<crate::session_log::LogSpec>>,
 }
 
 /// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
@@ -123,6 +126,8 @@ pub enum SessionEvent {
     /// Session ouverte : canal d'ordres et algorithmes négociés (barre d'état).
     Ready(UnboundedSender<Command>, Option<sshrust_core::Algorithms>),
     Output(Vec<u8>),
+    /// Journal ouvert (chemin du fichier) ou impossible à ouvrir (la session continue).
+    Log(Result<std::path::PathBuf, String>),
     /// Fin de session : code de sortie éventuel et raison (fin normale ou coupure).
     Closed(Option<u32>, CloseReason),
     /// Échec ; `retryable` : problème passager (réseau), reconnexion automatique possible.
@@ -235,11 +240,30 @@ async fn run(
     let _ = output
         .send((id, SessionEvent::Ready(commands, algorithms)))
         .await;
+    let log = match &connection.log {
+        Some(spec) => match crate::session_log::SessionLog::start(spec) {
+            Ok(log) => {
+                let _ = output
+                    .send((id, SessionEvent::Log(Ok(spec.path.clone()))))
+                    .await;
+                Some(log)
+            }
+            Err(error) => {
+                let why = format!("{} : {error}", spec.path.display());
+                let _ = output.send((id, SessionEvent::Log(Err(why)))).await;
+                None
+            }
+        },
+        None => None,
+    };
 
     loop {
         tokio::select! {
             event = shell.next_event() => match event {
                 Some(ShellEvent::Output(bytes)) => {
+                    if let Some(log) = &log {
+                        log.write(&bytes);
+                    }
                     let _ = output.send((id, SessionEvent::Output(bytes))).await;
                 }
                 Some(ShellEvent::Closed { exit_status, reason }) => {
@@ -257,6 +281,7 @@ async fn run(
                     // Fermeture demandée : déconnexion SSH propre, PUIS accusé de réception
                     // (l'application garde l'abonnement vivant jusque-là).
                     let _ = session.disconnect().await;
+                    close_log(log).await;
                     let _ = output
                         .send((id, SessionEvent::Closed(None, CloseReason::Exited)))
                         .await;
@@ -265,8 +290,17 @@ async fn run(
             },
         }
     }
+    close_log(log).await;
     let _ = session.disconnect().await;
     Ok(())
+}
+
+/// Termine le journal (ligne en cours écrite, fichier sur le disque) hors de la tâche
+/// asynchrone.
+async fn close_log(log: Option<crate::session_log::SessionLog>) {
+    if let Some(log) = log {
+        let _ = tokio::task::spawn_blocking(move || log.close()).await;
+    }
 }
 
 #[cfg(test)]
@@ -319,6 +353,7 @@ mod tests {
                 target: docker_target(jump_fp),
                 auth: HostAuth::Password,
             }],
+            log: None,
         };
         let secrets = || {
             SecretSlot::with_jumps(

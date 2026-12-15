@@ -28,6 +28,7 @@ pub enum FormSection {
     HostKey,
     Highlighting,
     Buttons,
+    Logging,
 }
 
 /// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
@@ -73,6 +74,8 @@ pub enum FormMessage {
     Highlight(RuleEdit),
     /// Barre de boutons de l'hôte.
     Buttons(ButtonEdit),
+    /// Journal de session pour cet hôte.
+    Log(bool),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -133,6 +136,10 @@ pub struct HostForm {
     /// Barre de boutons (identifiants de snippets) et snippets proposés, remplis par l'app.
     pub buttons: Vec<u64>,
     pub snippet_choices: Vec<SnippetChoice>,
+    /// Journal de session pour cet hôte.
+    pub log: bool,
+    /// Réglage global « toutes les sessions » (affichage seulement), rempli par l'app.
+    pub log_all: bool,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -162,6 +169,8 @@ impl HostForm {
             highlight_draft: RuleDraft::default(),
             buttons: Vec::new(),
             snippet_choices: Vec::new(),
+            log: false,
+            log_all: false,
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -196,6 +205,8 @@ impl HostForm {
             highlight_draft: RuleDraft::default(),
             buttons: host.buttons.clone(),
             snippet_choices: Vec::new(),
+            log: host.log,
+            log_all: false,
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -283,6 +294,7 @@ impl HostForm {
             import_jump: None,
             highlights: self.highlights.clone(),
             buttons: self.buttons.clone(),
+            log: self.log,
         })
     }
 
@@ -382,6 +394,7 @@ impl HostForm {
             }
             // Comme le surlignage : enregistré avec l'hôte.
             FormMessage::Buttons(edit) => edit.apply(&mut self.buttons),
+            FormMessage::Log(on) => self.log = on,
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -503,6 +516,13 @@ impl HostForm {
                     self.section == FormSection::Buttons,
                     FormMessage::Section(FormSection::Buttons),
                 ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-logging"),
+                    None,
+                    self.section == FormSection::Logging,
+                    FormMessage::Section(FormSection::Logging),
+                ),
             ]
             .spacing(t.spacing.x(0.5)),
         )
@@ -554,6 +574,34 @@ impl HostForm {
                     &self.snippet_choices,
                     FormMessage::Buttons
                 ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Logging => column![
+                column![
+                    text(t!("form-section-logging"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(t, t!("form-logging-hint")),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                row![
+                    ui::switch(t, self.log, FormMessage::Log),
+                    text(t!("form-logging-switch"))
+                        .size(t.text.base)
+                        .color(c.text),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+                ui::caption(
+                    t,
+                    if self.log_all {
+                        t!("form-logging-all")
+                    } else {
+                        t!("form-logging-where")
+                    }
+                ),
+                ui::warning_box(t, t!("log-warning")),
             ]
             .spacing(t.spacing.x(2.0))
             .into(),

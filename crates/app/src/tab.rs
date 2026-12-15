@@ -83,6 +83,8 @@ pub struct Tab {
     last_refresh: Instant,
     /// Barre de recherche ouverte (Ctrl+Maj+F) : texte cherché et compteur.
     pub search: Option<SearchBar>,
+    /// Fichier du journal de session, une fois ouvert.
+    pub log: Option<std::path::PathBuf>,
 }
 
 /// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
@@ -114,6 +116,7 @@ impl Tab {
             state: TabState::Connecting,
             commands: None,
             algorithms: None,
+            log: None,
             retry: None,
             attempts: 0,
             reconnecting: false,
@@ -237,6 +240,11 @@ impl Tab {
                     self.send(Command::Write(replies));
                 }
                 self.output_refresh();
+            }
+            SessionEvent::Log(Ok(path)) => self.log = Some(path),
+            SessionEvent::Log(Err(why)) => {
+                self.log = None;
+                self.notice(&t!("log-failed", error = why.as_str()));
             }
             SessionEvent::Closed(code, reason) => {
                 self.commands = None;
@@ -523,6 +531,7 @@ pub(crate) mod tests {
             },
             auth: HostAuth::Password,
             jumps: Vec::new(),
+            log: None,
         };
         let palette = Palette {
             foreground: Default::default(),

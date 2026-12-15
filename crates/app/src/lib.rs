@@ -16,6 +16,7 @@ pub mod locking;
 pub mod nav;
 pub mod palette;
 pub mod session;
+pub mod session_log;
 pub mod settings;
 pub mod settings_view;
 pub mod sftp_session;

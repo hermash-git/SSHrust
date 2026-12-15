@@ -237,6 +237,7 @@ mod tests {
             import_jump: None,
             highlights: Vec::new(),
             buttons,
+            log: false,
         }
     }
 

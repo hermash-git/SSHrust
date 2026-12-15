@@ -82,9 +82,20 @@ pub struct Settings {
     /// Préréglages de surlignage activés (aucun par défaut : beaucoup d'utilisateurs ne
     /// gèrent pas d'équipements réseau).
     pub highlight_presets: Vec<Preset>,
-    /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
     /// Barre de boutons sous le terminal (masquable : Ctrl+Maj+B).
     pub show_button_bar: bool,
+    /// Journaliser toutes les sessions terminal (sinon : seulement les hôtes qui le demandent).
+    pub log_all: bool,
+    /// Dossier des journaux (absent = `Documents/SSHRUST/logs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_dir: Option<PathBuf>,
+    /// Modèle de nom (`{host}`, `{user}`, `{date}`, `{time}`).
+    pub log_name: String,
+    /// Horodatage au début de chaque ligne.
+    pub log_timestamps: bool,
+    /// Taille d’un fichier avant de passer au suivant (Mo, une des `SIZE_CHOICES_MB`).
+    pub log_max_mb: u32,
+    /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
     #[serde(rename = "highlight")]
     pub highlights: Vec<HighlightRule>,
 }
@@ -102,6 +113,11 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: 0,
             show_button_bar: true,
+            log_all: false,
+            log_dir: None,
+            log_name: crate::session_log::DEFAULT_TEMPLATE.into(),
+            log_timestamps: false,
+            log_max_mb: crate::session_log::DEFAULT_SIZE_MB,
             highlight_presets: Vec::new(),
             highlights: Vec::new(),
         }
@@ -134,6 +150,12 @@ impl Settings {
         }
         self.highlight_presets = presets;
         self.highlights.truncate(crate::highlights::MAX_RULES);
+        if !crate::session_log::SIZE_CHOICES_MB.contains(&self.log_max_mb) {
+            self.log_max_mb = crate::session_log::DEFAULT_SIZE_MB;
+        }
+        if self.log_name.trim().is_empty() {
+            self.log_name = crate::session_log::DEFAULT_TEMPLATE.into();
+        }
         if self.terminal_font.trim().is_empty() {
             self.terminal_font = DEFAULT_FONT.into();
         }
@@ -203,6 +225,11 @@ mod tests {
             check_updates: false,
             last_update_check: 1_765_600_000,
             show_button_bar: false,
+            log_all: true,
+            log_dir: Some(PathBuf::from("/tmp/journaux")),
+            log_name: "{user}@{host}.log".into(),
+            log_timestamps: true,
+            log_max_mb: 100,
             highlight_presets: vec![Preset::Interface, Preset::Negative],
             highlights: vec![HighlightRule {
                 pattern: r"\bcore\d+".into(),
@@ -239,6 +266,9 @@ mod tests {
         assert!(partial.highlight_presets.is_empty() && partial.highlights.is_empty());
         // Fichier d'avant l'étape 19 : barre de boutons affichée.
         assert!(partial.show_button_bar);
+        // Fichier d'avant l'étape 20 : aucun journal.
+        assert!(!partial.log_all && partial.log_dir.is_none());
+        assert_eq!(partial.log_max_mb, 50);
     }
 
     #[test]

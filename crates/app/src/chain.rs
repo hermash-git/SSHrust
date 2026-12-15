@@ -111,6 +111,7 @@ impl App {
                 target: last.target,
                 auth: last.auth,
                 jumps: hops,
+                log: None,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -154,6 +155,7 @@ impl App {
                         target,
                         auth: host.auth.clone(),
                         jumps,
+                        log: None,
                     },
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
@@ -168,6 +170,7 @@ impl App {
                     target,
                     auth: host.auth.clone(),
                     jumps: Vec::new(),
+                    log: None,
                 },
                 SecretSlot::new(secret),
             ),
@@ -273,6 +276,7 @@ mod tests {
                 import_jump: None,
                 highlights: Vec::new(),
                 buttons: Vec::new(),
+                log: false,
             });
         }
         app.store = Ok(store);

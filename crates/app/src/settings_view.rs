@@ -24,6 +24,7 @@ pub enum Section {
     Appearance,
     Terminal,
     Highlighting,
+    Logging,
     Security,
     Updates,
 }
@@ -48,6 +49,14 @@ pub enum SettingsMsg {
     MasterConfirm(String),
     ChangeMaster,
     ButtonBar(bool),
+    LogAll(bool),
+    LogTimestamps(bool),
+    LogMaxMb(u32),
+    LogName(String),
+    LogBrowse,
+    LogBrowsed(Option<std::path::PathBuf>),
+    /// Retour au dossier par défaut.
+    LogDefaultDir,
     Preset(Preset, bool),
     Rule(RuleEdit),
 }
@@ -197,6 +206,47 @@ impl App {
                 }
             }
             SettingsMsg::ChangeMaster => return self.change_master(),
+            SettingsMsg::LogAll(on) => {
+                self.settings.log_all = on;
+                self.save_settings();
+            }
+            SettingsMsg::LogTimestamps(on) => {
+                self.settings.log_timestamps = on;
+                self.save_settings();
+            }
+            SettingsMsg::LogMaxMb(mb) => {
+                self.settings.log_max_mb = mb;
+                self.save_settings();
+            }
+            SettingsMsg::LogName(name) => {
+                // Champ vide gardé pendant la saisie ; le modèle par défaut s'applique alors.
+                self.settings.log_name = name;
+                self.save_settings();
+            }
+            SettingsMsg::LogBrowse => {
+                let start = self.log_dir();
+                let title = t!("settings-log-choose");
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(title)
+                            .set_directory(start)
+                            .pick_folder()
+                            .await
+                            .map(|dir| dir.path().to_owned())
+                    },
+                    |dir| Message::Settings(SettingsMsg::LogBrowsed(dir)),
+                );
+            }
+            SettingsMsg::LogBrowsed(Some(dir)) => {
+                self.settings.log_dir = Some(dir);
+                self.save_settings();
+            }
+            SettingsMsg::LogBrowsed(None) => {}
+            SettingsMsg::LogDefaultDir => {
+                self.settings.log_dir = None;
+                self.save_settings();
+            }
             SettingsMsg::ButtonBar(on) => {
                 if on != self.settings.show_button_bar {
                     self.toggle_button_bar();
@@ -274,6 +324,7 @@ impl App {
             item(t!("settings-section-appearance"), Section::Appearance),
             item(t!("settings-section-terminal"), Section::Terminal),
             item(t!("settings-section-highlighting"), Section::Highlighting),
+            item(t!("settings-section-logging"), Section::Logging),
             item(t!("settings-section-security"), Section::Security),
             item(t!("settings-section-updates"), Section::Updates),
         ]
@@ -284,6 +335,7 @@ impl App {
             Section::Appearance => self.appearance_section(),
             Section::Terminal => self.terminal_section(page),
             Section::Highlighting => self.highlighting_section(page),
+            Section::Logging => self.logging_section(),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
         };
@@ -777,6 +829,114 @@ impl App {
             master,
         ]
         .spacing(t.spacing.x(1.5))
+        .into()
+    }
+}
+
+impl App {
+    /// Dossier des journaux (réglé, ou celui par défaut).
+    pub(crate) fn log_dir(&self) -> std::path::PathBuf {
+        self.settings.log_dir.clone().unwrap_or_else(|| {
+            let home = self
+                .paths
+                .as_ref()
+                .map(|p| p.home.clone())
+                .unwrap_or_default();
+            crate::session_log::default_dir(&home)
+        })
+    }
+
+    /// Réglages › Journaux : activation globale, dossier, nom, horodatage, rotation.
+    fn logging_section(&self) -> Element<'_, Message> {
+        use crate::session_log::{SIZE_CHOICES_MB, VARIABLES, file_name};
+        let t = &self.theme;
+        let c = t.colors;
+        let s = &self.settings;
+        let switch_row = |on: bool, label: String, msg: fn(bool) -> SettingsMsg| {
+            row![
+                ui::switch(t, on, move |on| Message::Settings(msg(on))),
+                text(label).size(t.text.base).color(c.text),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center)
+        };
+        let folder = column![
+            self.label(t!("settings-log-folder")),
+            row![
+                container(
+                    text(self.log_dir().display().to_string())
+                        .font(fonts::MONO)
+                        .size(t.text.md)
+                        .color(c.text),
+                )
+                .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+                .width(Length::Fill)
+                .style(move |_| ui::surface(c.background, Some(c.border))),
+                ui::secondary_button(
+                    t,
+                    t!("settings-log-choose"),
+                    Some(Message::Settings(SettingsMsg::LogBrowse))
+                ),
+                ui::ghost_button(
+                    t,
+                    t!("settings-log-default"),
+                    s.log_dir
+                        .is_some()
+                        .then_some(Message::Settings(SettingsMsg::LogDefaultDir)),
+                ),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let example = file_name(&s.log_name, "web-01", "deploy", &jiff::ZonedDateTime::now());
+        let name = column![
+            self.label(t!("settings-log-name")),
+            ui::text_field(
+                t,
+                crate::session_log::DEFAULT_TEMPLATE,
+                &s.log_name,
+                false,
+                |v| { Message::Settings(SettingsMsg::LogName(v)) }
+            ),
+            ui::caption(
+                t,
+                t!(
+                    "settings-log-name-hint",
+                    variables = VARIABLES.join(" "),
+                    example = example
+                )
+            ),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let sizes: Vec<(u32, String)> = SIZE_CHOICES_MB
+            .iter()
+            .map(|&mb| (mb, t!("settings-log-size", size = mb)))
+            .collect();
+        let size = column![
+            self.label(t!("settings-log-rotation")),
+            container(ui::segmented(t, &sizes, s.log_max_mb, |mb| {
+                Message::Settings(SettingsMsg::LogMaxMb(mb))
+            }))
+            .width(360),
+            ui::caption(t, t!("settings-log-rotation-hint")),
+        ]
+        .spacing(t.spacing.x(1.0));
+        column![
+            self.heading(t!("settings-section-logging"), t!("settings-log-hint")),
+            ui::warning_box(t, t!("log-warning")),
+            switch_row(s.log_all, t!("settings-log-all"), SettingsMsg::LogAll),
+            ui::caption(t, t!("settings-log-per-host")),
+            folder,
+            name,
+            switch_row(
+                s.log_timestamps,
+                t!("settings-log-timestamps"),
+                SettingsMsg::LogTimestamps
+            ),
+            size,
+        ]
+        .spacing(t.spacing.x(2.5))
         .into()
     }
 }

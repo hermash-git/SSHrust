@@ -59,6 +59,9 @@ pub struct Host {
     /// pas de copie : modifier un snippet met ses boutons à jour). Au plus [`MAX_BUTTONS`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<u64>,
+    /// Journal de session pour cet hôte (en plus du réglage global « toutes les sessions »).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log: bool,
 }
 
 fn default_port() -> u16 {
@@ -530,6 +533,7 @@ pub fn import_ssh_config(
             import_jump: params.proxy_jump.as_ref().map(|jumps| jumps.join(",")),
             highlights: Vec::new(),
             buttons: Vec::new(),
+            log: false,
             name: alias,
         });
     }
@@ -579,6 +583,7 @@ pub(crate) mod tests {
             jump: None,
             highlights: Vec::new(),
             buttons: Vec::new(),
+            log: false,
             import_jump: None,
         }
     }

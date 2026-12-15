@@ -920,6 +920,7 @@ mod tests {
             },
             auth: HostAuth::Password,
             jumps: Vec::new(),
+            log: None,
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }

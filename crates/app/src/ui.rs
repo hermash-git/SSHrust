@@ -703,6 +703,25 @@ pub fn logo<'a, M: 'a>(t: &Theme, size: f32, with_name: bool) -> Element<'a, M> 
     .into()
 }
 
+/// Encadré d'avertissement (fond teinte d'alerte, bordure d'alerte).
+pub fn warning_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.warning_tint)),
+            border: Border {
+                color: c.warning,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

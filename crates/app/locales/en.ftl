@@ -670,3 +670,27 @@ hl-error-too-many = At most { $max } rules.
 
 status-post-quantum = Post-quantum
 status-not-post-quantum = Not post-quantum
+
+log-full-screen = [full-screen application (vim, htop…): not logged]
+log-lost = [{ $count } bytes lost: the disk could not keep up]
+log-failed = Cannot write the session log: { $error }
+log-pill = Log
+log-warning = The log holds, in clear text, everything the server displays, including any secret shown (password, key, token). On Linux and macOS only you can read the files (0600); they are not encrypted.
+form-section-logging = Session log
+form-logging-hint = Writes the output of this host’s terminal sessions to a text file, without colours. Applies from the next connection.
+form-logging-switch = Log this host’s sessions
+form-logging-all = Every session is already logged (Settings › Session logs).
+form-logging-where = Folder, file names and rotation: Settings › Session logs.
+settings-section-logging = Session logs
+settings-log-hint = Output of terminal sessions as plain text, without ANSI sequences; full-screen applications are not logged. Applies from the next connection.
+settings-log-all = Log every session
+settings-log-per-host = Otherwise only the sessions of hosts that ask for it (host form › Session log) are logged.
+settings-log-folder = Folder
+settings-log-choose = Choose…
+settings-log-default = Default
+settings-log-name = File names
+settings-log-name-hint = Variables: { $variables }. Example: { $example }
+settings-log-timestamps = Timestamp each line
+settings-log-rotation = New file after
+settings-log-size = { $size } MB
+settings-log-rotation-hint = Output then goes to name.2.log, name.3.log… No file is ever deleted.

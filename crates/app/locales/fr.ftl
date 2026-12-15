@@ -681,3 +681,29 @@ hl-error-too-many = { $max } règles au plus.
 
 status-post-quantum = Post-quantique
 status-not-post-quantum = Non post-quantique
+
+## Journal de session (Réglages › Journaux, formulaire d’hôte, en-tête de session)
+
+log-full-screen = [application plein écran (vim, htop…) : non journalisée]
+log-lost = [{ $count } octets perdus : le disque ne suivait pas]
+log-failed = Journal impossible : { $error }
+log-pill = Journal
+log-warning = Le journal contient en clair tout ce que le serveur affiche, y compris d’éventuels secrets (mot de passe affiché, clé, jeton). Sous Linux et macOS, les fichiers ne sont lisibles que par toi (0600) ; ils ne sont pas chiffrés.
+form-section-logging = Journal
+form-logging-hint = Écrit la sortie des sessions terminal de cet hôte dans un fichier texte, sans couleurs. Appliqué à la prochaine connexion.
+form-logging-switch = Journaliser les sessions de cet hôte
+form-logging-all = Toutes les sessions sont déjà journalisées (Réglages › Journaux).
+form-logging-where = Dossier, nom des fichiers et rotation : Réglages › Journaux.
+settings-section-logging = Journaux
+settings-log-hint = Sortie des sessions terminal en texte brut, sans séquences ANSI ; les applications plein écran ne sont pas journalisées. Appliqué à la prochaine connexion.
+settings-log-all = Journaliser toutes les sessions
+settings-log-per-host = Sinon, seules les sessions des hôtes qui le demandent (formulaire d’hôte › Journal) sont journalisées.
+settings-log-folder = Dossier
+settings-log-choose = Choisir…
+settings-log-default = Par défaut
+settings-log-name = Nom des fichiers
+settings-log-name-hint = Variables : { $variables }. Exemple : { $example }
+settings-log-timestamps = Horodater chaque ligne
+settings-log-rotation = Nouveau fichier après
+settings-log-size = { $size } Mo
+settings-log-rotation-hint = La suite va dans nom.2.log, nom.3.log… Aucun fichier n’est jamais supprimé.

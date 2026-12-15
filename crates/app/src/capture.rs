@@ -24,7 +24,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 18] = [
+pub const SCENES: [&str; 19] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -43,6 +43,7 @@ pub const SCENES: [&str; 18] = [
     "16-surlignage",
     "17-reglages-surlignage",
     "18-barre-boutons",
+    "19-reglages-journaux",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -92,6 +93,7 @@ fn demo_host(
         import_jump: None,
         highlights: Vec::new(),
         buttons: Vec::new(),
+        log: false,
     }
 }
 
@@ -232,6 +234,7 @@ impl App {
             },
             auth: HostAuth::Agent,
             jumps: Vec::new(),
+            log: None,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -610,6 +613,19 @@ impl App {
                     page.section = Section::Highlighting;
                     page.rule_draft.pattern = "Vlan".into();
                     page.rule_draft.color = sshrust_core::HighlightColor::Blue;
+                }
+            }
+            "19-reglages-journaux" => {
+                // Chemin fictif : jamais celui de la machine qui fait les captures.
+                self.settings.log_all = true;
+                self.settings.log_timestamps = true;
+                self.settings.log_dir = Some(std::path::PathBuf::from(tr(
+                    "/home/demo/Documents/SSHRUST/journaux",
+                    "/home/demo/Documents/SSHRUST/logs",
+                )));
+                let _ = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = Section::Logging;
                 }
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
