@@ -12,6 +12,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Keyword highlighting** (Settings › Highlighting, and a Highlighting section in the host form): network presets, off by default (warnings, negative and positive states, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regular expression, theme colour) for all sessions or for one host. Host rules come first, then personal rules, then presets. Only the display changes, never the bytes received from the server.
 
+- **Button bar**: a row of buttons below the terminal, one per snippet chosen for the host (Buttons section of the host form, at most 20). One click sends the command to the displayed session only. Each host has its own bar; deleting a snippet removes it from the bars. Hidden with Ctrl+Shift+B, the command palette or Settings › Terminal.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

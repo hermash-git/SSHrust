@@ -12,6 +12,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Surlignage de mots-clés** (Réglages › Surlignage, et section Surlignage du formulaire d’hôte) : préréglages réseau, désactivés par défaut (avertissements, états négatifs et positifs, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème) pour toutes les sessions ou pour un hôte. Les règles de l’hôte passent d’abord, puis les règles personnelles, puis les préréglages. Seul l’affichage change, jamais les octets reçus du serveur.
 
+- **Barre de boutons** : une rangée de boutons sous le terminal, un par snippet choisi pour l’hôte (section Boutons du formulaire d’hôte, 20 au plus). Un clic envoie la commande dans la session affichée seulement. Chaque hôte a sa barre ; supprimer un snippet le retire des barres. Masquable par Ctrl+Maj+B, la palette de commandes ou Réglages › Terminal.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté
