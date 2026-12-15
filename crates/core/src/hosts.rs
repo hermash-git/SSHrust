@@ -15,8 +15,13 @@ pub const FORMAT_VERSION: u32 = 1;
 #[serde(tag = "method", rename_all = "kebab-case")]
 pub enum HostAuth {
     Password,
-    Key { path: PathBuf },
+    Key {
+        path: PathBuf,
+    },
     Agent,
+    /// Méthode du dossier le plus proche qui en définit une (mot de passe sinon). N'apparaît
+    /// que dans l'hôte enregistré : [`HostStore::get`] renvoie toujours la méthode résolue.
+    Inherit,
 }
 
 /// Un hôte enregistré.
@@ -27,8 +32,12 @@ pub struct Host {
     pub address: String,
     #[serde(default = "default_port")]
     pub port: u16,
+    /// Vide = utilisateur hérité du dossier (voir [`Folder`]).
+    #[serde(default)]
     pub user: String,
     pub auth: HostAuth,
+    /// Dossier : chemin « Client/Site/Équipement » (voir [`normalize_folder`]). Un ancien
+    /// groupe à un niveau est un dossier de premier niveau.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -62,6 +71,79 @@ pub struct Host {
     /// Journal de session pour cet hôte (en plus du réglage global « toutes les sessions »).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub log: bool,
+    /// Couleur de repère (onglet, carte), par exemple rouge pour la production.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<HighlightColor>,
+}
+
+/// Réglages d'un dossier, hérités par ses hôtes et ses sous-dossiers (`[[folder]]`). Un
+/// champ vide n'impose rien : la valeur vient du dossier parent. Aucun secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    /// Chemin normalisé (voir [`normalize_folder`]).
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<HostAuth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jump: Option<u64>,
+    /// Journal pour tous les hôtes du dossier.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<HighlightColor>,
+    /// Barre de boutons des hôtes qui n'en ont pas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<u64>,
+    /// Règles de surlignage, après celles de l'hôte et avant les règles globales.
+    #[serde(default, rename = "highlight", skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<HighlightRule>,
+}
+
+impl Folder {
+    /// Aucun réglage : l'entrée n'a pas besoin d'être enregistrée.
+    pub fn is_empty(&self) -> bool {
+        *self
+            == Self {
+                path: self.path.clone(),
+                ..Self::default()
+            }
+    }
+}
+
+/// Dossier des hôtes importés de `~/.ssh/config`.
+pub const IMPORT_FOLDER: &str = "SSH config";
+
+/// Ancien nom de ce dossier (avant l'étape 22), qui serait lu comme trois niveaux.
+const LEGACY_IMPORT_GROUP: &str = "~/.ssh/config";
+
+/// Séparateur des niveaux d'un chemin de dossier.
+pub const FOLDER_SEPARATOR: char = '/';
+
+/// « Client / Site/ » → `Some("Client/Site")` (niveaux sans espaces autour, niveaux vides
+/// retirés) ; `None` si rien ne reste.
+pub fn normalize_folder(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path
+        .split(FOLDER_SEPARATOR)
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// « A/B/C » → `["A/B/C", "A/B", "A"]` : du dossier lui-même au premier niveau.
+pub fn folder_ancestors(path: &str) -> Vec<String> {
+    let Some(path) = normalize_folder(path) else {
+        return Vec::new();
+    };
+    let mut chain = vec![path.clone()];
+    let mut rest = path.as_str();
+    while let Some((parent, _)) = rest.rsplit_once(FOLDER_SEPARATOR) {
+        chain.push(parent.to_owned());
+        rest = parent;
+    }
+    chain
 }
 
 fn default_port() -> u16 {
@@ -222,14 +304,24 @@ struct HostFile {
     /// `[[snippet]]` : commandes enregistrées (sans lien avec un hôte).
     #[serde(default, rename = "snippet", skip_serializing_if = "Vec::is_empty")]
     snippets: Vec<Snippet>,
+    /// `[[folder]]` : réglages hérités par les hôtes des dossiers (étape 22).
+    #[serde(default, rename = "folder", skip_serializing_if = "Vec::is_empty")]
+    folders: Vec<Folder>,
 }
 
 /// Liste d'hôtes persistée dans un fichier TOML.
+///
+/// Deux vues des hôtes : `raw`, tels qu'enregistrés (valeurs propres, champs hérités vides),
+/// et `hosts`, résolus avec les réglages de leurs dossiers, recalculés après chaque
+/// changement. [`hosts`](Self::hosts) et [`get`](Self::get) donnent les hôtes résolus (ceux
+/// qu'on utilise pour se connecter) ; [`raw`](Self::raw) sert au formulaire d'édition.
 #[derive(Debug)]
 pub struct HostStore {
     path: PathBuf,
+    raw: Vec<Host>,
     hosts: Vec<Host>,
     snippets: Vec<Snippet>,
+    folders: Vec<Folder>,
 }
 
 impl HostStore {
@@ -240,11 +332,7 @@ impl HostStore {
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self {
-                    path,
-                    hosts: Vec::new(),
-                    snippets: Vec::new(),
-                });
+                return Ok(Self::empty(path));
             }
             Err(source) => return Err(StoreError::Io { path, source }),
         };
@@ -255,20 +343,42 @@ impl HostStore {
         if file.version != FORMAT_VERSION {
             return Err(StoreError::UnsupportedVersion(file.version));
         }
-        Ok(Self {
+        let mut raw = file.hosts;
+        for host in &mut raw {
+            if host.group.as_deref() == Some(LEGACY_IMPORT_GROUP) {
+                host.group = Some(IMPORT_FOLDER.into());
+            }
+        }
+        let mut store = Self {
             path,
-            hosts: file.hosts,
+            raw,
+            hosts: Vec::new(),
             snippets: file.snippets,
-        })
+            folders: file.folders,
+        };
+        store.resolve();
+        Ok(store)
+    }
+
+    fn empty(path: PathBuf) -> Self {
+        Self {
+            path,
+            raw: Vec::new(),
+            hosts: Vec::new(),
+            snippets: Vec::new(),
+            folders: Vec::new(),
+        }
     }
 
     /// Écrit le fichier de façon atomique : fichier temporaire puis renommage, pour qu'une
-    /// coupure n'en laisse jamais une version à moitié écrite.
+    /// coupure n'en laisse jamais une version à moitié écrite. Les hôtes sont écrits tels
+    /// qu'enregistrés (les valeurs héritées restent dans les dossiers).
     pub fn save(&self) -> Result<(), StoreError> {
         let text = toml::to_string_pretty(&HostFile {
             version: FORMAT_VERSION,
-            hosts: self.hosts.clone(),
+            hosts: self.raw.clone(),
             snippets: self.snippets.clone(),
+            folders: self.folders.clone(),
         })?;
         let io = |source| StoreError::Io {
             path: self.path.clone(),
@@ -289,31 +399,165 @@ impl HostStore {
         &self.path
     }
 
+    /// Hôtes résolus (réglages des dossiers appliqués).
     pub fn hosts(&self) -> &[Host] {
         &self.hosts
     }
 
+    /// Hôte résolu (réglages des dossiers appliqués) : celui qu'on utilise pour se connecter.
     pub fn get(&self, id: u64) -> Option<&Host> {
         self.hosts.iter().find(|h| h.id == id)
     }
 
+    /// Hôte tel qu'enregistré (valeurs propres seulement) : pour le modifier.
+    pub fn raw(&self, id: u64) -> Option<&Host> {
+        self.raw.iter().find(|h| h.id == id)
+    }
+
+    /// Modifie l'hôte enregistré (jamais une copie résolue, qui figerait les valeurs
+    /// héritées) ; renvoie `false` si l'hôte n'existe pas.
+    pub fn update(&mut self, id: u64, change: impl FnOnce(&mut Host)) -> bool {
+        let Some(host) = self.raw.iter_mut().find(|h| h.id == id) else {
+            return false;
+        };
+        change(host);
+        self.resolve();
+        true
+    }
+
+    pub fn folders(&self) -> &[Folder] {
+        &self.folders
+    }
+
+    pub fn folder(&self, path: &str) -> Option<&Folder> {
+        let path = normalize_folder(path)?;
+        self.folders.iter().find(|f| f.path == path)
+    }
+
+    /// Enregistre les réglages d'un dossier (chemin normalisé) ; des réglages vides retirent
+    /// l'entrée.
+    pub fn set_folder(&mut self, mut folder: Folder) {
+        let Some(path) = normalize_folder(&folder.path) else {
+            return;
+        };
+        folder.path = path;
+        if folder.auth == Some(HostAuth::Inherit) {
+            folder.auth = None;
+        }
+        self.folders.retain(|f| f.path != folder.path);
+        if !folder.is_empty() {
+            self.folders.push(folder);
+            self.folders.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+        self.resolve();
+    }
+
+    /// Valeurs que le dossier `path` transmet à ses hôtes : chaque champ vient du dossier le
+    /// plus proche qui le définit (surlignage : règles de tous les niveaux, du plus proche au
+    /// plus lointain ; journal : un seul niveau suffit). `path` = `None` : aucun dossier.
+    pub fn inherited(&self, path: Option<&str>) -> Folder {
+        let chain: Vec<&Folder> = path
+            .map(folder_ancestors)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|p| self.folders.iter().find(|f| &f.path == p))
+            .collect();
+        Folder {
+            path: path.and_then(normalize_folder).unwrap_or_default(),
+            user: chain.iter().find_map(|f| f.user.clone()),
+            auth: chain
+                .iter()
+                .find_map(|f| f.auth.clone().filter(|a| *a != HostAuth::Inherit)),
+            jump: chain.iter().find_map(|f| f.jump),
+            log: chain.iter().any(|f| f.log),
+            color: chain.iter().find_map(|f| f.color),
+            buttons: chain
+                .iter()
+                .find(|f| !f.buttons.is_empty())
+                .map(|f| f.buttons.clone())
+                .unwrap_or_default(),
+            highlights: chain
+                .iter()
+                .flat_map(|f| f.highlights.iter().cloned())
+                .collect(),
+        }
+    }
+
+    /// Hôte avec les valeurs héritées de ses dossiers : une valeur propre l'emporte toujours.
+    fn resolved(&self, raw: &Host) -> Host {
+        let from = self.inherited(raw.group.as_deref());
+        let mut host = raw.clone();
+        if host.user.is_empty() {
+            host.user = from.user.unwrap_or_default();
+        }
+        if host.auth == HostAuth::Inherit {
+            host.auth = from.auth.unwrap_or(HostAuth::Password);
+        }
+        // Un hôte n'est jamais son propre rebond (le rebond d'un dossier est souvent rangé
+        // dans ce même dossier).
+        if host.jump.is_none() {
+            host.jump = from.jump.filter(|&jump| jump != host.id);
+        }
+        if host.buttons.is_empty() {
+            host.buttons = from.buttons;
+        }
+        host.highlights.extend(from.highlights);
+        host.log |= from.log;
+        if host.color.is_none() {
+            host.color = from.color;
+        }
+        host
+    }
+
+    /// Recalcule les hôtes résolus (après tout changement d'hôte ou de dossier).
+    fn resolve(&mut self) {
+        self.hosts = self.raw.iter().map(|raw| self.resolved(raw)).collect();
+    }
+
+    /// Chemins de dossiers connus (ceux des hôtes, des réglages et tous leurs parents), triés.
+    pub fn folder_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self
+            .raw
+            .iter()
+            .filter_map(|h| h.group.as_deref())
+            .chain(self.folders.iter().map(|f| f.path.as_str()))
+            .flat_map(folder_ancestors)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Première chaîne de rebonds cassée parmi les hôtes (boucle créée par un rebond hérité,
+    /// par exemple), pour refuser un réglage de dossier qui la causerait.
+    pub fn first_jump_error(&self) -> Option<JumpError> {
+        self.hosts
+            .iter()
+            .find_map(|h| self.jump_chain(h.id).err())
+            .filter(|e| !matches!(e, JumpError::Missing { .. }))
+    }
+
     fn next_id(&self) -> u64 {
-        self.hosts.iter().map(|h| h.id).max().unwrap_or(0) + 1
+        self.raw.iter().map(|h| h.id).max().unwrap_or(0) + 1
     }
 
     /// Ajoute (si `host.id == 0` ou inconnu) ou remplace un hôte ; renvoie son identifiant.
+    /// `host` contient les valeurs PROPRES de l'hôte (formulaire, [`raw`](Self::raw)).
     pub fn upsert(&mut self, mut host: Host) -> u64 {
         if let Some(existing) = self
-            .hosts
+            .raw
             .iter_mut()
             .find(|h| h.id == host.id && host.id != 0)
         {
             *existing = host;
-            return existing.id;
+            let id = existing.id;
+            self.resolve();
+            return id;
         }
         host.id = self.next_id();
         let id = host.id;
-        self.hosts.push(host);
+        self.raw.push(host);
+        self.resolve();
         id
     }
 
@@ -345,23 +589,33 @@ impl HostStore {
     /// d’hôtes dont la barre a changé.
     pub fn remove_snippet(&mut self, id: u64) -> Option<(Snippet, usize)> {
         let index = self.snippets.iter().position(|s| s.id == id)?;
-        let mut hosts = 0;
-        for host in &mut self.hosts {
-            let before = host.buttons.len();
+        // Hôtes dont la barre affichée (propre ou héritée) contenait le snippet.
+        let hosts = self
+            .hosts
+            .iter()
+            .filter(|h| h.buttons.contains(&id))
+            .count();
+        for host in &mut self.raw {
             host.buttons.retain(|&b| b != id);
-            hosts += usize::from(host.buttons.len() != before);
         }
+        for folder in &mut self.folders {
+            folder.buttons.retain(|&b| b != id);
+        }
+        self.folders.retain(|f| !f.is_empty());
+        self.resolve();
         Some((self.snippets.remove(index), hosts))
     }
 
     pub fn remove(&mut self, id: u64) -> Option<Host> {
-        let index = self.hosts.iter().position(|h| h.id == id)?;
-        Some(self.hosts.remove(index))
+        let index = self.raw.iter().position(|h| h.id == id)?;
+        let host = self.raw.remove(index);
+        self.resolve();
+        Some(host)
     }
 
     /// Copie un hôte sous le nom « … (copie) » ; renvoie l'identifiant de la copie.
     pub fn duplicate(&mut self, id: u64) -> Option<u64> {
-        let mut copy = self.get(id)?.clone();
+        let mut copy = self.raw(id)?.clone();
         copy.id = 0;
         copy.name = format!("{} (copie)", copy.name);
         copy.last_connected = None;
@@ -370,9 +624,7 @@ impl HostStore {
 
     /// Note une connexion réussie.
     pub fn touch(&mut self, id: u64, now: u64) {
-        if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
-            host.last_connected = Some(now);
-        }
+        self.update(id, |host| host.last_connected = Some(now));
     }
 
     /// Ajoute les hôtes dont le nom n'existe pas encore. Leur `ProxyJump` devient un rebond
@@ -381,7 +633,7 @@ impl HostStore {
         let mut report = ImportReport::default();
         let mut pending = Vec::new();
         for host in hosts {
-            if !self.hosts.iter().any(|h| h.name == host.name) {
+            if !self.raw.iter().any(|h| h.name == host.name) {
                 let jump = host.import_jump.clone();
                 let id = self.upsert(Host {
                     id: 0,
@@ -396,12 +648,10 @@ impl HostStore {
             }
         }
         for (id, jump) in pending {
-            let found = self.hosts.iter().find(|h| h.name == jump).map(|h| h.id);
+            let found = self.raw.iter().find(|h| h.name == jump).map(|h| h.id);
             match found.filter(|&jump_id| !self.would_loop(id, jump_id)) {
                 Some(jump_id) => {
-                    if let Some(host) = self.hosts.iter_mut().find(|h| h.id == id) {
-                        host.jump = Some(jump_id);
-                    }
+                    self.update(id, |host| host.jump = Some(jump_id));
                 }
                 None => report
                     .unresolved_jumps
@@ -523,7 +773,7 @@ pub fn import_ssh_config(
                 .clone()
                 .unwrap_or_else(|| default_user.to_owned()),
             auth,
-            group: Some("~/.ssh/config".into()),
+            group: Some(IMPORT_FOLDER.into()),
             tags: Vec::new(),
             fingerprint: None,
             last_connected: None,
@@ -534,6 +784,7 @@ pub fn import_ssh_config(
             highlights: Vec::new(),
             buttons: Vec::new(),
             log: false,
+            color: None,
             name: alias,
         });
     }
@@ -585,6 +836,7 @@ pub(crate) mod tests {
             buttons: Vec::new(),
             log: false,
             import_jump: None,
+            color: None,
         }
     }
 
@@ -983,5 +1235,268 @@ pub(crate) mod tests {
         let target = h.target(policy.clone());
         assert_eq!((target.host.as_str(), target.port), ("127.0.0.1", 2222));
         assert_eq!(target.host_key, policy);
+    }
+
+    #[test]
+    fn folder_paths_are_normalized() {
+        assert_eq!(
+            normalize_folder(" Client / Site//Baie "),
+            Some("Client/Site/Baie".into())
+        );
+        assert_eq!(normalize_folder(" / "), None);
+        assert_eq!(
+            folder_ancestors("Client/Site/Baie"),
+            ["Client/Site/Baie", "Client/Site", "Client"]
+        );
+        assert!(folder_ancestors("").is_empty());
+    }
+
+    /// Un fichier d'avant l'étape 22 (groupes à un niveau, sans `[[folder]]`) s'ouvre tel
+    /// quel, et l'enregistrer n'y change rien (sauf l'ancien nom du dossier d'import).
+    #[test]
+    fn an_old_hosts_file_opens_and_is_saved_without_loss() {
+        let dir = temp_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hosts.toml");
+        let old = r#"version = 1
+
+[[hosts]]
+id = 1
+name = "web"
+address = "10.0.0.1"
+port = 22
+user = "deploy"
+group = "Prod"
+tags = ["api"]
+buttons = [1]
+log = true
+
+[hosts.auth]
+method = "key"
+path = "/home/u/.ssh/id_ed25519"
+
+[[hosts.tunnel]]
+name = "db"
+kind = "local"
+bind_address = "127.0.0.1"
+bind_port = 5433
+dest_host = "127.0.0.1"
+dest_port = 5432
+
+[[hosts.highlight]]
+pattern = "error"
+color = "red"
+
+[[hosts]]
+id = 2
+name = "imported"
+address = "10.0.0.2"
+user = "admin"
+group = "~/.ssh/config"
+
+[hosts.auth]
+method = "password"
+
+[[snippet]]
+id = 1
+name = "uptime"
+command = "uptime"
+"#;
+        std::fs::write(&path, old).unwrap();
+        let store = HostStore::load(&path).unwrap();
+        let web = store.get(1).unwrap();
+        assert_eq!(web, store.raw(1).unwrap(), "rien à hériter");
+        assert_eq!(web.user, "deploy");
+        assert_eq!(web.group.as_deref(), Some("Prod"));
+        assert_eq!(web.tunnels.len(), 1);
+        assert_eq!(web.highlights.len(), 1);
+        assert_eq!((web.buttons.as_slice(), web.log), (&[1][..], true));
+        assert_eq!(web.color, None);
+        assert_eq!(
+            store.get(2).unwrap().group.as_deref(),
+            Some(IMPORT_FOLDER),
+            "l'ancien nom serait lu comme trois dossiers"
+        );
+        assert_eq!(store.folder_paths(), ["Prod", IMPORT_FOLDER]);
+
+        store.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("[[folder]]"), "{saved}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.hosts(), store.hosts());
+        assert_eq!(reloaded.snippets(), store.snippets());
+    }
+
+    #[test]
+    fn hosts_inherit_from_their_folders_and_their_own_values_win() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let bastion = store.upsert(host("bastion"));
+        let mut sw = host("sw-01");
+        sw.user = String::new();
+        sw.auth = HostAuth::Inherit;
+        sw.group = Some("Client/Site".into());
+        sw.highlights = vec![rule("own")];
+        let sw = store.upsert(sw);
+        let mut core = host("core-01");
+        core.user = "admin".into();
+        core.auth = HostAuth::Agent;
+        core.group = Some("Client/Site".into());
+        core.color = Some(HighlightColor::Green);
+        core.buttons = vec![9];
+        let core = store.upsert(core);
+
+        store.set_folder(Folder {
+            path: "Client".into(),
+            user: Some("netops".into()),
+            auth: Some(HostAuth::Key {
+                path: "/k/client".into(),
+            }),
+            jump: Some(bastion),
+            color: Some(HighlightColor::Red),
+            buttons: vec![1, 2],
+            highlights: vec![rule("client")],
+            ..Folder::default()
+        });
+        store.set_folder(Folder {
+            path: " Client / Site ".into(),
+            user: Some("site-user".into()),
+            log: true,
+            highlights: vec![rule("site")],
+            ..Folder::default()
+        });
+
+        // Le dossier le plus proche l'emporte, puis ses parents.
+        let h = store.get(sw).unwrap();
+        assert_eq!(h.user, "site-user");
+        assert_eq!(
+            h.auth,
+            HostAuth::Key {
+                path: "/k/client".into()
+            }
+        );
+        assert_eq!(h.jump, Some(bastion));
+        assert_eq!(h.color, Some(HighlightColor::Red));
+        assert_eq!(h.buttons, [1, 2]);
+        assert!(h.log);
+        let patterns: Vec<_> = h.highlights.iter().map(|r| r.pattern.as_str()).collect();
+        assert_eq!(
+            patterns,
+            ["own", "site", "client"],
+            "hôte, puis du plus proche au plus loin"
+        );
+        assert_eq!(
+            store.jump_chain(sw).unwrap()[0].name,
+            "bastion",
+            "le rebond hérité sert à se connecter"
+        );
+
+        // Valeurs propres de l'hôte : elles l'emportent.
+        let h = store.get(core).unwrap();
+        assert_eq!((h.user.as_str(), &h.auth), ("admin", &HostAuth::Agent));
+        assert_eq!(h.color, Some(HighlightColor::Green));
+        assert_eq!(h.buttons, [9]);
+
+        // L'hôte enregistré garde ses champs vides : l'héritage suit les dossiers.
+        let raw = store.raw(sw).unwrap();
+        assert_eq!((raw.user.as_str(), &raw.auth), ("", &HostAuth::Inherit));
+        store.set_folder(Folder {
+            path: "Client/Site".into(),
+            ..Folder::default()
+        });
+        assert_eq!(store.get(sw).unwrap().user, "netops");
+        assert_eq!(
+            store.folders().len(),
+            1,
+            "des réglages vides retirent l'entrée"
+        );
+
+        // Enregistré puis relu : mêmes hôtes résolus.
+        store.save().unwrap();
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.hosts(), store.hosts());
+        assert_eq!(reloaded.raw(sw), store.raw(sw));
+
+        // Sans aucun dossier, une méthode « héritée » donne le mot de passe.
+        store.update(sw, |h| h.group = None);
+        assert_eq!(store.get(sw).unwrap().auth, HostAuth::Password);
+    }
+
+    #[test]
+    fn an_inherited_jump_never_points_to_itself_and_loops_are_found() {
+        let mut store = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        let mut a = host("a");
+        a.group = Some("Prod".into());
+        let a = store.upsert(a);
+        let mut b = host("b");
+        b.group = Some("Prod".into());
+        let b = store.upsert(b);
+        store.set_folder(Folder {
+            path: "Prod".into(),
+            jump: Some(a),
+            ..Folder::default()
+        });
+        assert_eq!(
+            store.get(a).unwrap().jump,
+            None,
+            "a est le rebond du dossier"
+        );
+        assert_eq!(store.get(b).unwrap().jump, Some(a));
+        assert_eq!(store.first_jump_error(), None);
+
+        // a passe par b, qui hérite de a : boucle détectée.
+        store.update(a, |h| h.jump = Some(b));
+        assert!(matches!(
+            store.first_jump_error(),
+            Some(JumpError::Loop { .. })
+        ));
+    }
+
+    #[test]
+    fn a_deleted_snippet_leaves_folder_bars_too() {
+        let mut store = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        let s1 = store.upsert_snippet(Snippet {
+            id: 0,
+            name: "a".into(),
+            command: "a".into(),
+            run: true,
+        });
+        let mut h = host("h");
+        h.group = Some("F".into());
+        let h = store.upsert(h);
+        store.set_folder(Folder {
+            path: "F".into(),
+            buttons: vec![s1],
+            ..Folder::default()
+        });
+        assert_eq!(store.get(h).unwrap().buttons, [s1]);
+        assert_eq!(store.remove_snippet(s1).map(|(_, n)| n), Some(1));
+        assert!(store.get(h).unwrap().buttons.is_empty());
+        assert!(store.folders().is_empty());
+    }
+
+    #[test]
+    fn duplicating_a_host_keeps_inheritance() {
+        let mut store = HostStore::load(temp_dir().join("hosts.toml")).unwrap();
+        let mut h = host("h");
+        h.user = String::new();
+        h.group = Some("F".into());
+        let h = store.upsert(h);
+        store.set_folder(Folder {
+            path: "F".into(),
+            user: Some("u".into()),
+            ..Folder::default()
+        });
+        let copy = store.duplicate(h).unwrap();
+        assert_eq!(store.raw(copy).unwrap().user, "", "la copie hérite encore");
+        assert_eq!(store.get(copy).unwrap().user, "u");
+    }
+
+    fn rule(pattern: &str) -> HighlightRule {
+        HighlightRule {
+            pattern: pattern.into(),
+            regex: false,
+            color: HighlightColor::Red,
+        }
     }
 }

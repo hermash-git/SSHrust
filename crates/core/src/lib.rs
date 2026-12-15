@@ -12,8 +12,9 @@ pub use error::{
     AgentProblem, AuthMethod, ChannelRequest, Error, Refusal, Result, SftpProblem, TunnelProblem,
 };
 pub use hosts::{
-    HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport, JumpError,
-    MAX_BUTTONS, Snippet, StoreError, import_ssh_config,
+    Folder, HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport,
+    JumpError, MAX_BUTTONS, Snippet, StoreError, folder_ancestors, import_ssh_config,
+    normalize_folder,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;
