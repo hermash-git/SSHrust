@@ -47,6 +47,7 @@ pub enum SettingsMsg {
     MasterNew(String),
     MasterConfirm(String),
     ChangeMaster,
+    ButtonBar(bool),
     Preset(Preset, bool),
     Rule(RuleEdit),
 }
@@ -66,7 +67,7 @@ pub struct SettingsPage {
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
-fn shortcuts() -> [(String, String); 6] {
+fn shortcuts() -> [(String, String); 7] {
     let shift = t!("key-shift");
     [
         (t!("shortcut-new-tab"), format!("Ctrl {shift} T")),
@@ -75,6 +76,7 @@ fn shortcuts() -> [(String, String); 6] {
         (t!("shortcut-copy"), format!("Ctrl {shift} C")),
         (t!("shortcut-paste"), format!("Ctrl {shift} V")),
         (t!("shortcut-lock"), format!("Ctrl {shift} L")),
+        (t!("shortcut-button-bar"), format!("Ctrl {shift} B")),
     ]
 }
 
@@ -195,6 +197,11 @@ impl App {
                 }
             }
             SettingsMsg::ChangeMaster => return self.change_master(),
+            SettingsMsg::ButtonBar(on) => {
+                if on != self.settings.show_button_bar {
+                    self.toggle_button_bar();
+                }
+            }
             SettingsMsg::Preset(preset, on) => {
                 self.settings.highlight_presets.retain(|p| *p != preset);
                 if on {
@@ -528,6 +535,18 @@ impl App {
             ui::caption(t, t!("settings-cursor-hint")),
         ]
         .spacing(t.spacing.x(1.0));
+        let button_bar = column![
+            self.label(t!("settings-button-bar")),
+            row![
+                ui::switch(t, self.settings.show_button_bar, |on| Message::Settings(
+                    SettingsMsg::ButtonBar(on)
+                )),
+                ui::caption(t, t!("settings-button-bar-hint", shift = t!("key-shift"))),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
         column![
             self.heading(
                 t!("settings-section-terminal"),
@@ -535,6 +554,7 @@ impl App {
             ),
             font,
             cursor,
+            button_bar,
         ]
         .spacing(t.spacing.x(3.0))
         .into()

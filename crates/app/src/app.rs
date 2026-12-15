@@ -221,6 +221,12 @@ pub enum Message {
     Tick,
     /// Nouvelle image pendant un flot de sortie : écrans en retard recopiés.
     Frame,
+    /// Barre de boutons : snippet envoyé à cette session (celle affichée).
+    ButtonPressed(TabId, u64),
+    /// Afficher ou masquer la barre de boutons (Ctrl+Maj+B).
+    ToggleButtonBar,
+    /// Ouvrir le formulaire de l'hôte sur la section Boutons.
+    EditButtons(u64),
     // Accueil
     Search(String),
     SelectHost(u64),
@@ -435,8 +441,78 @@ impl App {
             .and_then(|id| self.tabs.iter().find(|t| t.id == id))
     }
 
-    fn grid(&self) -> (usize, usize) {
-        terminal_grid(self.window, &self.theme, &self.metrics)
+    /// Grille d'une session de cet hôte : la barre de boutons, quand elle est affichée,
+    /// prend de la hauteur au terminal.
+    fn grid_for(&self, host_id: u64) -> (usize, usize) {
+        terminal_grid(
+            self.window,
+            &self.theme,
+            &self.metrics,
+            self.bar_shown(host_id),
+        )
+    }
+
+    /// Snippets de la barre de cet hôte (vide si la barre est masquée).
+    fn bar_snippets(&self, host_id: u64) -> Vec<&sshrust_core::Snippet> {
+        match (&self.store, self.host(host_id)) {
+            (Ok(store), Some(host)) if self.settings.show_button_bar => {
+                crate::buttons::bar_snippets(store, &host.buttons)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn bar_shown(&self, host_id: u64) -> bool {
+        !self.bar_snippets(host_id).is_empty()
+    }
+
+    /// Snippets proposés dans la section Boutons du formulaire d'hôte.
+    fn snippet_choices(&self) -> Vec<crate::buttons::SnippetChoice> {
+        self.store
+            .as_ref()
+            .map(crate::buttons::choices)
+            .unwrap_or_default()
+    }
+
+    /// Clic sur un bouton : la commande part dans CETTE session seulement, et seulement si
+    /// le snippet fait bien partie de la barre affichée pour son hôte.
+    fn press_button(&mut self, id: TabId, snippet: u64) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(snippet) = self
+            .bar_snippets(tab.connection.host_id)
+            .into_iter()
+            .find(|s| s.id == snippet)
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(tab) = self.tab_mut(id)
+            && tab.is_connected()
+        {
+            tab.send_snippet(&snippet.command, snippet.run);
+        }
+    }
+
+    /// Affiche ou masque la barre de boutons partout (réglage enregistré).
+    pub(crate) fn toggle_button_bar(&mut self) {
+        self.settings.show_button_bar = !self.settings.show_button_bar;
+        self.resize_tabs();
+        self.save_settings();
+    }
+
+    /// Chaque session reprend la taille de sa grille (fenêtre, police, barre de boutons) ;
+    /// une taille changée part au serveur.
+    pub(crate) fn resize_tabs(&mut self) {
+        let grids: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| self.grid_for(tab.connection.host_id))
+            .collect();
+        for (tab, grid) in self.tabs.iter_mut().zip(grids) {
+            tab.resize(grid);
+        }
     }
 
     pub(crate) fn host(&self, id: u64) -> Option<&Host> {
@@ -735,7 +811,7 @@ impl App {
             host.name.clone(),
             connection,
             secret,
-            self.grid(),
+            self.grid_for(host.id),
             self.theme.terminal_palette(),
         ));
         if let Some(tab) = self.tabs.last_mut() {
@@ -998,10 +1074,7 @@ impl App {
             Message::Paste(_, None) => {}
             Message::Resized(size) => {
                 self.window = size;
-                let grid = self.grid();
-                for tab in &mut self.tabs {
-                    tab.resize(grid);
-                }
+                self.resize_tabs();
             }
             Message::ShowHome => self.set_active(None),
             Message::ShowPage(page) => return self.show_page(page),
@@ -1023,6 +1096,15 @@ impl App {
                 for tab in &mut self.tabs {
                     tab.refresh_if_stale();
                 }
+            }
+            Message::ButtonPressed(id, snippet) => self.press_button(id, snippet),
+            Message::ToggleButtonBar => self.toggle_button_bar(),
+            Message::EditButtons(host_id) => {
+                let task = self.update(Message::EditHost(host_id));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Buttons;
+                }
+                return task;
             }
             Message::Search(value) => self.search = value,
             Message::SelectHost(id) => {
@@ -1084,6 +1166,7 @@ impl App {
                         paths.known_hosts(),
                     );
                     form.jump_choices = self.jump_choices(0);
+                    form.snippet_choices = self.snippet_choices();
                     self.form = Some(form);
                 }
                 self.menu = None;
@@ -1092,6 +1175,7 @@ impl App {
                 if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
                     let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
                     form.jump_choices = self.jump_choices(id);
+                    form.snippet_choices = self.snippet_choices();
                     self.form = Some(form);
                 }
                 self.menu = None;
@@ -1257,6 +1341,7 @@ impl App {
                         self.info(t!("app-host-saved", name = name.as_str()));
                         // Règles propres à l'hôte peut-être changées : sessions ouvertes à jour.
                         self.refresh_highlights();
+                        self.resize_tabs();
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
@@ -1384,6 +1469,11 @@ impl App {
             self.error(t!("app-lock-needs-vault"));
             return Task::none();
         }
+        // Barre de boutons (Ctrl+Maj+B : le préfixe Ctrl+B de tmux reste libre).
+        if ctrl_shift && is("b") {
+            self.toggle_button_bar();
+            return Task::none();
+        }
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
             self.set_active(None);
@@ -1491,10 +1581,7 @@ impl App {
         self.settings.terminal_font_size = size;
         self.terminal_font = fonts::font_for(family);
         self.metrics = metrics;
-        let grid = self.grid();
-        for tab in &mut self.tabs {
-            tab.resize(grid);
-        }
+        self.resize_tabs();
         self.save_settings();
     }
 
@@ -1695,7 +1782,18 @@ impl App {
             layers = layers.push(banner);
         }
         let terminal: Element<'a, Message> = layers.into();
-        column![self.session_header(tab), terminal].into()
+        let mut page = column![self.session_header(tab), terminal];
+        let snippets = self.bar_snippets(tab.connection.host_id);
+        if !snippets.is_empty() {
+            page = page.push(crate::buttons::bar(
+                t,
+                &snippets,
+                tab.is_connected(),
+                move |snippet| Message::ButtonPressed(id, snippet),
+                Message::EditButtons(tab.connection.host_id),
+            ));
+        }
+        page.into()
     }
 
     /// Barre de recherche (Ctrl+Maj+F), en haut à droite du terminal : champ, compteur,
@@ -2087,14 +2185,21 @@ impl Default for App {
 /// Grille du terminal pour une fenêtre donnée (barre d'onglets, barre de statut et marges ôtées).
 /// Grille du terminal pour une fenêtre donnée : barre latérale (+ sa bordure), barre
 /// d'onglets, en-tête de session, barre d'état et marges ôtées.
-pub(crate) fn terminal_grid(window: Size, theme: &Theme, metrics: &CellMetrics) -> (usize, usize) {
+pub(crate) fn terminal_grid(
+    window: Size,
+    theme: &Theme,
+    metrics: &CellMetrics,
+    button_bar: bool,
+) -> (usize, usize) {
     let l = &theme.layout;
+    let bar = if button_bar { l.button_bar_height } else { 0.0 };
     let area = Size::new(
         (window.width - l.sidebar_width - 1.0 - 2.0 * l.terminal_padding).max(0.0),
         (window.height
             - l.tab_bar_height
             - l.session_header_height
             - l.status_bar_height
+            - bar
             - 2.0 * l.terminal_padding)
             .max(0.0),
     );
@@ -2190,8 +2295,10 @@ mod tests {
             font_size: 14.0,
         };
         // 1440 − 232 − 1 − 40 = 1167 → 138 colonnes ; 900 − 52 − 36 − 40 − 40 = 732 → 40 lignes.
-        assert_eq!(terminal_grid(WINDOW, &theme, &metrics), (138, 40));
-        assert_eq!(terminal_grid(Size::ZERO, &theme, &metrics), (1, 1));
+        assert_eq!(terminal_grid(WINDOW, &theme, &metrics, false), (138, 40));
+        assert_eq!(terminal_grid(Size::ZERO, &theme, &metrics, false), (1, 1));
+        // Barre de boutons affichée : 732 − 44 = 688 → 38 lignes, même largeur.
+        assert_eq!(terminal_grid(WINDOW, &theme, &metrics, true), (138, 38));
     }
 
     #[test]

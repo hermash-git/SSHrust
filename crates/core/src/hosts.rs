@@ -55,11 +55,18 @@ pub struct Host {
     /// les règles globales.
     #[serde(default, rename = "highlight", skip_serializing_if = "Vec::is_empty")]
     pub highlights: Vec<HighlightRule>,
+    /// Barre de boutons : snippets affichés sous le terminal, dans l’ordre (identifiants,
+    /// pas de copie : modifier un snippet met ses boutons à jour). Au plus [`MAX_BUTTONS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<u64>,
 }
 
 fn default_port() -> u16 {
     22
 }
+
+/// Nombre maximal de boutons dans la barre d’un hôte.
+pub const MAX_BUTTONS: usize = 20;
 
 /// Nombre maximal de rebonds avant la cible (garde-fou contre une chaîne absurde).
 pub const MAX_JUMPS: usize = 8;
@@ -331,9 +338,17 @@ impl HostStore {
         id
     }
 
-    pub fn remove_snippet(&mut self, id: u64) -> Option<Snippet> {
+    /// Supprime un snippet et le retire des barres de boutons ; renvoie aussi le nombre
+    /// d’hôtes dont la barre a changé.
+    pub fn remove_snippet(&mut self, id: u64) -> Option<(Snippet, usize)> {
         let index = self.snippets.iter().position(|s| s.id == id)?;
-        Some(self.snippets.remove(index))
+        let mut hosts = 0;
+        for host in &mut self.hosts {
+            let before = host.buttons.len();
+            host.buttons.retain(|&b| b != id);
+            hosts += usize::from(host.buttons.len() != before);
+        }
+        Some((self.snippets.remove(index), hosts))
     }
 
     pub fn remove(&mut self, id: u64) -> Option<Host> {
@@ -514,6 +529,7 @@ pub fn import_ssh_config(
             // ssh2-config découpe la liste « a,b » ; on la recolle pour la signaler telle quelle.
             import_jump: params.proxy_jump.as_ref().map(|jumps| jumps.join(",")),
             highlights: Vec::new(),
+            buttons: Vec::new(),
             name: alias,
         });
     }
@@ -562,6 +578,7 @@ pub(crate) mod tests {
             tunnels: Vec::new(),
             jump: None,
             highlights: Vec::new(),
+            buttons: Vec::new(),
             import_jump: None,
         }
     }
@@ -807,6 +824,47 @@ pub(crate) mod tests {
         assert!(text.contains("color = \"cyan\""), "{text}");
         let reloaded = HostStore::load(&path).unwrap();
         assert_eq!(reloaded.get(1).unwrap().highlights, h.highlights);
+    }
+
+    #[test]
+    fn button_bars_are_saved_per_host_and_follow_snippet_deletion() {
+        let snippet = |name: &str, command: &str| Snippet {
+            id: 0,
+            name: name.into(),
+            command: command.into(),
+            run: true,
+        };
+        let path = temp_dir().join("hosts.toml");
+        // Fichier d’avant l’étape 19 : aucune barre, rien n’est perdu.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "version = 1\n[[hosts]]\nid = 1\nname = \"r1\"\naddress = \"10.0.0.1\"\n\
+             user = \"admin\"\nauth = { method = \"password\" }\n",
+        )
+        .unwrap();
+        let mut store = HostStore::load(&path).unwrap();
+        assert!(store.get(1).unwrap().buttons.is_empty());
+        let disk = store.upsert_snippet(snippet("Disque", "df -h"));
+        let up = store.upsert_snippet(snippet("Uptime", "uptime"));
+        let mut r1 = store.get(1).unwrap().clone();
+        r1.buttons = vec![up, disk];
+        store.upsert(r1);
+        let mut r2 = host("r2");
+        r2.buttons = vec![disk];
+        let r2 = store.upsert(r2);
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("buttons = ["), "{text}");
+
+        let mut reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(1).unwrap().buttons, [up, disk]);
+        assert_eq!(reloaded.get(r2).unwrap().buttons, [disk]);
+        // Supprimer un snippet le retire de toutes les barres.
+        let (removed, hosts) = reloaded.remove_snippet(disk).unwrap();
+        assert_eq!((removed.name.as_str(), hosts), ("Disque", 2));
+        assert_eq!(reloaded.get(1).unwrap().buttons, [up]);
+        assert!(reloaded.get(r2).unwrap().buttons.is_empty());
     }
     #[test]
     fn corrupted_file_is_an_error_and_is_kept() {

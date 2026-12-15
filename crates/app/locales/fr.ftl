@@ -58,6 +58,8 @@ settings-cursor-block = Bloc
 settings-cursor-beam = Barre
 settings-cursor-underline = Souligné
 settings-cursor-hint = vim ou tmux peuvent la changer le temps de leur exécution.
+settings-button-bar = Barre de boutons
+settings-button-bar-hint = Sous le terminal des hôtes qui ont des boutons (Ctrl { $shift } B).
 settings-preview = Aperçu en direct
 settings-preview-warn = [WARN] disque à 80 %
 settings-preview-error = [ERR] délai dépassé
@@ -69,6 +71,7 @@ shortcut-next-tab = Onglet suivant
 shortcut-copy = Copier la sélection
 shortcut-paste = Coller
 shortcut-lock = Verrouiller le trousseau
+shortcut-button-bar = Afficher ou masquer la barre de boutons
 settings-lock-never = Jamais
 settings-auto-lock = Verrouillage automatique
 settings-auto-lock-hint = Après cette durée sans clavier, clic ni molette, le trousseau se verrouille.
@@ -397,7 +400,12 @@ sftp-skipped-count =
 
 snippet-error-name = Donnez un nom au snippet.
 snippet-error-command = La commande est vide.
-snippet-deleted = Snippet « { $name } » supprimé.
+snippet-deleted =
+    { $hosts ->
+        [0] Snippet « { $name } » supprimé.
+        [one] Snippet « { $name } » supprimé et retiré de la barre de boutons de { $hosts } hôte.
+       *[other] Snippet « { $name } » supprimé et retiré de la barre de boutons de { $hosts } hôtes.
+    }
 snippet-saved = Snippet « { $name } » enregistré.
 snippet-no-session = Aucune session connectée : rien n'a été envoyé.
 snippet-sent =
@@ -637,6 +645,14 @@ settings-hl-rules = Règles personnelles
 settings-hl-rules-hint = Pour toutes les sessions, après les règles propres à l’hôte et avant les préréglages. La première règle qui colore un mot l’emporte.
 form-section-highlighting = Surlignage
 form-highlighting-hint = Règles propres à cet hôte, prioritaires sur les règles personnelles et les préréglages (Réglages › Surlignage). Enregistrées avec l’hôte.
+form-section-buttons = Boutons
+form-buttons-hint = Snippets affichés en boutons sous le terminal de cet hôte ; un clic envoie la commande dans la session affichée. Enregistrés avec l’hôte.
+buttons-edit = Modifier
+buttons-none = Aucun bouton : la barre n’est pas affichée pour cet hôte.
+buttons-no-snippets = Aucun snippet enregistré : crée-les d’abord dans la page Snippets.
+buttons-full = { $max } boutons au plus.
+buttons-all-used = Tous les snippets sont déjà dans la barre.
+buttons-add = Ajouter un bouton…
 hl-preset-warning = Avertissements
 hl-preset-negative = États négatifs, erreurs
 hl-preset-positive = États positifs

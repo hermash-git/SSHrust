@@ -24,7 +24,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 17] = [
+pub const SCENES: [&str; 18] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -42,6 +42,7 @@ pub const SCENES: [&str; 17] = [
     "15-mises-a-jour",
     "16-surlignage",
     "17-reglages-surlignage",
+    "18-barre-boutons",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -90,6 +91,7 @@ fn demo_host(
         jump: None,
         import_jump: None,
         highlights: Vec::new(),
+        buttons: Vec::new(),
     }
 }
 
@@ -328,7 +330,7 @@ impl App {
     }
 
     fn demo_grid(&self) -> (usize, usize) {
-        crate::app::terminal_grid(crate::app::WINDOW, &self.theme, &self.metrics)
+        crate::app::terminal_grid(crate::app::WINDOW, &self.theme, &self.metrics, false)
     }
 
     /// Met l'interface dans l'état de la scène `index`.
@@ -572,6 +574,23 @@ impl App {
                 self.refresh_highlights();
                 let _ = self.show_page(crate::app::Page::Terminal);
                 self.set_active(Some(300));
+            }
+            "18-barre-boutons" => {
+                // Barre de web-01 : snippets de la scène 13 (Logs, Disque, API, Docker).
+                if let Ok(store) = &mut self.store
+                    && let Some(mut host) = store.get(1).cloned()
+                {
+                    host.buttons = vec![2, 5, 1, 4];
+                    store.upsert(host);
+                }
+                // Sans le surlignage des scènes 16 et 17.
+                self.settings.highlight_presets.clear();
+                self.settings.highlights.clear();
+                self.refresh_highlights();
+                self.settings.show_button_bar = true;
+                self.resize_tabs();
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(100));
             }
             "17-reglages-surlignage" => {
                 self.settings.highlights = vec![

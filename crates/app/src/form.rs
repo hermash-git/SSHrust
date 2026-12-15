@@ -7,6 +7,7 @@ use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
 use sshrust_core::{HighlightRule, Host, HostAuth, KnownHosts, PublicKey};
 
+use crate::buttons::{self, ButtonEdit, SnippetChoice};
 use crate::highlights::{self, RuleDraft, RuleEdit};
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
@@ -26,6 +27,7 @@ pub enum FormSection {
     Auth,
     HostKey,
     Highlighting,
+    Buttons,
 }
 
 /// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
@@ -69,6 +71,8 @@ pub enum FormMessage {
     Section(FormSection),
     /// Règles de surlignage propres à l'hôte.
     Highlight(RuleEdit),
+    /// Barre de boutons de l'hôte.
+    Buttons(ButtonEdit),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -126,6 +130,9 @@ pub struct HostForm {
     /// Règles de surlignage propres à l'hôte et règle en cours de saisie.
     pub highlights: Vec<HighlightRule>,
     pub highlight_draft: RuleDraft,
+    /// Barre de boutons (identifiants de snippets) et snippets proposés, remplis par l'app.
+    pub buttons: Vec<u64>,
+    pub snippet_choices: Vec<SnippetChoice>,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -153,6 +160,8 @@ impl HostForm {
             jump_choices: Vec::new(),
             highlights: Vec::new(),
             highlight_draft: RuleDraft::default(),
+            buttons: Vec::new(),
+            snippet_choices: Vec::new(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -185,6 +194,8 @@ impl HostForm {
             jump_choices: Vec::new(),
             highlights: host.highlights.clone(),
             highlight_draft: RuleDraft::default(),
+            buttons: host.buttons.clone(),
+            snippet_choices: Vec::new(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -271,6 +282,7 @@ impl HostForm {
             jump: self.jump,
             import_jump: None,
             highlights: self.highlights.clone(),
+            buttons: self.buttons.clone(),
         })
     }
 
@@ -368,6 +380,8 @@ impl HostForm {
                 // Enregistré avec l'hôte (bouton « Enregistrer »), pas tout de suite.
                 self.highlight_draft.apply(edit, &mut self.highlights);
             }
+            // Comme le surlignage : enregistré avec l'hôte.
+            FormMessage::Buttons(edit) => edit.apply(&mut self.buttons),
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -482,6 +496,13 @@ impl HostForm {
                     self.section == FormSection::Highlighting,
                     FormMessage::Section(FormSection::Highlighting),
                 ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-buttons"),
+                    None,
+                    self.section == FormSection::Buttons,
+                    FormMessage::Section(FormSection::Buttons),
+                ),
             ]
             .spacing(t.spacing.x(0.5)),
         )
@@ -515,6 +536,23 @@ impl HostForm {
                     &self.highlight_draft,
                     "form-hl-pattern",
                     FormMessage::Highlight,
+                ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Buttons => column![
+                column![
+                    text(t!("form-section-buttons"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(t, t!("form-buttons-hint")),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                buttons::editor(
+                    t,
+                    &self.buttons,
+                    &self.snippet_choices,
+                    FormMessage::Buttons
                 ),
             ]
             .spacing(t.spacing.x(2.0))

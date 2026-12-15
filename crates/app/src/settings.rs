@@ -83,6 +83,8 @@ pub struct Settings {
     /// gèrent pas d'équipements réseau).
     pub highlight_presets: Vec<Preset>,
     /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
+    /// Barre de boutons sous le terminal (masquable : Ctrl+Maj+B).
+    pub show_button_bar: bool,
     #[serde(rename = "highlight")]
     pub highlights: Vec<HighlightRule>,
 }
@@ -99,6 +101,7 @@ impl Default for Settings {
             auto_lock_minutes: 15,
             check_updates: true,
             last_update_check: 0,
+            show_button_bar: true,
             highlight_presets: Vec::new(),
             highlights: Vec::new(),
         }
@@ -199,6 +202,7 @@ mod tests {
             auto_lock_minutes: 0,
             check_updates: false,
             last_update_check: 1_765_600_000,
+            show_button_bar: false,
             highlight_presets: vec![Preset::Interface, Preset::Negative],
             highlights: vec![HighlightRule {
                 pattern: r"\bcore\d+".into(),
@@ -233,6 +237,8 @@ mod tests {
         assert_eq!(partial.language, LanguageChoice::System);
         // Fichier d'avant l'étape 18 : aucun surlignage.
         assert!(partial.highlight_presets.is_empty() && partial.highlights.is_empty());
+        // Fichier d'avant l'étape 19 : barre de boutons affichée.
+        assert!(partial.show_button_bar);
     }
 
     #[test]

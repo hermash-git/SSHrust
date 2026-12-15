@@ -13,7 +13,7 @@ pub use error::{
 };
 pub use hosts::{
     HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport, JumpError,
-    Snippet, StoreError, import_ssh_config,
+    MAX_BUTTONS, Snippet, StoreError, import_ssh_config,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;

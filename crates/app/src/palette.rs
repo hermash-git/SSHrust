@@ -73,6 +73,7 @@ pub enum Action {
     NewTunnel,
     Import,
     Lock,
+    ToggleButtonBar,
 }
 
 /// Un résultat affiché.
@@ -179,6 +180,12 @@ impl App {
         ));
         items.push(action(t!("palette-new-tunnel"), "", "", Action::NewTunnel));
         items.push(action(t!("home-import-ssh-config"), "", "", Action::Import));
+        items.push(action(
+            t!("shortcut-button-bar"),
+            "",
+            &format!("Ctrl {} B", t!("key-shift")),
+            Action::ToggleButtonBar,
+        ));
         if self.can_lock() {
             items.push(action(
                 t!("shortcut-lock"),
@@ -346,6 +353,10 @@ impl App {
             Action::NewHost => self.update(Message::NewHost),
             Action::Import => self.update(Message::ImportSshConfig),
             Action::Lock => self.lock(),
+            Action::ToggleButtonBar => {
+                self.toggle_button_bar();
+                Task::none()
+            }
             Action::NewSnippet => {
                 let _ = self.update(Message::ShowPage(Page::Snippets));
                 self.update(Message::Snippets(crate::snippets::SnippetMsg::New))
@@ -610,6 +621,7 @@ mod tests {
                 jump: None,
                 import_jump: None,
                 highlights: Vec::new(),
+                buttons: Vec::new(),
             });
         }
         store.upsert_snippet(Snippet {

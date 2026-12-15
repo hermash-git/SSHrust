@@ -272,6 +272,7 @@ mod tests {
                 jump,
                 import_jump: None,
                 highlights: Vec::new(),
+                buttons: Vec::new(),
             });
         }
         app.store = Ok(store);

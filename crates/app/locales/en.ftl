@@ -58,6 +58,8 @@ settings-cursor-block = Block
 settings-cursor-beam = Bar
 settings-cursor-underline = Underline
 settings-cursor-hint = vim or tmux may change it while they run.
+settings-button-bar = Button bar
+settings-button-bar-hint = Below the terminal of hosts that have buttons (Ctrl { $shift } B).
 settings-preview = Live preview
 settings-preview-warn = [WARN] disk at 80%
 settings-preview-error = [ERR] timed out
@@ -69,6 +71,7 @@ shortcut-next-tab = Next tab
 shortcut-copy = Copy selection
 shortcut-paste = Paste
 shortcut-lock = Lock the keychain
+shortcut-button-bar = Show or hide the button bar
 settings-lock-never = Never
 settings-auto-lock = Automatic lock
 settings-auto-lock-hint = After this long without keyboard, click or scroll, the keychain locks itself.
@@ -389,7 +392,12 @@ sftp-skipped-count = { $count } skipped
 
 snippet-error-name = Give the snippet a name.
 snippet-error-command = The command is empty.
-snippet-deleted = Snippet "{ $name }" deleted.
+snippet-deleted =
+    { $hosts ->
+        [0] Snippet "{ $name }" deleted.
+        [one] Snippet "{ $name }" deleted and removed from the button bar of { $hosts } host.
+       *[other] Snippet "{ $name }" deleted and removed from the button bars of { $hosts } hosts.
+    }
 snippet-saved = Snippet "{ $name }" saved.
 snippet-no-session = No connected session: nothing was sent.
 snippet-sent =
@@ -626,6 +634,14 @@ settings-hl-rules = Personal rules
 settings-hl-rules-hint = For every session, after the host's own rules and before the presets. The first rule that colors a word wins.
 form-section-highlighting = Highlighting
 form-highlighting-hint = Rules for this host only, before personal rules and presets (Settings › Highlighting). Saved with the host.
+form-section-buttons = Buttons
+form-buttons-hint = Snippets shown as buttons below this host’s terminal; a click sends the command to the displayed session. Saved with the host.
+buttons-edit = Edit
+buttons-none = No buttons: the bar is not shown for this host.
+buttons-no-snippets = No saved snippets: create them first on the Snippets page.
+buttons-full = { $max } buttons at most.
+buttons-all-used = Every snippet is already in the bar.
+buttons-add = Add a button…
 hl-preset-warning = Warnings
 hl-preset-negative = Negative states, errors
 hl-preset-positive = Positive states
