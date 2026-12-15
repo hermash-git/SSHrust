@@ -16,6 +16,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Session logs** (Settings › Session logs, and a Session log section in the host form), off by default: the output of terminal sessions is written as plain text (no ANSI sequences; corrections such as backspace or progress bars leave only the final line; full-screen applications replaced by one line), for every session or for chosen hosts. Folder, file name template (`{host}`, `{user}`, `{date}`, `{time}`), optional timestamps and size-based rotation (`name.2.log`…, nothing deleted). Files `0600`, written by a dedicated thread that never slows the session (bytes the disk could not keep up with are counted and reported in the log). A "Log" badge in the session header shows the file.
 
+- **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X closes the pane, also from the tab bar and the command palette). Each session gets the size of its pane and follows the separators; a click on a tab shows it in the active pane, a tab dragged onto a pane lands there. Closing a pane never closes its session. **Shared typing** (Ctrl+Shift+I or the tab bar): every key and paste typed in the active pane is also sent to the connected sessions of the other panes, each encoded for its own terminal; a red banner and red pane frames stay visible while it is on, and it is always off at start and stops by itself below two panes.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

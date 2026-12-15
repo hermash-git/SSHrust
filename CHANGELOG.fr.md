@@ -16,6 +16,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Journaux de session** (Réglages › Journaux, et section Journal du formulaire d’hôte), désactivés par défaut : la sortie des sessions terminal est écrite en texte brut (sans séquences ANSI ; les corrections comme le retour arrière ou les barres de progression ne laissent que la ligne finale ; les applications plein écran sont remplacées par une ligne), pour toutes les sessions ou pour les hôtes choisis. Dossier, modèle de nom (`{host}`, `{user}`, `{date}`, `{time}`), horodatage optionnel et rotation par taille (`nom.2.log`…, rien n’est supprimé). Fichiers en `0600`, écrits par un fil dédié qui ne ralentit jamais la session (les octets que le disque n’a pas suivis sont comptés et signalés dans le journal). Une pastille « Journal » dans l’en-tête de session indique le fichier.
 
+- **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X ferme le volet, aussi depuis la barre d’onglets et la palette de commandes). Chaque session prend la taille de son volet et suit les séparateurs ; un clic sur un onglet l’affiche dans le volet actif, un onglet glissé sur un volet s’y affiche. Fermer un volet ne ferme jamais sa session. **Saisie partagée** (Ctrl+Maj+I ou la barre d’onglets) : chaque touche et chaque collage tapés dans le volet actif partent aussi dans les sessions connectées des autres volets, encodés pour chaque terminal ; un bandeau rouge et des cadres rouges restent visibles tant qu’elle est active, elle est toujours désactivée au lancement et s’arrête d’elle-même sous deux volets.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

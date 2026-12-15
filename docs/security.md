@@ -20,6 +20,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Malicious paste into the terminal | `encode_paste` removes every control character (including `ESC [ 201 ~`) |
 | Traffic recorded today, decrypted later by a quantum computer | Hybrid post-quantum key exchange first (ML-KEM, sntrup761), shown in the status bar |
 | Session log read by someone else | Off by default, warning, files `0600` (Linux, macOS), escape sequences removed |
+| Command typed once, run on every server by mistake (shared typing) | Off at start, only with 2 panes or more, red banner and frames that cannot be hidden, stops by itself below two panes |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -365,6 +366,27 @@ Code: `crates/terminal/src/log_text.rs` (text extraction), `crates/app/src/sessi
 Tests: `log_text::tests` (sequences, UTF-8 split between packets, corrections, full screen,
 endless line), `session_log::tests` (names, 0600 / 0700, reconnection, rotation, full queue),
 `tests/log_docker.rs` (real session: no ESC byte, 0600; 20 MB flood with and without log).
+
+## Shared typing in split panes (21) — 2026-12-15
+
+Threat: a command typed in one pane also runs on every other server (for example a `reboot`
+meant for one machine), because the user forgot that shared typing was on.
+
+Code: `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcast_paste`).
+
+- **Off at start**, never saved in the settings; it can only be turned on with two panes or
+  more and **stops by itself** as soon as one pane is left.
+- **Visible all the time**: while it is on, a red banner on the tab bar says how many panes
+  receive the input, with a "Stop" button, and every pane has a red frame. Nothing hides them.
+- **Only typed keys and pastes**: shortcuts (copy, scrolling, search, application shortcuts),
+  snippets and the button bar still go to one session only. Mouse events stay local.
+- **Each terminal encodes its own keys** (application cursor mode of vim, bracketed paste):
+  the same key is not blindly copied as bytes from one session to another.
+- Only the **connected** sessions **shown in a pane** receive the input; a session hidden in a
+  tab never does.
+
+Tests: `panes::tests` (off at start, targets, per-terminal encoding, stop below two panes) and
+`crates/app/tests/panes_docker.rs` (one command typed once reaches four real sessions).
 
 ## Secrets (current state)
 

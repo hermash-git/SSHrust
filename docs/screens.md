@@ -46,6 +46,7 @@ Goal: the main screen, the one used most.
 - If the connection is lost: banner at the top of the area with "Reconnect" and "Close".
 - Button bar [v0.3]: below the terminal, only for hosts that have buttons; one click sends the snippet to the displayed session (no confirmation), buttons greyed out while disconnected, command shown on hover, "Edit" opens the host's Buttons section. Hidden everywhere with Ctrl+Shift+B, the palette or Settings › Terminal; the terminal takes the room back.
 - Session log [v0.3]: a "Log" badge in the session header when the session is logged (file path on hover); if the file cannot be written, a line in the terminal says so and the session goes on without a log.
+- Split panes [v0.3]: 2 to 4 panes (Ctrl+Shift+D, Ctrl+Shift+E; "Split" and "Close pane" in the tab bar), each with its own session header, terminal and button bar; the active pane has a primary-colour frame, an empty pane says "Click a tab or drag it here". Dragging a tab highlights the pane under the pointer. Shared typing (Ctrl+Shift+I, "Shared typing" button): red banner on the right of the tab bar ("Typing goes to all N panes", "Stop") and red frames on every pane while it is on.
 
 ## 4. Modal prompts [v1]
 

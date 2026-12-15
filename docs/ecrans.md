@@ -46,6 +46,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - Si la connexion est perdue : bandeau en haut de la zone avec « Reconnecter » et « Fermer ».
 - Barre de boutons [v0.3] : sous le terminal, seulement pour les hôtes qui ont des boutons ; un clic envoie le snippet dans la session affichée (sans confirmation), boutons grisés hors connexion, commande affichée au survol, « Modifier » ouvre la section Boutons de l’hôte. Masquée partout par Ctrl+Maj+B, la palette ou Réglages › Terminal ; le terminal reprend la place.
 - Journal [v0.3] : pastille « Journal » dans l’en-tête de session quand la session est journalisée (chemin du fichier au survol) ; si le fichier ne peut pas être écrit, une ligne du terminal le dit et la session continue sans journal.
+- Volets côte à côte [v0.3] : 2 à 4 volets (Ctrl+Maj+D, Ctrl+Maj+E ; « Diviser » et « Fermer le volet » dans la barre d’onglets), chacun avec son en-tête de session, son terminal et sa barre de boutons ; le volet actif a un cadre de couleur primaire, un volet vide indique « Cliquez sur un onglet ou glissez-le ici ». Glisser un onglet met en valeur le volet sous le pointeur. Saisie partagée (Ctrl+Maj+I, bouton « Saisie partagée ») : bandeau rouge à droite de la barre d’onglets (« Saisie envoyée aux N volets », « Arrêter ») et cadres rouges sur tous les volets tant qu’elle est active.
 
 ## 4. Invites modales [v1]
 

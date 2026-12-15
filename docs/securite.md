@@ -20,6 +20,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
 | Trafic enregistré aujourd’hui, déchiffré plus tard par un ordinateur quantique | Échange de clés hybride post-quantique en tête (ML-KEM, sntrup761), affiché dans la barre d’état |
 | Journal de session lu par quelqu’un d’autre | Désactivé par défaut, avertissement, fichiers en `0600` (Linux, macOS), séquences d’échappement retirées |
+| Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -357,6 +358,31 @@ Tests : `log_text::tests` (séquences, UTF-8 coupé entre paquets, corrections, 
 ligne sans fin), `session_log::tests` (noms, 0600 / 0700, reconnexion, rotation, file
 pleine), `tests/log_docker.rs` (vraie session : aucun octet ESC, 0600 ; flot de 20 Mo avec
 et sans journal).
+
+## Saisie partagée dans les volets (21) — 2026-12-15
+
+Menace : une commande tapée dans un volet s’exécute aussi sur tous les autres serveurs (par
+exemple un `reboot` destiné à une seule machine), parce qu’on a oublié que la saisie partagée
+était active.
+
+Code : `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcast_paste`).
+
+- **Désactivée au lancement**, jamais enregistrée dans les réglages ; elle ne s’active qu’avec
+  au moins deux volets et **s’arrête d’elle-même** dès qu’il n’en reste qu’un.
+- **Toujours visible** : tant qu’elle est active, un bandeau rouge dans la barre d’onglets
+  indique combien de volets reçoivent la saisie, avec un bouton « Arrêter », et chaque volet a
+  un cadre rouge. Rien ne les masque.
+- **Seulement les touches tapées et les collages** : les raccourcis (copier, défiler, chercher,
+  raccourcis de l’application), les snippets et la barre de boutons restent envoyés à une seule
+  session. La souris reste locale.
+- **Chaque terminal encode ses touches** (mode curseur applicatif de vim, collage encadré) : les
+  octets d’une session ne sont pas recopiés tels quels dans une autre.
+- Seules les sessions **connectées** et **affichées dans un volet** reçoivent la saisie ; une
+  session cachée dans un onglet jamais.
+
+Tests : `panes::tests` (désactivée au départ, cibles, encodage propre à chaque terminal, arrêt
+sous deux volets) et `crates/app/tests/panes_docker.rs` (une commande tapée une fois arrive
+dans quatre vraies sessions).
 
 ## Secrets (état actuel)
 
