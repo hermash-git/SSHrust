@@ -483,10 +483,12 @@ impl App {
         self.save_host(host);
     }
 
-    /// Enregistre l'hôte modifié (liste de tunnels) ; erreur affichée en bandeau.
+    /// Enregistre la liste de tunnels de l'hôte ; erreur affichée en bandeau. Seuls les
+    /// tunnels sont repris : `host` est l'hôte résolu, dont les valeurs héritées de ses
+    /// dossiers ne doivent pas être figées dans l'hôte enregistré.
     fn save_host(&mut self, host: Host) {
         if let Ok(store) = &mut self.store {
-            store.upsert(host);
+            store.update(host.id, |raw| raw.tunnels = host.tunnels);
             if let Err(e) = self.save_store() {
                 self.error(e);
             }

@@ -45,7 +45,11 @@ pub fn surface(background: Color, border_color: Option<Color>) -> container::Sty
 
 /// Pastille ronde de 8 px.
 pub fn status_dot<'a, M: 'a>(t: &Theme, status: Status) -> Element<'a, M> {
-    let color = status.color(&t.colors);
+    status_dot_color(t, status.color(&t.colors))
+}
+
+/// Pastille ronde d'une couleur donnée (repère de dossier ou d'hôte).
+pub fn status_dot_color<'a, M: 'a>(_t: &Theme, color: Color) -> Element<'a, M> {
     container(Space::new())
         .width(8)
         .height(8)
@@ -53,6 +57,22 @@ pub fn status_dot<'a, M: 'a>(t: &Theme, status: Status) -> Element<'a, M> {
             background: Some(Background::Color(color)),
             border: Border {
                 radius: 4.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Trait vertical de couleur (repère d'un hôte sur sa carte).
+pub fn color_bar<'a, M: 'a>(color: Color) -> Element<'a, M> {
+    container(Space::new())
+        .width(4)
+        .height(18)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: 2.0.into(),
                 ..Border::default()
             },
             ..container::Style::default()
@@ -155,6 +175,8 @@ fn ghost_style(c: &Colors, radius: f32, status: button::Status) -> button::Style
 }
 
 /// Onglet en pilule : pastille facultative, libellé, bouton de fermeture facultatif.
+/// Arguments séparés plutôt qu'une structure : un seul appelant, la barre d'onglets.
+#[allow(clippy::too_many_arguments)]
 pub fn tab<'a, M: Clone + 'a>(
     t: &Theme,
     label: String,
@@ -163,6 +185,8 @@ pub fn tab<'a, M: Clone + 'a>(
     on_select: M,
     on_close: Option<M>,
     on_press: Option<M>,
+    // Couleur de repère de l'hôte (production en rouge…) : cadre de l'onglet.
+    mark: Option<Color>,
 ) -> Element<'a, M> {
     let c = t.colors;
     let mut content = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);
@@ -211,8 +235,8 @@ pub fn tab<'a, M: Clone + 'a>(
         .style(move |_| container::Style {
             background: active.then_some(Background::Color(c.surface_2)),
             border: Border {
-                color: if active { c.border_strong } else { c.border },
-                width: 1.0,
+                color: mark.unwrap_or(if active { c.border_strong } else { c.border }),
+                width: if mark.is_some() { 2.0 } else { 1.0 },
                 radius: radius.into(),
             },
             ..container::Style::default()

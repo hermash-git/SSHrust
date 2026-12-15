@@ -163,6 +163,11 @@ fn rgb(palette: &Palette, color: HighlightColor) -> sshrust_terminal::Rgb {
     palette.ansi[color.ansi_index()]
 }
 
+/// Couleur de repère d'un hôte ou d'un dossier (onglet, carte), prise dans le thème.
+pub fn mark_color(t: &Theme, color: HighlightColor) -> Color {
+    iced_color(rgb(&t.terminal_palette(), color))
+}
+
 /// Règles d'une session dans l'ordre de priorité : celles de l'hôte, puis les globales,
 /// puis les préréglages activés.
 pub fn engine_rules(
@@ -259,7 +264,7 @@ fn iced_color(color: sshrust_terminal::Rgb) -> Color {
 }
 
 /// Pastille de couleur cliquable (choix de la couleur d'une règle).
-fn swatch<'a, M: Clone + 'a>(
+pub(crate) fn swatch<'a, M: Clone + 'a>(
     t: &Theme,
     palette: &Palette,
     color: HighlightColor,

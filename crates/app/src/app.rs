@@ -248,6 +248,8 @@ pub enum Message {
     CloseMenu,
     NewHost,
     EditHost(u64),
+    /// Réglages hérités d'un dossier (chemin normalisé).
+    EditFolder(String),
     DuplicateHost(u64),
     AskDelete(u64),
     ConfirmDelete,
@@ -746,15 +748,12 @@ impl App {
 
     /// L'ancienne empreinte (`hosts.toml`) est désormais dans `known_hosts` : on l'efface.
     fn clear_legacy_fingerprint(&mut self, host_id: u64) {
-        let updated = self.host(host_id).cloned().map(|mut host| {
-            host.fingerprint = None;
-            host
-        });
-        if let (Some(host), Ok(store)) = (updated, &mut self.store) {
-            store.upsert(host);
-            if let Err(e) = self.save_store() {
-                self.error(e);
-            }
+        // Sur l'hôte enregistré : une copie résolue figerait les valeurs héritées.
+        if let Ok(store) = &mut self.store
+            && store.update(host_id, |host| host.fingerprint = None)
+            && let Err(e) = self.save_store()
+        {
+            self.error(e);
         }
     }
 
@@ -765,7 +764,8 @@ impl App {
         };
         self.notice = None;
         let kind = match &host.auth {
-            HostAuth::Password => Some(SecretKind::Password),
+            // `Inherit` n'existe que dans l'hôte enregistré : résolu, il vaut le mot de passe.
+            HostAuth::Password | HostAuth::Inherit => Some(SecretKind::Password),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
                 Ok(true) => Some(SecretKind::Passphrase),
                 Ok(false) => None,
@@ -931,7 +931,7 @@ impl App {
                 .or_else(|| self.remembered.get(&host_id).cloned())
         };
         match &host.auth {
-            HostAuth::Password => stored().map(Some),
+            HostAuth::Password | HostAuth::Inherit => stored().map(Some),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
                 Ok(false) => Some(None),
                 Ok(true) => stored().map(Some),
@@ -1240,16 +1240,41 @@ impl App {
                     form.snippet_choices = self.snippet_choices();
                     form.log_all = self.settings.log_all;
                     self.form = Some(form);
+                    self.refresh_form_inherited();
                 }
                 self.menu = None;
             }
             Message::EditHost(id) => {
-                if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
+                // Valeurs PROPRES de l'hôte : les champs hérités restent vides.
+                let raw = self.store.as_ref().ok().and_then(|s| s.raw(id));
+                if let (Some(host), Some(paths)) = (raw, &self.paths) {
                     let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
                     form.jump_choices = self.jump_choices(id);
                     form.snippet_choices = self.snippet_choices();
                     form.log_all = self.settings.log_all;
                     self.form = Some(form);
+                    self.refresh_form_inherited();
+                }
+                self.menu = None;
+            }
+            Message::EditFolder(path) => {
+                let folder = self
+                    .store
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.folder(&path).cloned())
+                    .unwrap_or(sshrust_core::Folder {
+                        path,
+                        ..Default::default()
+                    });
+                if let Some(paths) = &self.paths {
+                    let mut form =
+                        HostForm::folder(&folder, paths.home.clone(), paths.known_hosts());
+                    form.jump_choices = self.jump_choices(0);
+                    form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
+                    self.form = Some(form);
+                    self.refresh_form_inherited();
                 }
                 self.menu = None;
             }
@@ -1387,10 +1412,14 @@ impl App {
         let Some(form) = &mut self.form else {
             return Task::none();
         };
-        match form.update(message) {
+        let action = form.update(message);
+        // Dossier peut-être changé : indications « hérité : … » à jour.
+        self.refresh_form_inherited();
+        match action {
             FormAction::None => {}
             FormAction::Run(task) => return task.map(Message::Form),
             FormAction::Cancel => self.form = None,
+            FormAction::SaveFolder(folder) => return self.save_folder(*folder),
             FormAction::Save(host) => {
                 let Ok(store) = &mut self.store else {
                     return Task::none();
@@ -1421,6 +1450,53 @@ impl App {
                             form.save_error = Some(e);
                         }
                     }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Valeurs que les dossiers transmettent à l'hôte ou au dossier du formulaire.
+    fn refresh_form_inherited(&mut self) {
+        let (Some(form), Ok(store)) = (&mut self.form, &self.store) else {
+            return;
+        };
+        form.inherited = store.inherited(form.inherit_from().as_deref());
+    }
+
+    /// Enregistre les réglages d'un dossier. Refusé s'ils créent une boucle de rebonds
+    /// (un rebond hérité qui passe par un hôte du même dossier, par exemple).
+    fn save_folder(&mut self, folder: sshrust_core::Folder) -> Task<Message> {
+        let Ok(store) = &mut self.store else {
+            return Task::none();
+        };
+        let before = store
+            .folder(&folder.path)
+            .cloned()
+            .unwrap_or(sshrust_core::Folder {
+                path: folder.path.clone(),
+                ..Default::default()
+            });
+        let label = crate::form::folder_label(&folder.path);
+        store.set_folder(folder);
+        if store.first_jump_error().is_some() {
+            store.set_folder(before);
+            if let Some(form) = &mut self.form {
+                form.save_error = Some(t!("app-jump-loop"));
+            }
+            return Task::none();
+        }
+        match self.save_store() {
+            Ok(()) => {
+                self.form = None;
+                self.info(t!("app-folder-saved", name = label.as_str()));
+                // Surlignage, boutons, journal hérités : sessions ouvertes à jour.
+                self.refresh_highlights();
+                self.resize_tabs();
+            }
+            Err(e) => {
+                if let Some(form) = &mut self.form {
+                    form.save_error = Some(e);
                 }
             }
         }
@@ -1811,19 +1887,31 @@ impl App {
     fn tab_bar(&self, kind: TabKind) -> Element<'_, Message> {
         let t = &self.theme;
         let mut tabs = row![].spacing(t.spacing.x(0.75)).align_y(Alignment::Center);
-        let items: Vec<(TabId, String, ui::Status)> = match kind {
+        // Couleur de repère de l'hôte (ou de son dossier) : cadre de l'onglet.
+        let mark = |host_id: u64| {
+            self.host(host_id)
+                .and_then(|h| h.color)
+                .map(|color| crate::highlights::mark_color(t, color))
+        };
+        let items: Vec<(TabId, String, ui::Status, Option<iced::Color>)> = match kind {
             TabKind::Terminal => self
                 .tabs
                 .iter()
-                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .map(|tab| {
+                    let mark = mark(tab.connection.host_id);
+                    (tab.id, tab.title.clone(), tab.status(), mark)
+                })
                 .collect(),
             TabKind::Sftp => self
                 .sftp_tabs
                 .iter()
-                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .map(|tab| {
+                    let mark = mark(tab.connection.host_id);
+                    (tab.id, tab.title.clone(), tab.status(), mark)
+                })
                 .collect(),
         };
-        for (id, title, status) in items {
+        for (id, title, status, mark) in items {
             tabs = tabs.push(ui::tab(
                 t,
                 title,
@@ -1834,6 +1922,7 @@ impl App {
                 // Volets : un onglet de terminal se glisse sur un volet.
                 (kind == TabKind::Terminal && self.panes.is_some())
                     .then_some(Message::TabPressed(id)),
+                mark,
             ));
         }
         tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));

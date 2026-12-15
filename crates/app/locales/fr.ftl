@@ -146,7 +146,7 @@ time-days-ago = il y a { $n } j
 
 ## Page Hôtes
 
-home-no-group = Sans groupe
+home-no-group = Sans dossier
 home-summary =
     { $hosts ->
         [one] { $hosts } hôte
@@ -268,8 +268,8 @@ form-testing = Test en cours…
 form-test = Tester la connexion
 form-name = Nom
 form-name-placeholder = Serveur web
-form-group = Groupe
-form-group-placeholder = Production
+form-group = Dossier
+form-group-placeholder = Client/Site
 form-address = Adresse (hôte, IP ou alias)
 form-address-placeholder = exemple.com ou 192.168.1.10
 form-port = Port
@@ -722,3 +722,27 @@ panes-broadcast = Saisie partagée
 panes-broadcast-on = Saisie envoyée aux { $count } volets
 panes-broadcast-stop = Arrêter
 panes-broadcast-needs-two = La saisie partagée demande au moins deux volets.
+
+## Dossiers imbriqués et réglages hérités (étape 22)
+home-folder-settings = Réglages du dossier
+app-folder-saved = Dossier « { $name } » enregistré.
+form-folder-title = Réglages du dossier « { $path } »
+form-folder-subtitle = Valeurs reprises par les hôtes et les sous-dossiers ; un champ vide laisse passer celle du dossier parent.
+form-folder-hint = La valeur propre d’un hôte l’emporte toujours sur celle de son dossier. Sous-dossier : « Client/Site » dans le champ Dossier de l’hôte.
+form-inherited = hérité : { $value }
+form-color = Couleur de repère
+form-color-none = Aucune
+form-color-inherited = Celle du dossier ({ $color })
+form-color-hint = Cadre de l’onglet et trait sur la carte de l’hôte, par exemple rouge pour la production.
+form-jump-inherited = Celui du dossier ({ $name })
+form-auth-inherit = Dossier
+form-auth-inherit-hint = Méthode du dossier : { $method }. Sans dossier qui en définit une : mot de passe.
+form-folder-highlighting-hint = Règles appliquées aux hôtes du dossier, après leurs propres règles et avant les règles personnelles et les préréglages.
+form-folder-buttons-hint = Barre de boutons des hôtes du dossier qui n’en ont pas.
+form-buttons-inherited =
+    { $count ->
+        [one] Barre vide : celle du dossier s’affiche ({ $count } bouton).
+       *[other] Barre vide : celle du dossier s’affiche ({ $count } boutons).
+    }
+form-folder-logging-switch = Journaliser les sessions des hôtes de ce dossier
+form-logging-inherited = Déjà journalisé par un dossier parent.

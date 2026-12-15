@@ -277,6 +277,7 @@ mod tests {
                 highlights: Vec::new(),
                 buttons: Vec::new(),
                 log: false,
+                color: None,
             });
         }
         app.store = Ok(store);

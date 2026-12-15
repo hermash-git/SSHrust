@@ -95,6 +95,7 @@ fn demo_host(
         highlights: Vec::new(),
         buttons: Vec::new(),
         log: false,
+        color: None,
     }
 }
 

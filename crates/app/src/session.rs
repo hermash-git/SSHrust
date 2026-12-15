@@ -180,7 +180,8 @@ pub(crate) fn connect_options() -> ConnectOptions {
 /// Authentification à partir du secret saisi.
 fn auth(method: &HostAuth, secret: Option<Zeroizing<String>>) -> Auth {
     match method {
-        HostAuth::Password => Auth::Password(secret.unwrap_or_default()),
+        // `Inherit` : jamais dans un hôte résolu ; mot de passe par défaut.
+        HostAuth::Password | HostAuth::Inherit => Auth::Password(secret.unwrap_or_default()),
         HostAuth::Key { path } => Auth::Key {
             path: path.clone(),
             passphrase: secret,

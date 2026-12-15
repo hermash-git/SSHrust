@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{HighlightRule, Host, HostAuth, KnownHosts, PublicKey};
+use sshrust_core::{
+    Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, PublicKey, normalize_folder,
+};
 
 use crate::buttons::{self, ButtonEdit, SnippetChoice};
 use crate::highlights::{self, RuleDraft, RuleEdit};
@@ -15,6 +17,8 @@ use crate::{fonts, t, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthChoice {
+    /// Méthode du dossier (étape 22).
+    Inherit,
     Password,
     Key,
     Agent,
@@ -76,6 +80,8 @@ pub enum FormMessage {
     Buttons(ButtonEdit),
     /// Journal de session pour cet hôte.
     Log(bool),
+    /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
+    Color(Option<HighlightColor>),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -89,6 +95,8 @@ pub enum FormAction {
     None,
     Run(Task<FormMessage>),
     Save(Box<Host>),
+    /// Réglages d'un dossier (formulaire en mode dossier).
+    SaveFolder(Box<Folder>),
     Cancel,
 }
 
@@ -140,6 +148,14 @@ pub struct HostForm {
     pub log: bool,
     /// Réglage global « toutes les sessions » (affichage seulement), rempli par l'app.
     pub log_all: bool,
+    /// Couleur de repère propre (`None` = celle du dossier, ou aucune).
+    pub color: Option<HighlightColor>,
+    /// Mode dossier : chemin du dossier dont on règle les valeurs (pas d'adresse, pas de
+    /// clé du serveur). `None` = formulaire d'hôte.
+    folder: Option<String>,
+    /// Ce que les dossiers parents transmettent (indications « hérité : … »), rempli par
+    /// l'app à chaque changement de dossier.
+    pub inherited: Folder,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -171,6 +187,9 @@ impl HostForm {
             snippet_choices: Vec::new(),
             log: false,
             log_all: false,
+            color: None,
+            folder: None,
+            inherited: Folder::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -182,6 +201,7 @@ impl HostForm {
     pub fn edit(host: &Host, home: PathBuf, known_hosts: KnownHosts) -> Self {
         let (auth, key_path) = match &host.auth {
             HostAuth::Password => (AuthChoice::Password, "~/.ssh/id_ed25519".to_owned()),
+            HostAuth::Inherit => (AuthChoice::Inherit, "~/.ssh/id_ed25519".to_owned()),
             HostAuth::Key { path } => (AuthChoice::Key, path.display().to_string()),
             HostAuth::Agent => (AuthChoice::Agent, String::new()),
         };
@@ -207,6 +227,9 @@ impl HostForm {
             snippet_choices: Vec::new(),
             log: host.log,
             log_all: false,
+            color: host.color,
+            folder: None,
+            inherited: Folder::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -215,8 +238,44 @@ impl HostForm {
         }
     }
 
+    /// Formulaire des réglages d'un dossier : mêmes sections que pour un hôte, sans adresse ni
+    /// clé du serveur ; chaque champ vide laisse passer la valeur du dossier parent.
+    pub fn folder(folder: &Folder, home: PathBuf, known_hosts: KnownHosts) -> Self {
+        let mut form = Self::new(home, "", known_hosts);
+        let (auth, key_path) = match &folder.auth {
+            None | Some(HostAuth::Inherit) => (AuthChoice::Inherit, form.key_path.clone()),
+            Some(HostAuth::Password) => (AuthChoice::Password, form.key_path.clone()),
+            Some(HostAuth::Key { path }) => (AuthChoice::Key, path.display().to_string()),
+            Some(HostAuth::Agent) => (AuthChoice::Agent, String::new()),
+        };
+        form.folder = Some(folder.path.clone());
+        form.group = folder.path.clone();
+        form.user = folder.user.clone().unwrap_or_default();
+        form.auth = auth;
+        form.key_path = key_path;
+        form.jump = folder.jump;
+        form.log = folder.log;
+        form.color = folder.color;
+        form.buttons = folder.buttons.clone();
+        form.highlights = folder.highlights.clone();
+        form
+    }
+
     pub fn is_editing(&self) -> bool {
-        self.editing.is_some()
+        self.editing.is_some() || self.folder.is_some()
+    }
+
+    /// Chemin du dossier réglé (mode dossier).
+    pub fn folder_path(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
+    /// Dossier dont les valeurs s'appliquent : celui de l'hôte, ou le PARENT du dossier réglé.
+    pub fn inherit_from(&self) -> Option<String> {
+        match &self.folder {
+            Some(path) => path.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
+            None => normalize_folder(&self.group),
+        }
     }
 
     fn port_value(&self) -> Option<u16> {
@@ -239,6 +298,24 @@ impl HostForm {
                 None
             }
         };
+        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier).
+        let user_optional = self.folder.is_some() || self.inherited.user.is_some();
+        let user = if user_optional && self.user.trim().is_empty() {
+            None
+        } else {
+            required(
+                &self.user,
+                || t!("form-error-user"),
+                || t!("form-error-user-space"),
+            )
+        };
+        if self.folder.is_some() {
+            return Errors {
+                user,
+                key_path: self.key_path_error(),
+                ..Errors::default()
+            };
+        }
         Errors {
             name: self.name.trim().is_empty().then(|| t!("form-error-name")),
             address: required(
@@ -247,21 +324,48 @@ impl HostForm {
                 || t!("form-error-address-space"),
             ),
             port: self.port_value().is_none().then(|| t!("form-error-port")),
-            user: required(
-                &self.user,
-                || t!("form-error-user"),
-                || t!("form-error-user-space"),
-            ),
-            key_path: match self.auth {
-                AuthChoice::Key if self.key_path.trim().is_empty() => {
-                    Some(t!("form-error-key-path"))
-                }
-                AuthChoice::Key if !self.key_path_expanded().is_file() => {
-                    Some(t!("form-error-key-missing"))
-                }
-                _ => None,
-            },
+            user,
+            key_path: self.key_path_error(),
         }
+    }
+
+    fn key_path_error(&self) -> Option<String> {
+        match self.auth {
+            AuthChoice::Key if self.key_path.trim().is_empty() => Some(t!("form-error-key-path")),
+            AuthChoice::Key if !self.key_path_expanded().is_file() => {
+                Some(t!("form-error-key-missing"))
+            }
+            _ => None,
+        }
+    }
+
+    fn host_auth(&self) -> HostAuth {
+        match self.auth {
+            AuthChoice::Inherit => HostAuth::Inherit,
+            AuthChoice::Password => HostAuth::Password,
+            AuthChoice::Key => HostAuth::Key {
+                path: self.key_path_expanded(),
+            },
+            AuthChoice::Agent => HostAuth::Agent,
+        }
+    }
+
+    /// Réglages du dossier prêts à enregistrer (mode dossier), ou `None`.
+    pub fn to_folder(&self) -> Option<Folder> {
+        let path = self.folder.clone()?;
+        if !self.errors().is_empty() {
+            return None;
+        }
+        Some(Folder {
+            path,
+            user: Some(self.user.trim().to_owned()).filter(|u| !u.is_empty()),
+            auth: Some(self.host_auth()).filter(|a| *a != HostAuth::Inherit),
+            jump: self.jump,
+            log: self.log,
+            color: self.color,
+            buttons: self.buttons.clone(),
+            highlights: self.highlights.clone(),
+        })
     }
 
     /// Hôte prêt à enregistrer, ou `None` si le formulaire est invalide.
@@ -269,14 +373,8 @@ impl HostForm {
         if !self.errors().is_empty() {
             return None;
         }
-        let auth = match self.auth {
-            AuthChoice::Password => HostAuth::Password,
-            AuthChoice::Key => HostAuth::Key {
-                path: self.key_path_expanded(),
-            },
-            AuthChoice::Agent => HostAuth::Agent,
-        };
-        let group = Some(self.group.trim().to_owned()).filter(|g| !g.is_empty());
+        let auth = self.host_auth();
+        let group = normalize_folder(&self.group);
         let tags = parse_tags(&self.tags);
         Some(Host {
             id: self.editing.unwrap_or(0),
@@ -295,6 +393,7 @@ impl HostForm {
             highlights: self.highlights.clone(),
             buttons: self.buttons.clone(),
             log: self.log,
+            color: self.color,
         })
     }
 
@@ -395,6 +494,7 @@ impl HostForm {
             // Comme le surlignage : enregistré avec l'hôte.
             FormMessage::Buttons(edit) => edit.apply(&mut self.buttons),
             FormMessage::Log(on) => self.log = on,
+            FormMessage::Color(color) => self.color = color,
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -436,6 +536,11 @@ impl HostForm {
                     };
                 }
             }
+            FormMessage::Save if self.folder.is_some() => {
+                if let Some(folder) = self.to_folder() {
+                    return FormAction::SaveFolder(Box::new(folder));
+                }
+            }
             FormMessage::Save => {
                 if let Some(host) = self.to_host() {
                     return FormAction::Save(Box::new(host));
@@ -455,16 +560,20 @@ impl HostForm {
         let header = container(
             row![
                 column![
-                    text(if self.is_editing() {
-                        t!("form-edit-title")
-                    } else {
-                        t!("palette-new-host")
+                    text(match (&self.folder, self.is_editing()) {
+                        (Some(path), _) => t!("form-folder-title", path = folder_label(path)),
+                        (None, true) => t!("form-edit-title"),
+                        (None, false) => t!("palette-new-host"),
                     })
                     .size(t.text.h3)
                     .color(c.text),
-                    text(t!("form-subtitle"))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(if self.folder.is_some() {
+                        t!("form-folder-subtitle")
+                    } else {
+                        t!("form-subtitle")
+                    })
+                    .size(t.text.md)
+                    .color(c.text_muted),
                 ]
                 .spacing(t.spacing.x(0.75))
                 .width(Length::Fill),
@@ -495,13 +604,14 @@ impl HostForm {
                     self.section == FormSection::Auth,
                     FormMessage::Section(FormSection::Auth),
                 ),
-                ui::nav_item(
+                // Pas de clé de serveur pour un dossier.
+                self.folder.is_none().then(|| ui::nav_item(
                     t,
                     t!("form-section-host-key"),
                     None,
                     self.section == FormSection::HostKey,
                     FormMessage::Section(FormSection::HostKey),
-                ),
+                )),
                 ui::nav_item(
                     t,
                     t!("form-section-highlighting"),
@@ -547,7 +657,14 @@ impl HostForm {
                     text(t!("form-section-highlighting"))
                         .size(t.text.xl)
                         .color(c.text),
-                    ui::caption(t, t!("form-highlighting-hint")),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-highlighting-hint")
+                        } else {
+                            t!("form-highlighting-hint")
+                        }
+                    ),
                 ]
                 .spacing(t.spacing.x(0.5)),
                 highlights::editor(
@@ -565,7 +682,24 @@ impl HostForm {
                     text(t!("form-section-buttons"))
                         .size(t.text.xl)
                         .color(c.text),
-                    ui::caption(t, t!("form-buttons-hint")),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-buttons-hint")
+                        } else {
+                            t!("form-buttons-hint")
+                        }
+                    ),
+                    // Barre vide : celle du dossier s'affiche.
+                    (self.buttons.is_empty() && !self.inherited.buttons.is_empty()).then(|| {
+                        ui::caption(
+                            t,
+                            t!(
+                                "form-buttons-inherited",
+                                count = self.inherited.buttons.len()
+                            ),
+                        )
+                    }),
                 ]
                 .spacing(t.spacing.x(0.5)),
                 buttons::editor(
@@ -587,9 +721,13 @@ impl HostForm {
                 .spacing(t.spacing.x(0.5)),
                 row![
                     ui::switch(t, self.log, FormMessage::Log),
-                    text(t!("form-logging-switch"))
-                        .size(t.text.base)
-                        .color(c.text),
+                    text(if self.folder.is_some() {
+                        t!("form-folder-logging-switch")
+                    } else {
+                        t!("form-logging-switch")
+                    })
+                    .size(t.text.base)
+                    .color(c.text),
                 ]
                 .spacing(t.spacing.x(1.5))
                 .align_y(Alignment::Center),
@@ -597,6 +735,8 @@ impl HostForm {
                     t,
                     if self.log_all {
                         t!("form-logging-all")
+                    } else if self.inherited.log {
+                        t!("form-logging-inherited")
                     } else {
                         t!("form-logging-where")
                     }
@@ -615,7 +755,10 @@ impl HostForm {
         .height(BODY_HEIGHT);
 
         let can_test = errors.address.is_none() && errors.port.is_none();
-        let test_button = if self.probe == Probe::Running {
+        let test_button = if self.folder.is_some() {
+            // Un dossier n'a pas d'adresse à tester.
+            Space::new().into()
+        } else if self.probe == Probe::Running {
             ui::link_button(t, t!("form-testing"), None)
         } else {
             ui::link_button(t, t!("form-test"), can_test.then_some(FormMessage::Test))
@@ -689,6 +832,28 @@ impl HostForm {
     fn general_view<'a>(&'a self, t: &'a Theme, errors: &Errors) -> Element<'a, FormMessage> {
         let c = t.colors;
         let gap = t.spacing.x(3.0);
+        // Utilisateur : la valeur héritée sert d'indication quand le champ est vide.
+        let user_hint = match &self.inherited.user {
+            Some(user) => t!("form-inherited", value = user.as_str()),
+            None => "root".to_owned(),
+        };
+        let user = self.field(
+            t,
+            t!("form-user"),
+            &user_hint,
+            &self.user,
+            errors.user.clone(),
+            FormMessage::User,
+        );
+        if self.folder.is_some() {
+            return column![
+                ui::caption(t, t!("form-folder-hint")),
+                row![user, self.jump_view(t)].spacing(gap),
+                self.color_view(t),
+            ]
+            .spacing(t.spacing.x(2.5))
+            .into();
+        }
         let mut tags = row![].spacing(t.spacing.x(0.75));
         for tag in parse_tags(&self.tags) {
             tags = tags.push(ui::tag_chip(t, &tag));
@@ -732,14 +897,7 @@ impl HostForm {
                         FormMessage::Port
                     ))
                     .width(96),
-                    self.field(
-                        t,
-                        t!("form-user"),
-                        "root",
-                        &self.user,
-                        errors.user.clone(),
-                        FormMessage::User
-                    ),
+                    user,
                 ]
                 .spacing(t.spacing.x(3.0))
                 .width(Length::Fill),
@@ -762,6 +920,7 @@ impl HostForm {
                 self.jump_view(t),
             ]
             .spacing(gap),
+            self.color_view(t),
             text(t!("form-tags-hint"))
                 .size(t.text.sm)
                 .color(c.text_subtle),
@@ -770,11 +929,63 @@ impl HostForm {
         .into()
     }
 
-    /// Liste « Rebond » : connexion directe ou à travers un autre hôte enregistré.
+    /// Couleur de repère : aucune propre (celle du dossier s'il en a une), ou une des six
+    /// couleurs du thème.
+    fn color_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let palette = t.terminal_palette();
+        let none_label = match self.inherited.color {
+            Some(color) => t!(
+                "form-color-inherited",
+                color = highlights::color_label(color)
+            ),
+            None => t!("form-color-none"),
+        };
+        let none = if self.color.is_none() {
+            ui::secondary_button(t, none_label, None)
+        } else {
+            ui::ghost_button(t, none_label, Some(FormMessage::Color(None)))
+        };
+        let mut swatches = row![none]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center);
+        for color in HighlightColor::ALL {
+            swatches = swatches.push(highlights::swatch(
+                t,
+                &palette,
+                color,
+                self.color == Some(color),
+                FormMessage::Color(Some(color)),
+            ));
+        }
+        column![
+            text(t!("form-color")).size(t.text.md).color(c.text_muted),
+            swatches,
+            ui::caption(t, t!("form-color-hint")),
+        ]
+        .spacing(t.spacing.x(0.75))
+        .into()
+    }
+
+    /// Liste « Rebond » : connexion directe (ou rebond du dossier) ou à travers un autre
+    /// hôte enregistré.
     fn jump_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let inherited = self
+            .inherited
+            .jump
+            .filter(|&id| Some(id) != self.editing)
+            .map(|id| {
+                self.jump_choices
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map_or_else(|| "?".to_owned(), |c| c.name.clone())
+            });
         let mut choices = vec![HostChoice {
             id: 0,
-            name: t!("form-jump-none"),
+            name: match inherited {
+                Some(name) => t!("form-jump-inherited", name = name.as_str()),
+                None => t!("form-jump-none"),
+            },
         }];
         choices.extend(self.jump_choices.iter().cloned());
         let selected = choices
@@ -803,6 +1014,7 @@ impl HostForm {
             ui::segmented(
                 t,
                 &[
+                    (AuthChoice::Inherit, t!("form-auth-inherit")),
                     (AuthChoice::Password, t!("secret-password")),
                     (AuthChoice::Key, t!("form-auth-key")),
                     (AuthChoice::Agent, t!("form-auth-agent")),
@@ -813,6 +1025,16 @@ impl HostForm {
         ]
         .spacing(t.spacing.x(2.5));
         let hint = match self.auth {
+            AuthChoice::Inherit => {
+                let method = match &self.inherited.auth {
+                    Some(HostAuth::Key { path }) => {
+                        format!("{} ({})", t!("form-auth-key"), path.display())
+                    }
+                    Some(HostAuth::Agent) => t!("form-auth-agent"),
+                    _ => t!("secret-password"),
+                };
+                t!("form-auth-inherit-hint", method = method)
+            }
             AuthChoice::Password => t!("form-auth-password-hint"),
             AuthChoice::Key => t!("form-auth-key-hint"),
             AuthChoice::Agent => agent_hint(),
@@ -902,6 +1124,11 @@ fn agent_hint() -> String {
     } else {
         t!("form-auth-agent-hint")
     }
+}
+
+/// « Client/Site » → « Client › Site » (affichage d'un chemin de dossier).
+pub fn folder_label(path: &str) -> String {
+    path.replace('/', " › ")
 }
 
 /// Largeur de la modale et hauteur fixe de sa zone de champs (stable d'une section à l'autre).
@@ -1105,5 +1332,41 @@ mod tests {
         // Saisie à la Windows : même résultat que `~/`.
         assert_eq!(expand_home("~\\.ssh\\k", home), home.join(".ssh\\k"));
         assert_eq!(expand_home("~", home), home);
+    }
+
+    #[test]
+    fn folder_form_keeps_empty_fields_empty_and_needs_no_address() {
+        let folder = Folder {
+            path: "Client/Site".into(),
+            user: Some("netops".into()),
+            log: true,
+            color: Some(HighlightColor::Red),
+            ..Folder::default()
+        };
+        let mut f = HostForm::folder(&folder, "/home/u".into(), known_hosts());
+        assert_eq!(f.auth, AuthChoice::Inherit);
+        assert_eq!(f.inherit_from().as_deref(), Some("Client"));
+        assert!(f.errors().is_empty(), "ni nom ni adresse pour un dossier");
+        assert_eq!(f.to_folder().unwrap(), folder);
+        f.user.clear();
+        let _ = f.update(FormMessage::Color(None));
+        let saved = match f.update(FormMessage::Save) {
+            FormAction::SaveFolder(folder) => *folder,
+            _ => panic!("un dossier s'enregistre comme dossier"),
+        };
+        assert_eq!((saved.user, saved.auth, saved.color), (None, None, None));
+    }
+
+    #[test]
+    fn a_host_may_leave_its_user_empty_only_if_a_folder_gives_one() {
+        let mut f = form();
+        f.user.clear();
+        f.group = " Client / Site ".into();
+        assert!(f.errors().user.is_some());
+        f.inherited.user = Some("netops".into());
+        assert!(f.errors().is_empty());
+        let host = f.to_host().unwrap();
+        assert_eq!(host.user, "", "l'utilisateur reste hérité");
+        assert_eq!(host.group.as_deref(), Some("Client/Site"));
     }
 }

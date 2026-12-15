@@ -146,7 +146,7 @@ time-days-ago = { $n } d ago
 
 ## Hosts page
 
-home-no-group = No group
+home-no-group = No folder
 home-summary =
     { $hosts ->
         [one] { $hosts } host
@@ -268,8 +268,8 @@ form-testing = Testing…
 form-test = Test connection
 form-name = Name
 form-name-placeholder = Web server
-form-group = Group
-form-group-placeholder = Production
+form-group = Folder
+form-group-placeholder = Customer/Site
 form-address = Address (host, IP or alias)
 form-address-placeholder = example.com or 192.168.1.10
 form-port = Port
@@ -707,3 +707,27 @@ panes-broadcast = Shared typing
 panes-broadcast-on = Typing goes to all { $count } panes
 panes-broadcast-stop = Stop
 panes-broadcast-needs-two = Shared typing needs at least two panes.
+
+## Nested folders and inherited settings (step 22)
+home-folder-settings = Folder settings
+app-folder-saved = Folder "{ $name }" saved.
+form-folder-title = Folder settings "{ $path }"
+form-folder-subtitle = Values used by the hosts and subfolders; an empty field passes on the parent folder’s value.
+form-folder-hint = A host’s own value always wins over its folder’s. Subfolder: "Customer/Site" in the host’s Folder field.
+form-inherited = inherited: { $value }
+form-color = Marker colour
+form-color-none = None
+form-color-inherited = The folder’s ({ $color })
+form-color-hint = Tab frame and bar on the host card, for example red for production.
+form-jump-inherited = The folder’s ({ $name })
+form-auth-inherit = Folder
+form-auth-inherit-hint = Folder method: { $method }. If no folder sets one: password.
+form-folder-highlighting-hint = Rules applied to the folder’s hosts, after their own rules and before custom rules and presets.
+form-folder-buttons-hint = Button bar of the folder’s hosts that have none.
+form-buttons-inherited =
+    { $count ->
+        [one] Empty bar: the folder’s is shown ({ $count } button).
+       *[other] Empty bar: the folder’s is shown ({ $count } buttons).
+    }
+form-folder-logging-switch = Log the sessions of this folder’s hosts
+form-logging-inherited = Already logged by a parent folder.

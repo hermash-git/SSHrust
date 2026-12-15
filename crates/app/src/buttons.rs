@@ -238,6 +238,7 @@ mod tests {
             highlights: Vec::new(),
             buttons,
             log: false,
+            color: None,
         }
     }
 
