@@ -8,6 +8,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ### Added
 
+- **Post-quantum key exchange**: hybrid exchanges are now offered first, `mlkem768x25519-sha256` (ML-KEM, the OpenSSH 10 default) then `sntrup761x25519-sha512` (OpenSSH 8.5 and later), so that traffic recorded today cannot be decrypted later by a quantum computer. The status bar shows the negotiated exchange with a "Post-quantum" or "Not post-quantum" badge. Older servers still connect with a classical exchange. Details in `docs/security.md`.
+
 - **Keyword highlighting** (Settings › Highlighting, and a Highlighting section in the host form): network presets, off by default (warnings, negative and positive states, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regular expression, theme colour) for all sessions or for one host. Host rules come first, then personal rules, then presets. Only the display changes, never the bytes received from the server.
 
 ## [0.2.1] — 2026-12-14

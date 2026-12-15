@@ -18,6 +18,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Secrets lisibles sur disque | Uniquement dans le coffre chiffré (age), sur demande explicite ; rien en clair |
 | Secrets dans les journaux | Aucun `println!`/`tracing` de secret ; `Debug` masqué (`Auth`, `SecretSlot`) |
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
+| Trafic enregistré aujourd’hui, déchiffré plus tard par un ordinateur quantique | Échange de clés hybride post-quantique en tête (ML-KEM, sntrup761), affiché dans la barre d’état |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -274,6 +275,53 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 - Clé privée : secret GitHub `MINISIGN_SECRET_KEY` utilisé seulement par le job `sign` du workflow (fichier temporaire 0600 supprimé après usage) ; elle ne passe jamais par Claude. Clé publique du projet intégrée dans `update.rs` (`PUBLIC_KEY`, identifiant `A1801DA882CBF805`, Ed25519 créée avec `minisign -G -E -W` : minisign 2.x crée sinon une clé SLH-DSA que `minisign-verify` et le minisign 0.11 du workflow ne lisent pas). Si la clé privée est perdue ou divulguée : nouvelle paire, nouveau secret, nouvelle version de l'application installée à la main par les utilisateurs.
 - Vie privée : une requête par jour au plus, désactivable (Réglages › Mises à jour) ; seul l'en-tête `User-Agent: SSHRUST/<version>` est envoyé.
 - Limite : la v0.1.0 ne connaît pas les mises à jour ; il faut installer la v0.2.0 à la main une fois.
+
+## Échange de clés post-quantique — 2026-12-15
+
+Menace : **« enregistrer maintenant, déchiffrer plus tard »**. Quelqu'un qui enregistre le
+trafic SSH aujourd'hui pourrait le déchiffrer le jour où un grand ordinateur quantique saura
+casser les échanges de clés classiques (X25519, ECDH, DH). Ce que transporte une session (mots
+de passe tapés dans le terminal, fichiers, configurations) peut rester sensible des années :
+la protection doit commencer maintenant. La clé d'hôte et l'authentification ne sont pas
+concernées par cette menace : elles ne comptent qu'au moment de la connexion.
+
+Code : `crates/core/src/session.rs` (`KEX_ORDER`, `is_post_quantum_kex`, `Algorithms::kex`),
+`crates/app/src/app.rs` (barre d'état).
+
+- **Hybrides en tête** (`KEX_ORDER`, écrit dans SSHRUST plutôt que repris de russh, pour
+  qu'une mise à jour de russh ne le change pas sans qu'on le voie) : `mlkem768x25519-sha256`
+  (ML-KEM-768, FIPS 203, le défaut d'OpenSSH 10), `sntrup761x25519-sha512` et son ancien nom
+  `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 à 9.x), puis les hybrides sur courbes NIST
+  `mlkem768nistp256-sha256` et `mlkem1024nistp384-sha384`. Les échanges classiques viennent
+  ensuite : `curve25519-sha256`, puis les groupes Diffie-Hellman (SHA-256 et SHA-512
+  seulement, jamais SHA-1).
+- **Hybride** : l'algorithme post-quantique est combiné à X25519 (ou à une courbe NIST) ; la
+  session n'est cassée que si **les deux** le sont. Un défaut des jeunes implémentations
+  post-quantiques ne fait donc pas descendre la protection sous le niveau classique actuel.
+- **Le client choisit** : en SSH, le premier algorithme de la liste du client que le serveur
+  connaît l'emporte, même si le serveur en préfère un classique (testé).
+- **Les anciens serveurs restent joignables** avec un échange classique ; la session est
+  alors signalée.
+- **Barre d'état** : l'échange négocié (`mlkem768x25519`, `sntrup761x25519`, `curve25519`…)
+  suivi d'un repère « Post-quantique » (vert) ou « Non post-quantique » (orange).
+- **Bibliothèques** (russh 0.66.1, Apache-2.0) : ML-KEM vient de `ml-kem` 0.3 (RustCrypto,
+  Apache-2.0 OR MIT, feature par défaut `kex-mlkem` de russh) ; sntrup761 vient de
+  `sntrup-kem` **0.1.0-rc.0** (RustCrypto, MIT OR Apache-2.0, feature `kex-sntrup` activée
+  par SSHRUST). Cette dernière est une **version candidate**, épinglée par russh, et à notre connaissance aucune
+  des deux n'a d'audit indépendant publié : risque accepté grâce à la construction hybride.
+- L'échange de clés strict (`kex-strict-c-v00@openssh.com`, la parade à l'attaque Terrapin)
+  reste proposé.
+
+Hors périmètre : clés d'hôte et signatures post-quantiques (ML-DSA) ; elles protègent la
+connexion au moment où elle se fait, pas un trafic enregistré, et les serveurs ne les
+proposent pas encore.
+
+Tests : `post_quantum_kex_comes_first` (ordre, aucun SHA-1, strict kex, chaque nom connu de
+russh) ; `tests/kex_pq.rs`, sans Docker, contre un serveur russh local : ML-KEM et sntrup
+négociés, l'ordre du client l'emporte sur un serveur qui préfère curve25519, un serveur
+classique reste joignable et est signalé ; `key_exchange_is_post_quantum` (Docker) : le
+serveur de test négocie `sntrup761x25519-sha512` (OpenSSH 9.2 de Debian) ou
+`mlkem768x25519-sha256` (image OpenSSH 10.3).
 
 ## Secrets (état actuel)
 

@@ -8,6 +8,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ### Ajouté
 
+- **Échange de clés post-quantique** : les échanges hybrides sont désormais proposés en premier, `mlkem768x25519-sha256` (ML-KEM, le défaut d’OpenSSH 10) puis `sntrup761x25519-sha512` (OpenSSH 8.5 et suivants), pour qu’un trafic enregistré aujourd’hui ne puisse pas être déchiffré plus tard par un ordinateur quantique. La barre d’état affiche l’échange négocié avec un repère « Post-quantique » ou « Non post-quantique ». Les anciens serveurs restent joignables avec un échange classique. Détails dans `docs/securite.md`.
+
 - **Surlignage de mots-clés** (Réglages › Surlignage, et section Surlignage du formulaire d’hôte) : préréglages réseau, désactivés par défaut (avertissements, états négatifs et positifs, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème) pour toutes les sessions ou pour un hôte. Les règles de l’hôte passent d’abord, puis les règles personnelles, puis les préréglages. Seul l’affichage change, jamais les octets reçus du serveur.
 
 ## [0.2.1] — 2026-12-14

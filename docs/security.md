@@ -18,6 +18,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Secrets readable on disk | Only in the encrypted keychain (age), on explicit request; nothing in plain text |
 | Secrets in logs | No `println!`/`tracing` of a secret; masked `Debug` (`Auth`, `SecretSlot`) |
 | Malicious paste into the terminal | `encode_paste` removes every control character (including `ESC [ 201 ~`) |
+| Traffic recorded today, decrypted later by a quantum computer | Hybrid post-quantum key exchange first (ML-KEM, sntrup761), shown in the status bar |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -289,6 +290,49 @@ visible text may differ from the address) cannot be trusted.
 - Privacy: at most one request a day, can be turned off (Settings › Updates); only the
   `User-Agent: SSHRUST/<version>` header is sent.
 - Limit: v0.1.0 does not know about updates; v0.2.0 has to be installed by hand once.
+
+## Post-quantum key exchange — 2026-12-15
+
+Threat: **"store now, decrypt later"**. Someone who records SSH traffic today could decrypt
+it once a large quantum computer can break the classical key exchanges (X25519, ECDH, DH).
+What a session carries (passwords typed in the terminal, files, configurations) can stay
+sensitive for years, so protection has to start now. The host key and authentication are not
+affected by this threat: they only matter at the moment of the connection.
+
+Code: `crates/core/src/session.rs` (`KEX_ORDER`, `is_post_quantum_kex`, `Algorithms::kex`),
+`crates/app/src/app.rs` (status bar).
+
+- **Hybrid exchanges first** (`KEX_ORDER`, written in SSHRUST rather than taken from russh, so
+  that a russh upgrade cannot change it silently): `mlkem768x25519-sha256` (ML-KEM-768,
+  FIPS 203, the OpenSSH 10 default), `sntrup761x25519-sha512` and its older name
+  `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 to 9.x), then the NIST curve hybrids
+  `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384`. Classical exchanges come after:
+  `curve25519-sha256`, then the Diffie-Hellman groups (SHA-256 and SHA-512 only, never SHA-1).
+- **Hybrid** means the post-quantum algorithm is combined with X25519 (or a NIST curve): the
+  session is broken only if **both** are. A flaw in the young post-quantum implementations
+  therefore does not bring the protection below today's classical level.
+- **The client chooses**: in SSH the first algorithm of the client's list that the server also
+  offers wins, even if the server prefers a classical one (tested).
+- **Older servers still connect** with a classical exchange; the session is then flagged.
+- **Status bar**: the negotiated exchange (`mlkem768x25519`, `sntrup761x25519`,
+  `curve25519`…) followed by a "Post-quantum" badge (green) or "Not post-quantum" (orange).
+- **Libraries** (russh 0.66.1, Apache-2.0): ML-KEM comes from `ml-kem` 0.3 (RustCrypto,
+  Apache-2.0 OR MIT, russh default feature `kex-mlkem`); sntrup761 comes from `sntrup-kem`
+  **0.1.0-rc.0** (RustCrypto, MIT OR Apache-2.0, feature `kex-sntrup` turned on by SSHRUST).
+  The latter is a **release candidate**, pinned by russh, and to our knowledge neither crate has had a
+  published independent audit: an accepted risk thanks to the hybrid construction.
+- Strict key exchange (`kex-strict-c-v00@openssh.com`, the fix for the Terrapin attack)
+  stays offered.
+
+Out of scope: post-quantum host keys and signatures (ML-DSA): they protect the connection
+when it is made, not recorded traffic, and servers do not offer them yet.
+
+Tests: `post_quantum_kex_comes_first` (order, no SHA-1, strict kex, every name known to
+russh); `tests/kex_pq.rs`, without Docker, against a local russh server: ML-KEM and sntrup
+negotiated, the client order wins over a server that prefers curve25519, a classical server
+still connects and is flagged; `key_exchange_is_post_quantum` (Docker): the test server
+negotiates `sntrup761x25519-sha512` (Debian OpenSSH 9.2) or `mlkem768x25519-sha256`
+(OpenSSH 10.3 image).
 
 ## Secrets (current state)
 
