@@ -54,6 +54,13 @@ async fn run_shell(
     let algorithms = session.algorithms().expect("algorithmes négociés");
     assert_eq!(algorithms.host_key, "ssh-ed25519");
     assert!(!algorithms.cipher.is_empty());
+    // Serveur de test : un échange hybride post-quantique est toujours négocié
+    // (sntrup761x25519 avec OpenSSH 9.2, mlkem768x25519 avec OpenSSH 10).
+    assert!(
+        algorithms.post_quantum(),
+        "échange de clés : {}",
+        algorithms.kex
+    );
     let mut shell = session.open_shell(size.0, size.1).await.expect("shell");
     if let Some((cols, rows)) = resize {
         shell.resize(cols, rows).await.expect("resize");
@@ -81,6 +88,27 @@ async fn run_shell(
     assert_eq!(shell.next_event().await, None);
     session.disconnect().await.expect("disconnect");
     (String::from_utf8_lossy(&output).into_owned(), exit)
+}
+
+/// Le serveur de test propose un hybride post-quantique (sntrup761x25519 avec OpenSSH 9.2
+/// de Debian, mlkem768x25519 avec l'image 10.3) : il doit être négocié.
+#[tokio::test]
+#[ignore = "nécessite le conteneur Docker"]
+async fn key_exchange_is_post_quantum() {
+    let session = Session::connect(&target(), &password(PASSWORD))
+        .await
+        .expect("connexion");
+    let algorithms = session.algorithms().expect("algorithmes négociés");
+    eprintln!("échange de clés négocié : {}", algorithms.kex);
+    assert!(
+        matches!(
+            algorithms.kex.as_str(),
+            "mlkem768x25519-sha256" | "sntrup761x25519-sha512"
+        ),
+        "{}",
+        algorithms.kex
+    );
+    assert!(algorithms.post_quantum());
 }
 
 #[tokio::test]

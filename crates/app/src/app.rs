@@ -1930,14 +1930,33 @@ impl App {
             Page::Terminal => match self.active_tab() {
                 Some(tab) => {
                     let (cols, rows) = tab.engine.size();
+                    let c = t.colors;
+                    let mut left = row![]
+                        .spacing(t.spacing.x(1.0))
+                        .align_y(iced::Alignment::Center);
                     let mut parts = Vec::new();
                     if let Some(algorithms) = &tab.algorithms {
+                        // Échange de clés puis repère : post-quantique ou non (enregistrer
+                        // maintenant, déchiffrer plus tard).
+                        let (label, fg, bg) = if algorithms.post_quantum() {
+                            (t!("status-post-quantum"), c.success, c.primary_tint)
+                        } else {
+                            (t!("status-not-post-quantum"), c.warning, c.warning_tint)
+                        };
+                        left = left.push(ui::caption(t, short_kex(&algorithms.kex).to_owned()));
+                        left = left.push(ui::pill(
+                            t,
+                            iced::widget::text(label).size(t.text.xs).color(fg),
+                            bg,
+                        ));
+                        parts.push(String::new());
                         parts.push(algorithms.host_key.clone());
                         parts.push(short_cipher(&algorithms.cipher).to_owned());
                     }
                     parts.extend(["UTF-8".into(), "xterm-256color".into()]);
                     parts.push(format!("{cols}×{rows}"));
-                    ui::caption(t, parts.join(" · "))
+                    left.push(ui::caption(t, parts.join(" · ").trim_start().to_owned()))
+                        .into()
                 }
                 None => ui::caption(t, ""),
             },
@@ -2087,6 +2106,13 @@ fn short_cipher(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
 }
 
+/// Nom court d'un échange de clés : sans le domaine ni le hachage
+/// (`mlkem768x25519-sha256` → `mlkem768x25519`).
+fn short_kex(name: &str) -> &str {
+    let name = short_cipher(name);
+    name.rsplit_once("-sha").map_or(name, |(base, _)| base)
+}
+
 /// Onglet suivant (ou précédent) en incluant l'accueil (`None`) en tête de liste.
 fn cycle(active: Option<TabId>, ids: &[TabId], forward: bool) -> Option<TabId> {
     let order: Vec<Option<TabId>> = std::iter::once(None)
@@ -2201,6 +2227,20 @@ mod tests {
             "chacha20-poly1305"
         );
         assert_eq!(short_cipher("aes256-ctr"), "aes256-ctr");
+    }
+
+    #[test]
+    fn kex_names_lose_their_domain_and_hash() {
+        assert_eq!(short_kex("mlkem768x25519-sha256"), "mlkem768x25519");
+        assert_eq!(
+            short_kex("sntrup761x25519-sha512@openssh.com"),
+            "sntrup761x25519"
+        );
+        assert_eq!(short_kex("curve25519-sha256@libssh.org"), "curve25519");
+        assert_eq!(
+            short_kex("diffie-hellman-group14-sha256"),
+            "diffie-hellman-group14"
+        );
     }
 
     #[test]

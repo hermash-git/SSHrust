@@ -660,3 +660,8 @@ hl-error-empty = Saisissez un mot ou une expression.
 hl-error-too-long = { $max } caractères au plus.
 hl-error-invalid = Expression invalide : { $detail }
 hl-error-too-many = { $max } règles au plus.
+
+## Échange de clés post-quantique (barre d’état)
+
+status-post-quantum = Post-quantique
+status-not-post-quantum = Non post-quantique

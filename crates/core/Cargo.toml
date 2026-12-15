@@ -19,6 +19,8 @@ tokio = { workspace = true, features = ["time", "fs", "io-util", "net", "sync", 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync"] }
 crossterm.workspace = true
+# Clé d'hôte aléatoire du serveur russh de `tests/kex_pq.rs` (déjà dans l'arbre via russh).
+rand = { version = "0.10", features = ["thread_rng"] }
 
 [lints]
 workspace = true

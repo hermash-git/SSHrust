@@ -19,7 +19,8 @@ pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;
 pub use session::{
     Algorithms, Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL,
-    KEEPALIVE_MAX, Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
+    KEEPALIVE_MAX, KEX_ORDER, Session, Target, is_post_quantum_kex, key_needs_passphrase,
+    probe_fingerprint, probe_host_key,
 };
 pub use sftp::{
     BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,

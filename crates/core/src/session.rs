@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use russh::client;
 use russh::keys::{PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::{client, kex};
 use zeroize::Zeroizing;
 
 use crate::error::{AgentProblem, AuthMethod, ChannelRequest, Refusal};
@@ -106,6 +106,8 @@ enum Route<'a> {
 /// Algorithmes négociés lors de l'échange de clés (affichage seulement).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Algorithms {
+    /// Échange de clés (`mlkem768x25519-sha256`, `curve25519-sha256`…).
+    pub kex: String,
     /// Type de la clé d'hôte (`ssh-ed25519`, `rsa-sha2-512`…).
     pub host_key: String,
     /// Chiffrement client → serveur (`chacha20-poly1305@openssh.com`…).
@@ -385,10 +387,62 @@ async fn authenticate_with_agent(
     })
 }
 
+/// Échanges de clés proposés, du préféré au moins préféré : d'abord les hybrides
+/// post-quantiques (contre « enregistrer maintenant, déchiffrer plus tard » : une session
+/// enregistrée aujourd'hui ne pourra pas être déchiffrée par un futur ordinateur quantique),
+/// puis les classiques. Le client choisit : le premier de cette liste que le serveur connaît
+/// l'emporte. Écrit ici plutôt que repris de russh pour qu'un changement de version ne
+/// modifie pas l'ordre sans qu'on le voie (test `post_quantum_kex_comes_first`).
+pub const KEX_ORDER: &[kex::Name] = &[
+    kex::MLKEM768X25519_SHA256,
+    kex::SNTRUP761X25519_SHA512,
+    kex::SNTRUP761X25519_SHA512_OPENSSH,
+    kex::MLKEM768NISTP256_SHA256,
+    kex::MLKEM1024NISTP384_SHA384,
+    kex::CURVE25519,
+    kex::CURVE25519_PRE_RFC_8731,
+    kex::DH_GEX_SHA256,
+    kex::DH_G18_SHA512,
+    kex::DH_G17_SHA512,
+    kex::DH_G16_SHA512,
+    kex::DH_G15_SHA512,
+    kex::DH_G14_SHA256,
+    // Extensions (pas des échanges) : ext-info et « strict kex » (parade à Terrapin).
+    kex::EXTENSION_SUPPORT_AS_CLIENT,
+    kex::EXTENSION_SUPPORT_AS_SERVER,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+    kex::EXTENSION_OPENSSH_STRICT_KEX_AS_SERVER,
+];
+
+/// Échanges de clés hybrides post-quantiques (ML-KEM ou sntrup761 combiné à une courbe).
+const POST_QUANTUM_KEX: [&str; 5] = [
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com",
+    "mlkem768nistp256-sha256",
+    "mlkem1024nistp384-sha384",
+];
+
+/// L'échange de clés `name` protège-t-il contre un futur ordinateur quantique ?
+pub fn is_post_quantum_kex(name: &str) -> bool {
+    POST_QUANTUM_KEX.contains(&name)
+}
+
+impl Algorithms {
+    /// Échange de clés post-quantique (hybride) négocié.
+    pub fn post_quantum(&self) -> bool {
+        is_post_quantum_kex(&self.kex)
+    }
+}
+
 fn config(options: ConnectOptions) -> Arc<client::Config> {
     Arc::new(client::Config {
         keepalive_interval: Some(options.keepalive_interval),
         keepalive_max: options.keepalive_max,
+        preferred: russh::Preferred {
+            kex: std::borrow::Cow::Borrowed(KEX_ORDER),
+            ..russh::Preferred::DEFAULT
+        },
         ..Default::default()
     })
 }
@@ -603,6 +657,7 @@ impl client::Handler for Client {
     ) -> Result<()> {
         if let Ok(mut slot) = self.slots.algorithms.lock() {
             *slot = Some(Algorithms {
+                kex: names.kex.as_ref().to_owned(),
                 host_key: names.key.as_str().to_owned(),
                 cipher: names.client_cipher.as_ref().to_owned(),
             });
@@ -674,6 +729,27 @@ impl client::Handler for Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_quantum_kex_comes_first() {
+        let names: Vec<&str> = KEX_ORDER.iter().map(|n| n.as_ref()).collect();
+        assert_eq!(names[0], "mlkem768x25519-sha256");
+        assert_eq!(names[1], "sntrup761x25519-sha512");
+        // Tous les hybrides avant le premier échange classique.
+        let classical = names
+            .iter()
+            .position(|n| *n == "curve25519-sha256")
+            .unwrap();
+        assert!(names[..classical].iter().all(|n| is_post_quantum_kex(n)));
+        assert!(names[classical..].iter().all(|n| !is_post_quantum_kex(n)));
+        // La parade à Terrapin reste proposée ; jamais de SHA-1 ni de groupe 1.
+        assert!(names.contains(&"kex-strict-c-v00@openssh.com"));
+        assert!(names.iter().all(|n| !n.ends_with("sha1")));
+        // Chaque nom est connu de russh (sinon la feature manque, ex. `kex-sntrup`).
+        for name in POST_QUANTUM_KEX {
+            assert!(kex::Name::try_from(name).is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn matching_fingerprint_is_accepted() {

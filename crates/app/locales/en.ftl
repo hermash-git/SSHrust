@@ -649,3 +649,8 @@ hl-error-empty = Type a word or a regex.
 hl-error-too-long = At most { $max } characters.
 hl-error-invalid = Invalid regex: { $detail }
 hl-error-too-many = At most { $max } rules.
+
+## Post-quantum key exchange (status bar)
+
+status-post-quantum = Post-quantum
+status-not-post-quantum = Not post-quantum

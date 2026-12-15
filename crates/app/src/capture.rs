@@ -242,6 +242,7 @@ impl App {
         );
         terminal.demo = true;
         terminal.algorithms = Some(sshrust_core::Algorithms {
+            kex: "mlkem768x25519-sha256".into(),
             host_key: "ssh-ed25519".into(),
             cipher: "chacha20-poly1305@openssh.com".into(),
         });
