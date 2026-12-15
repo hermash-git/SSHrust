@@ -162,6 +162,7 @@ pub fn tab<'a, M: Clone + 'a>(
     active: bool,
     on_select: M,
     on_close: Option<M>,
+    on_press: Option<M>,
 ) -> Element<'a, M> {
     let c = t.colors;
     let mut content = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);
@@ -171,14 +172,25 @@ pub fn tab<'a, M: Clone + 'a>(
     let label_color = if active { c.text } else { c.text_muted };
     content = content.push(text(label).size(t.text.md).color(label_color));
 
-    let select = button(content)
-        .padding([t.spacing.x(0.875), 0.0])
-        .on_press(on_select)
-        .style(move |_, _| button::Style {
-            background: None,
-            text_color: label_color,
-            ..button::Style::default()
-        });
+    // `on_press` : bouton enfoncé (début d'un glisser), la sélection se fait au relâché.
+    let select: Element<'a, M> = match on_press {
+        Some(press) => {
+            iced::widget::mouse_area(container(content).padding([t.spacing.x(0.875), 0.0]))
+                .on_press(press)
+                .on_release(on_select)
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into()
+        }
+        None => button(content)
+            .padding([t.spacing.x(0.875), 0.0])
+            .on_press(on_select)
+            .style(move |_, _| button::Style {
+                background: None,
+                text_color: label_color,
+                ..button::Style::default()
+            })
+            .into(),
+    };
 
     let mut inner = row![select]
         .spacing(t.spacing.x(0.75))

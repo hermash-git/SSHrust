@@ -24,7 +24,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 19] = [
+pub const SCENES: [&str; 20] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -44,6 +44,7 @@ pub const SCENES: [&str; 19] = [
     "17-reglages-surlignage",
     "18-barre-boutons",
     "19-reglages-journaux",
+    "20-volets",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -627,6 +628,59 @@ impl App {
                 if let Some(page) = &mut self.settings_page {
                     page.section = Section::Logging;
                 }
+            }
+            "20-volets" => {
+                // 2×2 : web-01 (avec sa barre), le commutateur de la scène 16 et deux sessions
+                // de plus ; saisie partagée active (bandeau rouge).
+                if let Some(connection) = self.tabs.first().map(|t| t.connection.clone()) {
+                    let demo = [
+                        (
+                            400,
+                            "db-01",
+                            "demo@db-01:~$ uptime\n 14:03:22 up 41 days,  3:12,  1 user,  \
+                             load average: 0.08, 0.11, 0.09\ndemo@db-01:~$ ",
+                        ),
+                        (
+                            401,
+                            "logs-01",
+                            "demo@logs-01:~$ df -h /var/log\nFilesystem      Size  Used Avail \
+                             Use% Mounted on\n/dev/sdb1        98G   61G   33G  65% /var/log\n\
+                             demo@logs-01:~$ ",
+                        ),
+                    ];
+                    for (id, name, text) in demo {
+                        let mut tab = Tab::new(
+                            id,
+                            name.into(),
+                            connection.clone(),
+                            SecretSlot::default(),
+                            self.demo_grid(),
+                            self.theme.terminal_palette(),
+                        );
+                        tab.demo = true;
+                        tab.state = TabState::Connected {
+                            since: Instant::now() - Duration::from_secs(240),
+                        };
+                        tab.show(text.replace('\n', "\r\n").as_bytes());
+                        self.tabs.push(tab);
+                    }
+                }
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(100));
+                self.split_pane(iced::widget::pane_grid::Axis::Vertical);
+                self.set_active(Some(300));
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                self.set_active(Some(401));
+                if let Some(panes) = self.panes.as_mut() {
+                    panes.focus = panes.pane_of(100).unwrap_or(panes.focus);
+                }
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                self.set_active(Some(400));
+                if let Some(panes) = self.panes.as_mut() {
+                    panes.focus = panes.pane_of(100).unwrap_or(panes.focus);
+                    panes.broadcast = true;
+                }
+                self.active = Some(100);
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}

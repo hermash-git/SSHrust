@@ -76,7 +76,7 @@ pub struct SettingsPage {
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
-fn shortcuts() -> [(String, String); 7] {
+fn shortcuts() -> [(String, String); 11] {
     let shift = t!("key-shift");
     [
         (t!("shortcut-new-tab"), format!("Ctrl {shift} T")),
@@ -86,6 +86,10 @@ fn shortcuts() -> [(String, String); 7] {
         (t!("shortcut-paste"), format!("Ctrl {shift} V")),
         (t!("shortcut-lock"), format!("Ctrl {shift} L")),
         (t!("shortcut-button-bar"), format!("Ctrl {shift} B")),
+        (t!("shortcut-split-right"), format!("Ctrl {shift} D")),
+        (t!("shortcut-split-down"), format!("Ctrl {shift} E")),
+        (t!("shortcut-close-pane"), format!("Ctrl {shift} X")),
+        (t!("shortcut-broadcast"), format!("Ctrl {shift} I")),
     ]
 }
 

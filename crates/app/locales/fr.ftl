@@ -72,6 +72,10 @@ shortcut-copy = Copier la sélection
 shortcut-paste = Coller
 shortcut-lock = Verrouiller le trousseau
 shortcut-button-bar = Afficher ou masquer la barre de boutons
+shortcut-split-right = Diviser à droite
+shortcut-split-down = Diviser en bas
+shortcut-close-pane = Fermer le volet
+shortcut-broadcast = Saisie dans tous les volets
 settings-lock-never = Jamais
 settings-auto-lock = Verrouillage automatique
 settings-auto-lock-hint = Après cette durée sans clavier, clic ni molette, le trousseau se verrouille.
@@ -707,3 +711,14 @@ settings-log-timestamps = Horodater chaque ligne
 settings-log-rotation = Nouveau fichier après
 settings-log-size = { $size } Mo
 settings-log-rotation-hint = La suite va dans nom.2.log, nom.3.log… Aucun fichier n’est jamais supprimé.
+
+## Volets côte à côte (étape 21)
+panes-split = Diviser
+panes-close = Fermer le volet
+panes-max = { $max } volets au plus.
+panes-empty = Volet vide
+panes-empty-hint = Cliquez sur un onglet ou glissez-le ici.
+panes-broadcast = Saisie partagée
+panes-broadcast-on = Saisie envoyée aux { $count } volets
+panes-broadcast-stop = Arrêter
+panes-broadcast-needs-two = La saisie partagée demande au moins deux volets.

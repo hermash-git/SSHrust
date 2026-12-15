@@ -132,7 +132,7 @@ pub struct App {
     /// Page affichée (barre latérale). Terminal / SFTP : l'onglet actif de ce type, ou un
     /// état vide s'il n'y en a aucun.
     pub(crate) page: Page,
-    window: Size,
+    pub(crate) window: Size,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) sftp_tabs: Vec<SftpTab>,
     /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
@@ -187,6 +187,8 @@ pub struct App {
     tunnel_opening: HashSet<u64>,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
     pub(crate) chain: Option<Chain>,
+    /// Page Terminal divisée en volets (`None` = une seule session affichée).
+    pub(crate) panes: Option<crate::panes::Panes>,
 }
 
 #[derive(Debug, Clone)]
@@ -227,6 +229,17 @@ pub enum Message {
     ToggleButtonBar,
     /// Ouvrir le formulaire de l'hôte sur la section Boutons.
     EditButtons(u64),
+    // Volets (étape 21)
+    SplitPane(iced::widget::pane_grid::Axis),
+    ClosePane,
+    PaneFocus(iced::widget::pane_grid::Pane),
+    PaneResized(iced::widget::pane_grid::ResizeEvent),
+    /// Saisie envoyée à tous les volets (Ctrl+Maj+I).
+    ToggleBroadcast,
+    /// Bouton enfoncé sur un onglet (début possible d'un glisser vers un volet).
+    TabPressed(TabId),
+    TabDragMoved(iced::Point),
+    TabDragEnd,
     // Accueil
     Search(String),
     SelectHost(u64),
@@ -350,6 +363,7 @@ impl App {
             palette: None,
             tunnel_opening: HashSet::new(),
             chain: None,
+            panes: None,
         }
     }
 
@@ -383,7 +397,7 @@ impl App {
         self.connect(host_id)
     }
 
-    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+    pub(crate) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
@@ -406,6 +420,13 @@ impl App {
             Some(TabKind::Sftp) => Page::Sftp,
             None => Page::Hosts,
         };
+        // Volets : la session va dans le volet actif (ou son volet devient actif).
+        if self.page == Page::Terminal
+            && let (Some(id), Some(panes)) = (active, self.panes.as_mut())
+        {
+            panes.show(id);
+            self.resize_tabs();
+        }
     }
 
     /// Page affichée par une entrée de la barre latérale.
@@ -428,9 +449,13 @@ impl App {
             Page::Terminal => self.tabs.last().map(|t| t.id),
             Page::Sftp => self.sftp_tabs.last().map(|t| t.id),
         };
-        // L'onglet déjà affiché reste affiché ; sinon le dernier ouvert de ce type.
+        // L'onglet déjà affiché reste affiché ; sinon le dernier ouvert de ce type (volets :
+        // la session du volet actif).
         if self.page != page {
-            self.active = last;
+            self.active = match (&self.panes, page) {
+                (Some(panes), Page::Terminal) => panes.focused_tab(),
+                _ => last,
+            };
         }
         self.page = page;
         Task::none()
@@ -442,14 +467,18 @@ impl App {
     }
 
     /// Grille d'une session de cet hôte : la barre de boutons, quand elle est affichée,
-    /// prend de la hauteur au terminal.
-    fn grid_for(&self, host_id: u64) -> (usize, usize) {
-        terminal_grid(
-            self.window,
-            &self.theme,
-            &self.metrics,
-            self.bar_shown(host_id),
-        )
+    /// prend de la hauteur au terminal ; une session affichée dans un volet prend la taille
+    /// de ce volet.
+    fn grid_for(&self, tab: Option<TabId>, host_id: u64) -> (usize, usize) {
+        let bar = self.bar_shown(host_id);
+        let page = page_area(self.window, &self.theme);
+        match (tab, &self.panes) {
+            (Some(tab), Some(panes)) => match panes.session_area(page, tab) {
+                Some(area) => session_grid(area, &self.theme, &self.metrics, bar),
+                None => session_grid(page, &self.theme, &self.metrics, bar),
+            },
+            _ => session_grid(page, &self.theme, &self.metrics, bar),
+        }
     }
 
     /// Snippets de la barre de cet hôte (vide si la barre est masquée).
@@ -508,7 +537,7 @@ impl App {
         let grids: Vec<_> = self
             .tabs
             .iter()
-            .map(|tab| self.grid_for(tab.connection.host_id))
+            .map(|tab| self.grid_for(Some(tab.id), tab.connection.host_id))
             .collect();
         for (tab, grid) in self.tabs.iter_mut().zip(grids) {
             tab.resize(grid);
@@ -819,7 +848,7 @@ impl App {
             host.name.clone(),
             connection,
             secret,
-            self.grid_for(host.id),
+            self.grid_for(Some(id), host.id),
             self.theme.terminal_palette(),
         ));
         if let Some(tab) = self.tabs.last_mut() {
@@ -861,6 +890,31 @@ impl App {
                     deadline: Instant::now() + CLOSE_GRACE,
                 });
             }
+        }
+        if let Some(panes) = self.panes.as_mut()
+            && let Some(pane) = panes.pane_of(id)
+        {
+            // Volet libéré : il reprend la dernière session ouverte qui n'est affichée nulle part.
+            panes.forget(id);
+            let shown = panes.displayed();
+            let next = self
+                .tabs
+                .iter()
+                .map(|t| t.id)
+                .filter(|t| *t != id && !shown.contains(t))
+                .last();
+            if let Some(next) = next {
+                panes.put(pane, next);
+            }
+            if self.active == Some(id) {
+                self.active = panes.focused_tab();
+            }
+            self.tabs.retain(|t| t.id != id);
+            if self.tabs.is_empty() {
+                self.panes = None;
+            }
+            self.resize_tabs();
+            return;
         }
         if self.active == Some(id) {
             self.active = neighbour_after_close(&ids, id);
@@ -1078,6 +1132,7 @@ impl App {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.paste(&text);
                 }
+                self.broadcast_paste(id, &text);
             }
             Message::Paste(_, None) => {}
             Message::Resized(size) => {
@@ -1107,6 +1162,14 @@ impl App {
             }
             Message::ButtonPressed(id, snippet) => self.press_button(id, snippet),
             Message::ToggleButtonBar => self.toggle_button_bar(),
+            Message::SplitPane(axis) => self.split_pane(axis),
+            Message::ClosePane => self.close_pane(),
+            Message::PaneFocus(pane) => self.focus_pane(pane),
+            Message::PaneResized(event) => self.resize_pane(event),
+            Message::ToggleBroadcast => self.toggle_broadcast(),
+            Message::TabPressed(id) => self.tab_pressed(id),
+            Message::TabDragMoved(at) => self.drag_moved(at),
+            Message::TabDragEnd => self.drag_ended(),
             Message::EditButtons(host_id) => {
                 let task = self.update(Message::EditHost(host_id));
                 if let Some(form) = &mut self.form {
@@ -1499,6 +1562,25 @@ impl App {
             self.set_active(cycle(self.active, &self.ids(), !modifiers.shift()));
             return Task::none();
         }
+        // Volets de la page Terminal (lettres libres dans bash, vim et tmux avec Ctrl+Maj).
+        if ctrl_shift && self.current_page() == Page::Terminal && self.form.is_none() {
+            if is("d") {
+                self.split_pane(iced::widget::pane_grid::Axis::Vertical);
+                return Task::none();
+            }
+            if is("e") {
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                return Task::none();
+            }
+            if is("x") {
+                self.close_pane();
+                return Task::none();
+            }
+            if is("i") {
+                self.toggle_broadcast();
+                return Task::none();
+            }
+        }
 
         // Page Tunnels : Échap ferme le formulaire ; aucune autre touche n'agit sur la liste
         // d'hôtes cachée (Entrée y lancerait une connexion).
@@ -1516,6 +1598,10 @@ impl App {
             return Task::none();
         }
         let Some(id) = self.active else {
+            // Volet vide de la page Terminal : la liste d'hôtes cachée ne reçoit rien.
+            if self.current_page() == Page::Terminal {
+                return Task::none();
+            }
             return self.home_key(key);
         };
         let Some(tab) = self.tab_mut(id) else {
@@ -1536,6 +1622,10 @@ impl App {
         }
         match tab.key(key, modified_key, location, modifiers, text) {
             KeyOutcome::Handled => Task::none(),
+            KeyOutcome::Typed => {
+                self.broadcast_key(id, key, modified_key, location, modifiers, text);
+                Task::none()
+            }
             KeyOutcome::Copy(text) => clipboard::write(text),
             KeyOutcome::Paste => clipboard::read().map(move |text| Message::Paste(id, text)),
         }
@@ -1651,9 +1741,10 @@ impl App {
         let t = &self.theme;
         let body = match self.current_page() {
             Page::Terminal => {
-                let content = match self.active_tab() {
-                    Some(tab) => self.session_view(tab),
-                    None => self.no_tab_view(TabKind::Terminal),
+                let content = match (self.active_tab(), &self.panes) {
+                    (_, Some(panes)) if !self.tabs.is_empty() => self.panes_view(panes),
+                    (Some(tab), _) => self.session_view(tab),
+                    (None, _) => self.no_tab_view(TabKind::Terminal),
                 };
                 column![self.tab_bar(TabKind::Terminal), content].into()
             }
@@ -1740,9 +1831,34 @@ impl App {
                 self.active == Some(id),
                 Message::Select(id),
                 Some(Message::Close(id)),
+                // Volets : un onglet de terminal se glisse sur un volet.
+                (kind == TabKind::Terminal && self.panes.is_some())
+                    .then_some(Message::TabPressed(id)),
             ));
         }
         tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));
+        if kind == TabKind::Terminal && !self.tabs.is_empty() {
+            let full = self
+                .panes
+                .as_ref()
+                .is_some_and(|p| p.count() >= crate::panes::MAX_PANES);
+            tabs = tabs.push(iced::widget::Space::new().width(Length::Fill));
+            if let Some(controls) = self.panes_controls() {
+                tabs = tabs.push(controls);
+            }
+            tabs = tabs.push(ui::ghost_button(
+                t,
+                t!("panes-split"),
+                (!full).then_some(Message::SplitPane(iced::widget::pane_grid::Axis::Vertical)),
+            ));
+            if self.panes.is_some() {
+                tabs = tabs.push(ui::ghost_button(
+                    t,
+                    t!("panes-close"),
+                    Some(Message::ClosePane),
+                ));
+            }
+        }
         let c = t.colors;
         container(tabs)
             .height(t.layout.tab_bar_height)
@@ -1768,7 +1884,7 @@ impl App {
         )
     }
 
-    fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+    pub(crate) fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
         let t = &self.theme;
         let id = tab.id;
         let terminal = TerminalView::new(&tab.screen, self.metrics)
@@ -2133,6 +2249,10 @@ impl App {
             .collect();
         subscriptions.push(keyboard::listen().map(Message::Key));
         subscriptions.push(window::resize_events().map(|(_, size)| Message::Resized(size)));
+        // Glisser d'un onglet vers un volet : pointeur suivi seulement pendant le glisser.
+        if self.panes.as_ref().is_some_and(|p| p.drag.is_some()) {
+            subscriptions.push(iced::event::listen_with(crate::panes::drag_event));
+        }
         // Verrouillage automatique : seulement si un coffre existe et que l'écran n'est pas
         // déjà verrouillé.
         if self.can_lock()
@@ -2213,28 +2333,41 @@ impl Default for App {
     }
 }
 
-/// Grille du terminal pour une fenêtre donnée (barre d'onglets, barre de statut et marges ôtées).
-/// Grille du terminal pour une fenêtre donnée : barre latérale (+ sa bordure), barre
-/// d'onglets, en-tête de session, barre d'état et marges ôtées.
+/// Grille du terminal pour une fenêtre donnée, sans volets : voir [`page_area`] et
+/// [`session_grid`].
 pub(crate) fn terminal_grid(
     window: Size,
     theme: &Theme,
     metrics: &CellMetrics,
     button_bar: bool,
 ) -> (usize, usize) {
+    session_grid(page_area(window, theme), theme, metrics, button_bar)
+}
+
+/// Page Terminal sous la barre d'onglets : fenêtre moins la barre latérale (+ sa bordure),
+/// la barre d'onglets et la barre d'état. Les volets se partagent cette zone.
+pub fn page_area(window: Size, theme: &Theme) -> Size {
+    let l = &theme.layout;
+    Size::new(
+        (window.width - l.sidebar_width - 1.0).max(0.0),
+        (window.height - l.tab_bar_height - l.status_bar_height).max(0.0),
+    )
+}
+
+/// Grille d'une session affichée dans `area` : en-tête de session, barre de boutons et
+/// marges ôtées.
+pub fn session_grid(
+    area: Size,
+    theme: &Theme,
+    metrics: &CellMetrics,
+    button_bar: bool,
+) -> (usize, usize) {
     let l = &theme.layout;
     let bar = if button_bar { l.button_bar_height } else { 0.0 };
-    let area = Size::new(
-        (window.width - l.sidebar_width - 1.0 - 2.0 * l.terminal_padding).max(0.0),
-        (window.height
-            - l.tab_bar_height
-            - l.session_header_height
-            - l.status_bar_height
-            - bar
-            - 2.0 * l.terminal_padding)
-            .max(0.0),
-    );
-    metrics.grid_size(area)
+    metrics.grid_size(Size::new(
+        (area.width - 2.0 * l.terminal_padding).max(0.0),
+        (area.height - l.session_header_height - bar - 2.0 * l.terminal_padding).max(0.0),
+    ))
 }
 
 /// Nom court d'un chiffrement (`chacha20-poly1305@openssh.com` → `chacha20-poly1305`).

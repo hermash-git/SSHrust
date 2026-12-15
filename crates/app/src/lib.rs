@@ -15,6 +15,7 @@ pub mod keychain;
 pub mod locking;
 pub mod nav;
 pub mod palette;
+pub mod panes;
 pub mod session;
 pub mod session_log;
 pub mod settings;

@@ -74,6 +74,9 @@ pub enum Action {
     Import,
     Lock,
     ToggleButtonBar,
+    SplitPane(iced::widget::pane_grid::Axis),
+    ClosePane,
+    ToggleBroadcast,
 }
 
 /// Un résultat affiché.
@@ -186,6 +189,36 @@ impl App {
             &format!("Ctrl {} B", t!("key-shift")),
             Action::ToggleButtonBar,
         ));
+        if !self.tabs.is_empty() {
+            use iced::widget::pane_grid::Axis;
+            let shift = t!("key-shift");
+            items.push(action(
+                t!("shortcut-split-right"),
+                "",
+                &format!("Ctrl {shift} D"),
+                Action::SplitPane(Axis::Vertical),
+            ));
+            items.push(action(
+                t!("shortcut-split-down"),
+                "",
+                &format!("Ctrl {shift} E"),
+                Action::SplitPane(Axis::Horizontal),
+            ));
+            if self.panes.is_some() {
+                items.push(action(
+                    t!("shortcut-close-pane"),
+                    "",
+                    &format!("Ctrl {shift} X"),
+                    Action::ClosePane,
+                ));
+                items.push(action(
+                    t!("shortcut-broadcast"),
+                    "",
+                    &format!("Ctrl {shift} I"),
+                    Action::ToggleBroadcast,
+                ));
+            }
+        }
         if self.can_lock() {
             items.push(action(
                 t!("shortcut-lock"),
@@ -357,6 +390,12 @@ impl App {
                 self.toggle_button_bar();
                 Task::none()
             }
+            Action::SplitPane(axis) => {
+                let _ = self.update(Message::ShowPage(Page::Terminal));
+                self.update(Message::SplitPane(axis))
+            }
+            Action::ClosePane => self.update(Message::ClosePane),
+            Action::ToggleBroadcast => self.update(Message::ToggleBroadcast),
             Action::NewSnippet => {
                 let _ = self.update(Message::ShowPage(Page::Snippets));
                 self.update(Message::Snippets(crate::snippets::SnippetMsg::New))

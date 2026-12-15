@@ -35,6 +35,9 @@ pub enum TabState {
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyOutcome {
     Handled,
+    /// Touche tapée dans la session (octets envoyés) : à répéter dans les autres volets
+    /// quand la saisie partagée est active.
+    Typed,
     Copy(String),
     Paste,
 }
@@ -358,13 +361,31 @@ impl Tab {
             }
         }
 
-        let key = key_for_terminal(key, modified_key, location);
-        if let Some(bytes) = encode_key(key, modifiers, text, mode) {
-            self.engine.scroll_to_bottom();
-            self.refresh();
-            self.send(Command::Write(bytes));
+        if self.type_key(key, modified_key, location, modifiers, text) {
+            KeyOutcome::Typed
+        } else {
+            KeyOutcome::Handled
         }
-        KeyOutcome::Handled
+    }
+
+    /// Tape une touche dans la session, encodée selon le mode de CE terminal (curseur
+    /// applicatif de vim, etc.) ; sans aucun raccourci. `true` si des octets sont partis.
+    pub fn type_key(
+        &mut self,
+        key: &Key,
+        modified_key: &Key,
+        location: Location,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> bool {
+        let key = key_for_terminal(key, modified_key, location);
+        let Some(bytes) = encode_key(key, modifiers, text, self.engine.input_mode()) else {
+            return false;
+        };
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.send(Command::Write(bytes));
+        true
     }
 
     /// Ouvre la barre de recherche (ou la garde ouverte avec son texte).
