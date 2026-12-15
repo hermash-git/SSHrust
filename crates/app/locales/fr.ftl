@@ -152,8 +152,8 @@ home-summary =
         [one] { $hosts } hôte
        *[other] { $hosts } hôtes
     } · { $groups ->
-        [one] { $groups } groupe
-       *[other] { $groups } groupes
+        [one] { $groups } dossier
+       *[other] { $groups } dossiers
     } · { $online } en ligne maintenant
 home-import-ssh-config = Importer ~/.ssh/config
 home-new-host = + Nouvel hôte
@@ -227,7 +227,7 @@ hostkey-blocked = La connexion est bloquée tant que vous n'avez pas choisi.
 key-escape = Échap
 palette-filter-all = Tout
 palette-filter-actions = Actions
-palette-group = groupe { $group }
+palette-group = dossier { $group }
 palette-via = via { $jump }
 palette-connect = Connecter
 palette-open-tab = onglet ouvert

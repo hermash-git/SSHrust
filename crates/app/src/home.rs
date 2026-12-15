@@ -115,13 +115,18 @@ impl App {
         }
     }
 
-    /// « 6 hôtes · 3 groupes · 2 en ligne maintenant ».
+    /// « 6 hôtes · 3 dossiers · 2 en ligne maintenant ».
     fn hosts_summary(&self) -> String {
         let Ok(store) = &self.store else {
             return String::new();
         };
         let hosts = store.hosts();
-        let groups: HashSet<&str> = hosts.iter().filter_map(|h| h.group.as_deref()).collect();
+        // Dossiers, parents compris (« Client/Site » compte « Client » et « Client/Site »).
+        let groups: HashSet<String> = hosts
+            .iter()
+            .filter_map(|h| h.group.as_deref().and_then(normalize_folder))
+            .flat_map(|p| folder_ancestors(&p))
+            .collect();
         let online = hosts.iter().filter(|h| self.host_online(h.id)).count();
         t!(
             "home-summary",
@@ -298,10 +303,24 @@ impl App {
             ),
             None => (key.clone(), 0),
         };
+        // Hôtes du dossier et de ses sous-dossiers (un parent sans hôte direct n'affiche pas 0).
+        let total = match &path {
+            Some(p) => self
+                .visible_hosts()
+                .iter()
+                .filter(|h| {
+                    h.group
+                        .as_deref()
+                        .and_then(normalize_folder)
+                        .is_some_and(|g| g == *p || g.starts_with(&format!("{p}/")))
+                })
+                .count(),
+            None => hosts.len(),
+        };
         let title = format!(
             "{}  ·  {}{}",
             name.to_uppercase(),
-            hosts.len(),
+            total,
             if collapsed { "  ▸" } else { "" }
         );
         let mut header = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);

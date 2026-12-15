@@ -124,9 +124,10 @@ impl App {
                 detail.push_str(&format!(":{}", host.port));
             }
             if let Some(group) = &host.group {
+                let folder = crate::form::folder_label(group);
                 detail.push_str(&format!(
                     " · {}",
-                    t!("palette-group", group = group.as_str())
+                    t!("palette-group", group = folder.as_str())
                 ));
             }
             if let Some(jump) = host.jump.and_then(|id| self.host(id)) {
