@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use iced::{Task, window};
-use sshrust_core::{Entry, EntryKind, Host, HostAuth, HostKeyPolicy, HostStore, Target};
+use sshrust_core::{
+    Entry, EntryKind, Folder, HighlightColor, Host, HostAuth, HostKeyPolicy, HostStore, Target,
+};
 
 use crate::app::{App, Message, Modal};
 use crate::form::{HostForm, Probe};
@@ -24,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 20] = [
+pub const SCENES: [&str; 22] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -45,6 +47,8 @@ pub const SCENES: [&str; 20] = [
     "18-barre-boutons",
     "19-reglages-journaux",
     "20-volets",
+    "21-dossiers",
+    "22-reglages-dossier",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -683,9 +687,52 @@ impl App {
                 }
                 self.active = Some(100);
             }
+            "21-dossiers" => self.stage_folders(),
+            "22-reglages-dossier" => {
+                let path = format!("{}/Production", tr("Client A", "Customer A"));
+                let _ = self.update(Message::EditFolder(path));
+            }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}
         }
+    }
+
+    /// Dossiers imbriqués (étape 22) : hôtes rangés dans « Client A › Production » (rouge,
+    /// utilisateur et rebond hérités) et « Client A › Production › Bases », réglages de dossier.
+    fn stage_folders(&mut self) {
+        let client = tr("Client A", "Customer A");
+        let prod = format!("{client}/Production");
+        let bases = format!("{prod}/{}", tr("Bases", "Databases"));
+        if let Ok(store) = &mut self.store {
+            for (id, folder) in [(1, &prod), (2, &prod), (3, &bases)] {
+                store.update(id, |h| {
+                    h.group = Some(folder.clone());
+                    h.user = String::new();
+                    h.auth = HostAuth::Inherit;
+                });
+            }
+            store.update(2, |h| h.color = Some(HighlightColor::Yellow));
+            store.set_folder(Folder {
+                path: client.into(),
+                auth: Some(HostAuth::Agent),
+                ..Folder::default()
+            });
+            store.set_folder(Folder {
+                path: prod.clone(),
+                user: Some("deploy".into()),
+                jump: Some(4),
+                color: Some(HighlightColor::Red),
+                log: true,
+                ..Folder::default()
+            });
+            store.set_folder(Folder {
+                path: bases,
+                user: Some("postgres".into()),
+                ..Folder::default()
+            });
+        }
+        self.panes = None;
+        let _ = self.show_page(crate::app::Page::Hosts);
     }
 
     /// Prépare la scène `index`, laisse l'interface se dessiner, puis capture la fenêtre.
