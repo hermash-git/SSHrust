@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sshrust_core::HighlightRule;
+
+use crate::highlights::Preset;
 
 /// Taille de police du terminal autorisée.
 pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
@@ -76,6 +79,12 @@ pub struct Settings {
     pub check_updates: bool,
     /// Dernière recherche de mise à jour (secondes Unix).
     pub last_update_check: u64,
+    /// Préréglages de surlignage activés (aucun par défaut : beaucoup d'utilisateurs ne
+    /// gèrent pas d'équipements réseau).
+    pub highlight_presets: Vec<Preset>,
+    /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
+    #[serde(rename = "highlight")]
+    pub highlights: Vec<HighlightRule>,
 }
 
 impl Default for Settings {
@@ -90,6 +99,8 @@ impl Default for Settings {
             auto_lock_minutes: 15,
             check_updates: true,
             last_update_check: 0,
+            highlight_presets: Vec::new(),
+            highlights: Vec::new(),
         }
     }
 }
@@ -112,6 +123,14 @@ impl Settings {
         if !AUTO_LOCK_CHOICES.contains(&self.auto_lock_minutes) {
             self.auto_lock_minutes = Self::default().auto_lock_minutes;
         }
+        let mut presets = Vec::new();
+        for preset in self.highlight_presets {
+            if !presets.contains(&preset) {
+                presets.push(preset);
+            }
+        }
+        self.highlight_presets = presets;
+        self.highlights.truncate(crate::highlights::MAX_RULES);
         if self.terminal_font.trim().is_empty() {
             self.terminal_font = DEFAULT_FONT.into();
         }
@@ -180,6 +199,12 @@ mod tests {
             auto_lock_minutes: 0,
             check_updates: false,
             last_update_check: 1_765_600_000,
+            highlight_presets: vec![Preset::Interface, Preset::Negative],
+            highlights: vec![HighlightRule {
+                pattern: r"\bcore\d+".into(),
+                regex: true,
+                color: sshrust_core::HighlightColor::Magenta,
+            }],
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -193,6 +218,12 @@ mod tests {
                 .unwrap()
                 .contains("language = \"en\"")
         );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[highlight]]"), "{text}");
+        assert!(
+            text.contains("highlight_presets") && text.contains("\"interface\""),
+            "{text}"
+        );
         // Champs manquants : valeurs par défaut pour eux seulement.
         std::fs::write(&path, "theme = \"light\"\n").unwrap();
         let partial = Settings::load(&path);
@@ -200,6 +231,8 @@ mod tests {
         assert_eq!(partial.terminal_font_size, 13);
         // Fichier d'avant l'étape 17 : la langue suit le système.
         assert_eq!(partial.language, LanguageChoice::System);
+        // Fichier d'avant l'étape 18 : aucun surlignage.
+        assert!(partial.highlight_presets.is_empty() && partial.highlights.is_empty());
     }
 
     #[test]

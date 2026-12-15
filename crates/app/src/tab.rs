@@ -10,6 +10,9 @@ use sshrust_terminal::{
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::session::{Command, Connection, SecretSlot, SessionEvent, TabId};
+
+/// Durée d'une image à 60 Hz.
+const FRAME: Duration = Duration::from_millis(16);
 use crate::t;
 use crate::ui::Status;
 
@@ -75,6 +78,9 @@ pub struct Tab {
     reconnecting: bool,
     /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
     pub demo: bool,
+    /// Sortie reçue pas encore copiée dans `screen` (flot rapide : une copie par image).
+    stale: bool,
+    last_refresh: Instant,
     /// Barre de recherche ouverte (Ctrl+Maj+F) : texte cherché et compteur.
     pub search: Option<SearchBar>,
 }
@@ -113,6 +119,8 @@ impl Tab {
             reconnecting: false,
             demo: false,
             search: None,
+            stale: false,
+            last_refresh: Instant::now(),
         }
     }
 
@@ -157,6 +165,12 @@ impl Tab {
         self.refresh();
     }
 
+    /// Règles de surlignage (hôte, globales, préréglages), dans l'ordre de priorité.
+    pub fn set_highlights(&mut self, rules: &[sshrust_terminal::Highlight]) {
+        self.engine.set_highlights(rules);
+        self.refresh();
+    }
+
     /// Forme du curseur par défaut (réglages).
     pub fn set_cursor(&mut self, shape: sshrust_terminal::CursorShape) {
         self.engine.set_default_cursor(shape);
@@ -165,6 +179,31 @@ impl Tab {
 
     fn refresh(&mut self) {
         self.screen = self.engine.snapshot();
+        self.stale = false;
+        self.last_refresh = Instant::now();
+    }
+
+    /// Sortie du serveur : copie de l'écran tout de suite (écho d'une frappe), sauf si la
+    /// précédente date de moins d'une image. Pendant un flot, l'app recopie alors l'écran
+    /// à chaque image (`refresh_if_stale`) : le surlignage, recalculé à chaque copie, n'est
+    /// pas payé pour chaque paquet reçu.
+    fn output_refresh(&mut self) {
+        if self.last_refresh.elapsed() >= FRAME {
+            self.refresh();
+        } else {
+            self.stale = true;
+        }
+    }
+
+    /// Des octets reçus attendent d'être affichés.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    pub fn refresh_if_stale(&mut self) {
+        if self.stale {
+            self.refresh();
+        }
     }
 
     /// Message local affiché dans le terminal (fermeture, erreur).
@@ -197,7 +236,7 @@ impl Tab {
                 if !replies.is_empty() {
                     self.send(Command::Write(replies));
                 }
-                self.refresh();
+                self.output_refresh();
             }
             SessionEvent::Closed(code, reason) => {
                 self.commands = None;

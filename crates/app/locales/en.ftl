@@ -616,3 +616,36 @@ err-vault-io = cannot read or write the keychain { $file }: { $error }
 err-vault-encrypt = encryption failed: { $error }
 err-master-too-short = At least { $min } characters.
 err-master-mismatch = The two entries do not match.
+
+## Keyword highlighting (Settings › Highlighting, host form)
+
+settings-section-highlighting = Highlighting
+settings-hl-presets = Network presets
+settings-hl-presets-hint = Color the states, addresses and interfaces of network devices and servers. Only the display changes, never what the server sends.
+settings-hl-rules = Personal rules
+settings-hl-rules-hint = For every session, after the host's own rules and before the presets. The first rule that colors a word wins.
+form-section-highlighting = Highlighting
+form-highlighting-hint = Rules for this host only, before personal rules and presets (Settings › Highlighting). Saved with the host.
+hl-preset-warning = Warnings
+hl-preset-negative = Negative states, errors
+hl-preset-positive = Positive states
+hl-preset-ipv4 = IPv4 addresses
+hl-preset-ipv6 = IPv6 addresses
+hl-preset-mac = MAC addresses
+hl-preset-interface = Interface names
+hl-color-red = Red
+hl-color-green = Green
+hl-color-yellow = Yellow
+hl-color-blue = Blue
+hl-color-magenta = Magenta
+hl-color-cyan = Cyan
+hl-kind-word = Word
+hl-kind-regex = Regex
+hl-no-rules = No rules.
+hl-pattern-placeholder = Word or regex to color
+hl-add = Add
+hl-regex-hint = Regular expression: case is ignored unless it contains an uppercase letter; \b marks a word boundary; ^ and $ do not mark the start and end of a line.
+hl-error-empty = Type a word or a regex.
+hl-error-too-long = At most { $max } characters.
+hl-error-invalid = Invalid regex: { $detail }
+hl-error-too-many = At most { $max } rules.

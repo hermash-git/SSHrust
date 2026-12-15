@@ -51,6 +51,10 @@ pub struct Host {
     /// `ProxyJump` lu dans `~/.ssh/config`, résolu par [`HostStore::import`] ; jamais écrit.
     #[serde(skip)]
     pub import_jump: Option<String>,
+    /// Règles de surlignage propres à l'hôte (`[[hosts.highlight]]`), prioritaires sur
+    /// les règles globales.
+    #[serde(default, rename = "highlight", skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<HighlightRule>,
 }
 
 fn default_port() -> u16 {
@@ -128,6 +132,55 @@ impl Snippet {
             || self.name.to_lowercase().contains(&query)
             || self.command.to_lowercase().contains(&query)
     }
+}
+
+/// Couleur d'une règle de surlignage : une couleur du thème (palette ANSI), pour rester
+/// lisible en clair comme en sombre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HighlightColor {
+    #[default]
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+}
+
+impl HighlightColor {
+    pub const ALL: [Self; 6] = [
+        Self::Red,
+        Self::Green,
+        Self::Yellow,
+        Self::Blue,
+        Self::Magenta,
+        Self::Cyan,
+    ];
+
+    /// Indice dans les 16 couleurs ANSI (couleurs normales 1 à 6).
+    pub fn ansi_index(self) -> usize {
+        match self {
+            Self::Red => 1,
+            Self::Green => 2,
+            Self::Yellow => 3,
+            Self::Blue => 4,
+            Self::Magenta => 5,
+            Self::Cyan => 6,
+        }
+    }
+}
+
+/// Règle de surlignage : un mot cherché tel quel, ou une expression régulière. Seul
+/// l'affichage change, jamais les octets reçus.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HighlightRule {
+    pub pattern: String,
+    /// Expression régulière (sinon mot littéral, limites de mot ajoutées).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub regex: bool,
+    #[serde(default)]
+    pub color: HighlightColor,
 }
 
 /// Erreurs de lecture ou d'écriture du fichier d'hôtes.
@@ -460,6 +513,7 @@ pub fn import_ssh_config(
             jump: None,
             // ssh2-config découpe la liste « a,b » ; on la recolle pour la signaler telle quelle.
             import_jump: params.proxy_jump.as_ref().map(|jumps| jumps.join(",")),
+            highlights: Vec::new(),
             name: alias,
         });
     }
@@ -507,6 +561,7 @@ pub(crate) mod tests {
             last_connected: None,
             tunnels: Vec::new(),
             jump: None,
+            highlights: Vec::new(),
             import_jump: None,
         }
     }
@@ -718,6 +773,41 @@ pub(crate) mod tests {
         assert_eq!(reloaded.get(id).unwrap().tunnels, h.tunnels);
     }
 
+    #[test]
+    fn highlight_rules_are_saved_with_their_host_and_old_files_still_open() {
+        use crate::{HighlightColor, HighlightRule};
+        let path = temp_dir().join("hosts.toml");
+        // Fichier d'avant l'étape 18 (aucune règle) : il s'ouvre sans perte.
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "version = 1\n[[hosts]]\nid = 1\nname = \"r1\"\naddress = \"10.0.0.1\"\n\
+             user = \"admin\"\nauth = { method = \"password\" }\n",
+        )
+        .unwrap();
+        let mut store = HostStore::load(&path).unwrap();
+        let mut h = store.get(1).unwrap().clone();
+        assert!(h.highlights.is_empty());
+        h.highlights = vec![
+            HighlightRule {
+                pattern: "up".into(),
+                regex: false,
+                color: HighlightColor::Green,
+            },
+            HighlightRule {
+                pattern: r"Gi\d+/\d+".into(),
+                regex: true,
+                color: HighlightColor::Cyan,
+            },
+        ];
+        store.upsert(h.clone());
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[hosts.highlight]]"), "{text}");
+        assert!(text.contains("color = \"cyan\""), "{text}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(1).unwrap().highlights, h.highlights);
+    }
     #[test]
     fn corrupted_file_is_an_error_and_is_kept() {
         let path = temp_dir().join("hosts.toml");

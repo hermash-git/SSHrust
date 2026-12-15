@@ -8,6 +8,7 @@ use sshrust_vault::check_master;
 use sshrust_vault::secrecy::SecretString;
 
 use crate::app::{App, Message, Page};
+use crate::highlights::{self, Preset, RuleDraft, RuleEdit};
 use crate::i18n::{self, Lang};
 use crate::locking::VaultState;
 use crate::settings::{
@@ -22,6 +23,7 @@ pub enum Section {
     #[default]
     Appearance,
     Terminal,
+    Highlighting,
     Security,
     Updates,
 }
@@ -45,6 +47,8 @@ pub enum SettingsMsg {
     MasterNew(String),
     MasterConfirm(String),
     ChangeMaster,
+    Preset(Preset, bool),
+    Rule(RuleEdit),
 }
 
 /// État de l'écran (champs du changement de mot de passe maître effacés à la fermeture).
@@ -57,6 +61,8 @@ pub struct SettingsPage {
     pub master_new: Zeroizing<String>,
     pub master_confirm: Zeroizing<String>,
     pub master_message: Option<(String, bool)>,
+    /// Règle de surlignage en cours de saisie.
+    pub rule_draft: RuleDraft,
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
@@ -189,6 +195,23 @@ impl App {
                 }
             }
             SettingsMsg::ChangeMaster => return self.change_master(),
+            SettingsMsg::Preset(preset, on) => {
+                self.settings.highlight_presets.retain(|p| *p != preset);
+                if on {
+                    self.settings.highlight_presets.push(preset);
+                }
+                self.refresh_highlights();
+                self.save_settings();
+            }
+            SettingsMsg::Rule(edit) => {
+                let Some(page) = &mut self.settings_page else {
+                    return Task::none();
+                };
+                if page.rule_draft.apply(edit, &mut self.settings.highlights) {
+                    self.refresh_highlights();
+                    self.save_settings();
+                }
+            }
         }
         Task::none()
     }
@@ -243,6 +266,7 @@ impl App {
         let sections = column![
             item(t!("settings-section-appearance"), Section::Appearance),
             item(t!("settings-section-terminal"), Section::Terminal),
+            item(t!("settings-section-highlighting"), Section::Highlighting),
             item(t!("settings-section-security"), Section::Security),
             item(t!("settings-section-updates"), Section::Updates),
         ]
@@ -252,6 +276,7 @@ impl App {
         let content: Element<'_, Message> = match page.section {
             Section::Appearance => self.appearance_section(),
             Section::Terminal => self.terminal_section(page),
+            Section::Highlighting => self.highlighting_section(page),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
         };
@@ -611,6 +636,59 @@ impl App {
             .width(Length::Fill)
             .style(move |_| ui::card(t))
             .into()
+    }
+
+    /// Surlignage : préréglages réseau (interrupteurs, exemple dans la couleur du préréglage
+    /// sur le fond du terminal), puis règles globales.
+    fn highlighting_section<'a>(&'a self, page: &'a SettingsPage) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let palette = t.terminal_palette();
+        let terminal_bg = palette.background;
+        let terminal_bg = Color::from_rgb8(terminal_bg.r, terminal_bg.g, terminal_bg.b);
+        let mut presets = column![].spacing(t.spacing.x(1.0));
+        for preset in Preset::ALL {
+            let on = self.settings.highlight_presets.contains(&preset);
+            let color = palette.ansi[preset.color().ansi_index()];
+            let sample = container(
+                text(preset.sample())
+                    .font(fonts::MONO)
+                    .size(t.text.sm)
+                    .color(Color::from_rgb8(color.r, color.g, color.b)),
+            )
+            .padding([t.spacing.x(0.25), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(terminal_bg, None));
+            presets = presets.push(
+                row![
+                    ui::switch(t, on, move |on| Message::Settings(SettingsMsg::Preset(
+                        preset, on
+                    ))),
+                    text(preset.label())
+                        .size(t.text.md)
+                        .color(c.text)
+                        .width(200),
+                    sample,
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            );
+        }
+        column![
+            self.heading(t!("settings-hl-presets"), t!("settings-hl-presets-hint")),
+            presets,
+            Space::new().height(t.spacing.x(1.0)),
+            self.heading(t!("settings-hl-rules"), t!("settings-hl-rules-hint")),
+            highlights::editor(
+                t,
+                &self.settings.highlights,
+                &page.rule_draft,
+                "settings-hl-pattern",
+                |edit| Message::Settings(SettingsMsg::Rule(edit)),
+            ),
+        ]
+        .spacing(t.spacing.x(1.5))
+        .max_width(720)
+        .into()
     }
 
     fn security_section<'a>(&'a self, page: &'a SettingsPage) -> Element<'a, Message> {

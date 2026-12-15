@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, KnownHosts, PublicKey};
+use sshrust_core::{HighlightRule, Host, HostAuth, KnownHosts, PublicKey};
 
+use crate::highlights::{self, RuleDraft, RuleEdit};
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
 use crate::{fonts, t, ui};
@@ -24,6 +25,7 @@ pub enum FormSection {
     General,
     Auth,
     HostKey,
+    Highlighting,
 }
 
 /// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
@@ -65,6 +67,8 @@ pub enum FormMessage {
     /// Rebond choisi (identifiant 0 = connexion directe).
     Jump(HostChoice),
     Section(FormSection),
+    /// Règles de surlignage propres à l'hôte.
+    Highlight(RuleEdit),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -119,6 +123,9 @@ pub struct HostForm {
     pub jump: Option<u64>,
     /// Rebonds possibles (hôtes enregistrés qui ne créent pas de boucle), remplis par l'app.
     pub jump_choices: Vec<HostChoice>,
+    /// Règles de surlignage propres à l'hôte et règle en cours de saisie.
+    pub highlights: Vec<HighlightRule>,
+    pub highlight_draft: RuleDraft,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -144,6 +151,8 @@ impl HostForm {
             tunnels: Vec::new(),
             jump: None,
             jump_choices: Vec::new(),
+            highlights: Vec::new(),
+            highlight_draft: RuleDraft::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -174,6 +183,8 @@ impl HostForm {
             tunnels: host.tunnels.clone(),
             jump: host.jump,
             jump_choices: Vec::new(),
+            highlights: host.highlights.clone(),
+            highlight_draft: RuleDraft::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -259,6 +270,7 @@ impl HostForm {
             tunnels: self.tunnels.clone(),
             jump: self.jump,
             import_jump: None,
+            highlights: self.highlights.clone(),
         })
     }
 
@@ -352,6 +364,10 @@ impl HostForm {
                 self.probe = Probe::Idle;
             }
             FormMessage::Section(section) => self.section = section,
+            FormMessage::Highlight(edit) => {
+                // Enregistré avec l'hôte (bouton « Enregistrer »), pas tout de suite.
+                self.highlight_draft.apply(edit, &mut self.highlights);
+            }
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -459,6 +475,13 @@ impl HostForm {
                     self.section == FormSection::HostKey,
                     FormMessage::Section(FormSection::HostKey),
                 ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-highlighting"),
+                    None,
+                    self.section == FormSection::Highlighting,
+                    FormMessage::Section(FormSection::Highlighting),
+                ),
             ]
             .spacing(t.spacing.x(0.5)),
         )
@@ -475,6 +498,24 @@ impl HostForm {
                     .size(t.text.xl)
                     .color(c.text),
                 self.fingerprint_view(t),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Highlighting => column![
+                column![
+                    text(t!("form-section-highlighting"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(t, t!("form-highlighting-hint")),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                highlights::editor(
+                    t,
+                    &self.highlights,
+                    &self.highlight_draft,
+                    "form-hl-pattern",
+                    FormMessage::Highlight,
+                ),
             ]
             .spacing(t.spacing.x(2.0))
             .into(),

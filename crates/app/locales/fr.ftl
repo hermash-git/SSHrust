@@ -627,3 +627,36 @@ err-vault-io = lecture ou écriture du trousseau { $file } impossible : { $error
 err-vault-encrypt = chiffrement impossible : { $error }
 err-master-too-short = Au moins { $min } caractères.
 err-master-mismatch = Les deux saisies ne correspondent pas.
+
+## Surlignage de mots-clés (Réglages › Surlignage, formulaire d’hôte)
+
+settings-section-highlighting = Surlignage
+settings-hl-presets = Préréglages réseau
+settings-hl-presets-hint = Colorent les états, adresses et interfaces des équipements réseau et des serveurs. Seul l’affichage change, jamais ce que le serveur envoie.
+settings-hl-rules = Règles personnelles
+settings-hl-rules-hint = Pour toutes les sessions, après les règles propres à l’hôte et avant les préréglages. La première règle qui colore un mot l’emporte.
+form-section-highlighting = Surlignage
+form-highlighting-hint = Règles propres à cet hôte, prioritaires sur les règles personnelles et les préréglages (Réglages › Surlignage). Enregistrées avec l’hôte.
+hl-preset-warning = Avertissements
+hl-preset-negative = États négatifs, erreurs
+hl-preset-positive = États positifs
+hl-preset-ipv4 = Adresses IPv4
+hl-preset-ipv6 = Adresses IPv6
+hl-preset-mac = Adresses MAC
+hl-preset-interface = Noms d’interfaces
+hl-color-red = Rouge
+hl-color-green = Vert
+hl-color-yellow = Jaune
+hl-color-blue = Bleu
+hl-color-magenta = Magenta
+hl-color-cyan = Cyan
+hl-kind-word = Mot
+hl-kind-regex = Expression
+hl-no-rules = Aucune règle.
+hl-pattern-placeholder = Mot ou expression à colorer
+hl-add = Ajouter
+hl-regex-hint = Expression régulière : la casse est ignorée sauf si elle contient une majuscule ; \b marque une limite de mot ; ^ et $ ne marquent pas le début et la fin de ligne.
+hl-error-empty = Saisissez un mot ou une expression.
+hl-error-too-long = { $max } caractères au plus.
+hl-error-invalid = Expression invalide : { $detail }
+hl-error-too-many = { $max } règles au plus.

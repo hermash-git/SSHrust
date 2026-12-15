@@ -31,6 +31,8 @@ unic-langid.workspace = true
 sys-locale.workspace = true
 
 [dev-dependencies]
+# `time` : délais des tests contre le serveur SSH local (tokio est déjà une dépendance).
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 ttf-parser.workspace = true
 
 [lints]

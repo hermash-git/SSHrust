@@ -271,6 +271,7 @@ mod tests {
                 tunnels: Vec::new(),
                 jump,
                 import_jump: None,
+                highlights: Vec::new(),
             });
         }
         app.store = Ok(store);

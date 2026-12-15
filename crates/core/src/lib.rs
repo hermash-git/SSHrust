@@ -12,8 +12,8 @@ pub use error::{
     AgentProblem, AuthMethod, ChannelRequest, Error, Refusal, Result, SftpProblem, TunnelProblem,
 };
 pub use hosts::{
-    Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, Snippet, StoreError,
-    import_ssh_config,
+    HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport, JumpError,
+    Snippet, StoreError, import_ssh_config,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;

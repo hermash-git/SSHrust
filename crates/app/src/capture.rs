@@ -24,7 +24,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 15] = [
+pub const SCENES: [&str; 17] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -40,6 +40,8 @@ pub const SCENES: [&str; 15] = [
     "13-snippets",
     "14-palette",
     "15-mises-a-jour",
+    "16-surlignage",
+    "17-reglages-surlignage",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -87,6 +89,7 @@ fn demo_host(
         tunnels: Vec::new(),
         jump: None,
         import_jump: None,
+        highlights: Vec::new(),
     }
 }
 
@@ -538,6 +541,55 @@ impl App {
                 let _ = self.open_settings();
                 if let Some(page) = &mut self.settings_page {
                     page.section = crate::settings_view::Section::Updates;
+                }
+            }
+            "16-surlignage" => {
+                // Préréglages réseau sur une session vers un commutateur (sortie d'exemple).
+                self.settings.highlight_presets = crate::highlights::Preset::ALL.to_vec();
+                if let Some(connection) = self.tabs.first().map(|t| t.connection.clone()) {
+                    let mut tab = Tab::new(
+                        300,
+                        "core-sw-01".into(),
+                        connection,
+                        SecretSlot::default(),
+                        self.demo_grid(),
+                        self.theme.terminal_palette(),
+                    );
+                    tab.demo = true;
+                    tab.state = TabState::Connected {
+                        since: Instant::now() - Duration::from_secs(95),
+                    };
+                    let text = format!(
+                        "demo@bastion:~$ ip a\n{}demo@bastion:~$ ssh core-sw-01\n\
+                         core-sw-01#show interfaces\n{}core-sw-01#",
+                        include_str!("../../../docker/samples/ip-a.txt"),
+                        include_str!("../../../docker/samples/show-interfaces.txt"),
+                    );
+                    tab.show(text.replace('\n', "\r\n").as_bytes());
+                    self.tabs.push(tab);
+                }
+                self.refresh_highlights();
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(300));
+            }
+            "17-reglages-surlignage" => {
+                self.settings.highlights = vec![
+                    sshrust_core::HighlightRule {
+                        pattern: "%LINEPROTO-5-UPDOWN".into(),
+                        regex: false,
+                        color: sshrust_core::HighlightColor::Magenta,
+                    },
+                    sshrust_core::HighlightRule {
+                        pattern: r"\bBGP\b.*Idle".into(),
+                        regex: true,
+                        color: sshrust_core::HighlightColor::Red,
+                    },
+                ];
+                let _ = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = Section::Highlighting;
+                    page.rule_draft.pattern = "Vlan".into();
+                    page.rule_draft.color = sshrust_core::HighlightColor::Blue;
                 }
             }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),

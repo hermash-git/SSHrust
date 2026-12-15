@@ -219,6 +219,8 @@ pub enum Message {
     /// Clic hors de la palette.
     ClosePalette,
     Tick,
+    /// Nouvelle image pendant un flot de sortie : écrans en retard recopiés.
+    Frame,
     // Accueil
     Search(String),
     SelectHost(u64),
@@ -439,6 +441,24 @@ impl App {
 
     pub(crate) fn host(&self, id: u64) -> Option<&Host> {
         self.store.as_ref().ok()?.get(id)
+    }
+
+    /// Règles de surlignage d'une session de cet hôte (hôte, puis globales, puis préréglages).
+    fn highlights_for(&self, host_id: u64) -> Vec<sshrust_terminal::Highlight> {
+        let host_rules = self.host(host_id).map_or(&[][..], |h| &h.highlights[..]);
+        crate::highlights::engine_rules(host_rules, &self.settings, &self.theme.terminal_palette())
+    }
+
+    /// Réapplique le surlignage à tous les terminaux (règles, préréglages ou thème changés).
+    pub(crate) fn refresh_highlights(&mut self) {
+        let rules: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| self.highlights_for(tab.connection.host_id))
+            .collect();
+        for (tab, rules) in self.tabs.iter_mut().zip(rules) {
+            tab.set_highlights(&rules);
+        }
     }
 
     /// Vrai si une session connectée existe pour cet hôte (pastille verte).
@@ -709,6 +729,7 @@ impl App {
             self.set_active(Some(id));
             return Task::none();
         }
+        let rules = self.highlights_for(host.id);
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
@@ -719,6 +740,7 @@ impl App {
         ));
         if let Some(tab) = self.tabs.last_mut() {
             tab.set_cursor(self.settings.cursor.shape());
+            tab.set_highlights(&rules);
         }
         self.set_active(Some(id));
         Task::none()
@@ -997,6 +1019,11 @@ impl App {
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
             Message::Tick => {}
+            Message::Frame => {
+                for tab in &mut self.tabs {
+                    tab.refresh_if_stale();
+                }
+            }
             Message::Search(value) => self.search = value,
             Message::SelectHost(id) => {
                 self.selected = Some(id);
@@ -1228,6 +1255,8 @@ impl App {
                         self.form = None;
                         self.selected = Some(id);
                         self.info(t!("app-host-saved", name = name.as_str()));
+                        // Règles propres à l'hôte peut-être changées : sessions ouvertes à jour.
+                        self.refresh_highlights();
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
@@ -1486,6 +1515,8 @@ impl App {
         for tab in &mut self.tabs {
             tab.set_palette(palette);
         }
+        // Couleurs du surlignage prises dans la palette : à recalculer.
+        self.refresh_highlights();
         self.save_settings();
     }
 
@@ -2004,6 +2035,10 @@ impl App {
         // Compte à rebours des reconnexions et délai des déconnexions propres.
         if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(Message::RetryTick));
+        }
+        // Flot de sortie : l'écran est recopié une fois par image, pas à chaque paquet.
+        if self.tabs.iter().any(Tab::is_stale) {
+            subscriptions.push(window::frames().map(|_| Message::Frame));
         }
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {

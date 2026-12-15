@@ -7,6 +7,7 @@ pub mod errors;
 pub mod fonts;
 pub mod form;
 pub mod fuzzy;
+pub mod highlights;
 pub mod home;
 pub mod i18n;
 pub mod keychain;

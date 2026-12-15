@@ -609,6 +609,7 @@ mod tests {
                 tunnels: Vec::new(),
                 jump: None,
                 import_jump: None,
+                highlights: Vec::new(),
             });
         }
         store.upsert_snippet(Snippet {
