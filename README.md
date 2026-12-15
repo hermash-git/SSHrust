@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logs and split panes (done, unreleased), nested folders, logon actions, serial port and Telnet.
+> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logs, split panes and nested folders (done, unreleased), logon actions, serial port and Telnet.
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
@@ -28,10 +28,13 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Highlighting settings](docs/captures/en/17-reglages-surlignage.png) | ![Button bar](docs/captures/en/18-barre-boutons.png) |
 | **Session logs** | **Split panes** |
 | ![Session logs](docs/captures/en/19-reglages-journaux.png) | ![Split panes](docs/captures/en/20-volets.png) |
+| **Nested folders** | **Folder settings** |
+| ![Nested folders](docs/captures/en/21-dossiers.png) | ![Folder settings](docs/captures/en/22-reglages-dossier.png) |
 
 ## Features
 
-- **Hosts**: grouped cards with coloured tags (prod, dev…), instant search, "online" filter, context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config` (a banner appears when new hosts are found there).
+- **Hosts**: cards in nested folders (`Customer/Site`) with coloured tags (prod, dev…), instant search, "online" filter, context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config` (a banner appears when new hosts are found there).
+- **Folders and inherited settings**: a folder gives its hosts and sub-folders a default user, authentication method, jump host, colour, buttons, highlighting and session log; a value set on the host wins. A colour per host or folder marks its card and tab (production in red, for example).
 - **Terminal**: multiple tabs, status bar (negotiated algorithms, size), vim / htop / tmux with mouse support (Shift+click for local selection), 256 colours and true colour, scrollback with the mouse wheel, scrollback search (Ctrl+Shift+F, highlighting, match counter), clickable links (Ctrl+click, `http(s)://` and `mailto:` only), mouse selection (double click: word, triple click: line), safe copy and paste (sanitised *bracketed paste*).
 - **Keyword highlighting**: network presets, off by default (up / down states, errors, warnings, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regex, theme colour), for all sessions or for one host. Only the display changes, never the bytes received.
 - **Authentication**: password, private key (with passphrase), SSH agent (`SSH_AUTH_SOCK`; on Windows also the "OpenSSH Authentication Agent" service and Pageant).

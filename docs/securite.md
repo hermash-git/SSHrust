@@ -384,6 +384,30 @@ Tests : `panes::tests` (désactivée au départ, cibles, encodage propre à chaq
 sous deux volets) et `crates/app/tests/panes_docker.rs` (une commande tapée une fois arrive
 dans quatre vraies sessions).
 
+## Dossiers et réglages hérités (22) — 2026-12-15
+
+Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
+
+- **Aucun secret dans un dossier** : un dossier contient un nom d’utilisateur, une *méthode*
+  d’authentification (mot de passe, chemin de clé ou agent), un rebond, des couleurs, des
+  boutons, du surlignage et l’interrupteur de journal. Mots de passe et passphrases restent dans
+  le trousseau ou sont demandés, comme avant.
+- **Un rebond hérité est vérifié comme les autres** : la clé d’hôte de chaque saut est
+  contrôlée (confirmation, blocage si elle a changé). Un rebond de dossier qui créerait une
+  boucle, ou un hôte qui rebondirait par lui-même, est refusé à l’enregistrement du dossier ;
+  un hôte n’hérite jamais de lui-même comme rebond.
+- **Le journal ne fait qu’ajouter** : un hôte est journalisé si le réglage global, l’hôte ou
+  l’un de ses dossiers le demande. Un hôte ne peut pas couper un journal demandé par son
+  dossier (pas de moyen discret d’y échapper).
+- **Les anciens fichiers s’ouvrent sans perte** : un `hosts.toml` sans dossiers s’ouvre tel
+  quel ; l’ancien groupe d’import `~/.ssh/config` devient le dossier `SSH config` (sinon le
+  `/` créerait un sous-dossier `~/.ssh`).
+
+Tests : `hosts::tests` (chemins normalisés, ancien fichier enregistré sans perte, héritage où
+la valeur de l’hôte l’emporte, boucles de rebond refusées, snippet supprimé retiré des barres
+de dossier) et `home::tests` (réglages de dossier enregistrés, boucle refusée depuis
+l’interface).
+
 ## Secrets (état actuel)
 
 - Saisie dans une modale masquée ; le secret part dans un `SecretSlot` (emplacement à usage

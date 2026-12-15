@@ -5,7 +5,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons, journaux de session et volets côte à côte (faits, non publiés), dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons, journaux de session, volets côte à côte et dossiers imbriqués (faits, non publiés), actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -26,10 +26,13 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Réglages du surlignage](docs/captures/17-reglages-surlignage.png) | ![Barre de boutons](docs/captures/18-barre-boutons.png) |
 | **Journaux de session** | **Volets côte à côte** |
 | ![Journaux de session](docs/captures/19-reglages-journaux.png) | ![Volets côte à côte](docs/captures/20-volets.png) |
+| **Dossiers imbriqués** | **Réglages d’un dossier** |
+| ![Dossiers imbriqués](docs/captures/21-dossiers.png) | ![Réglages d’un dossier](docs/captures/22-reglages-dossier.png) |
 
 ## Fonctionnalités
 
-- **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Hôtes** : cartes rangées dans des dossiers imbriqués (`Client/Site`) avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Dossiers et réglages hérités** : un dossier donne à ses hôtes et sous-dossiers un utilisateur, une méthode d’authentification, un rebond, une couleur, des boutons, du surlignage et un journal par défaut ; une valeur fixée sur l’hôte l’emporte. Une couleur par hôte ou dossier marque sa carte et son onglet (la production en rouge, par exemple).
 - **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
 - **Surlignage de mots-clés** : préréglages réseau, désactivés par défaut (états up / down, erreurs, avertissements, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème), pour toutes les sessions ou pour un hôte. Seul l'affichage change, jamais les octets reçus.
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).

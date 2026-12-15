@@ -18,6 +18,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X closes the pane, also from the tab bar and the command palette). Each session gets the size of its pane and follows the separators; a click on a tab shows it in the active pane, a tab dragged onto a pane lands there. Closing a pane never closes its session. **Shared typing** (Ctrl+Shift+I or the tab bar): every key and paste typed in the active pane is also sent to the connected sessions of the other panes, each encoded for its own terminal; a red banner and red pane frames stay visible while it is on, and it is always off at start and stops by itself below two panes.
 
+- **Nested folders and inherited settings**: the host "Group" becomes a **Folder** that can be nested (`Customer/Site/Room`, shown as an indented tree on the Hosts page). A folder's settings (link "Folder settings" on the folder) give default values to its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting rules and session log. An empty field inherits from the parent folder, a value set on the host wins; highlighting rules add up (host, then folders from the nearest, then global rules), and logging is on if the host or any of its folders asks for it. A **colour** per host or folder marks the host card and its tab (for example production in red). A folder jump that would make a loop is refused. Old `hosts.toml` files open without loss; the old import group `~/.ssh/config` is renamed `SSH config`.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

@@ -388,6 +388,27 @@ Code: `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcas
 Tests: `panes::tests` (off at start, targets, per-terminal encoding, stop below two panes) and
 `crates/app/tests/panes_docker.rs` (one command typed once reaches four real sessions).
 
+## Folders and inherited settings (22) — 2026-12-15
+
+Code: `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
+
+- **No secret in a folder**: a folder holds a user name, an authentication *method* (password,
+  key path or agent), a jump host, colours, buttons, highlighting and the log switch. Passwords
+  and passphrases stay in the keychain or are asked for, as before.
+- **An inherited jump host is checked like any other**: the host key of each hop is verified
+  (confirmation, blocked if it changed). A folder jump that would make a loop, or a host that
+  would jump through itself, is refused when the folder is saved; a host can never inherit
+  itself as its jump.
+- **Logging only adds**: a host is logged if the global switch, the host or one of its folders
+  says so. A host cannot turn off a log asked for by its folder (no hidden way to escape it).
+- **Old files open without loss**: a `hosts.toml` without folders opens unchanged; the old
+  import group `~/.ssh/config` becomes the folder `SSH config` (a `/` in a group name would
+  otherwise create a `~/.ssh` sub-folder).
+
+Tests: `hosts::tests` (normalised paths, old file saved without loss, inheritance with the
+host's own value winning, jump loops refused, snippet deletion cleaning folder bars) and
+`home::tests` (folder settings saved, loop refused from the interface).
+
 ## Secrets (current state)
 
 - Typed in a masked modal; the secret goes into a `SecretSlot` (single-use slot emptied when

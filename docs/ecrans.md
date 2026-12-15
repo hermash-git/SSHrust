@@ -15,7 +15,7 @@ Périmètre : tout ce qui est marqué **[v1]** est à faire en premier. Le reste
 
 Objectif : voir et lancer ses connexions.
 
-- Barre latérale gauche : groupes d'hôtes repliables, champ de recherche en haut, bouton « + Nouvel hôte » en bas.
+- Barre latérale gauche : groupes d'hôtes repliables (dossiers imbriqués depuis la v0.3 : `Client/Site`, lien « Réglages du dossier » sur chaque dossier, pastille de couleur), champ de recherche en haut, bouton « + Nouvel hôte » en bas.
 - Zone principale : liste d'hôtes avec nom, `utilisateur@adresse:port`, pastille de statut (vert / gris) et dernière connexion.
 - Clic simple : sélectionne l'hôte.
 - Double-clic ou Entrée : ouvre une session.
@@ -27,7 +27,9 @@ Objectif : voir et lancer ses connexions.
 
 - Champs : nom, adresse, port (défaut 22), utilisateur.
 - Authentification : choix entre mot de passe, clé privée (sélecteur de fichier) ou agent SSH.
-- Groupe et tags : champs simples.
+- Dossier et tags : champs simples ; le dossier est un chemin (`Client/Site`).
+- Réglages du dossier [v0.3] : le même formulaire ouvert depuis un dossier (sans nom, adresse ni port) fixe les valeurs par défaut de ses hôtes et sous-dossiers : utilisateur, méthode d’authentification, rebond, couleur, boutons, surlignage, journal. Un champ vide hérite du dossier parent ; une valeur fixée sur l’hôte l’emporte. Les valeurs héritées sont indiquées sous chaque champ.
+- Couleur [v0.3] : une couleur du thème pour la carte de l’hôte et son onglet (par exemple la production en rouge), propre ou héritée.
 - Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
 - Boutons [v0.3] : snippets affichés en boutons sous le terminal de cet hôte (ordre, suppression, 20 au plus), enregistrés avec l’hôte.
 - Journal [v0.3] : interrupteur pour journaliser les sessions terminal de cet hôte, avec l’avertissement sur les secrets écrits en clair.

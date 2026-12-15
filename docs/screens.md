@@ -15,7 +15,7 @@ Scope: everything marked **[v1]** comes first. The rest is **[final]**.
 
 Goal: see and start your connections.
 
-- Left sidebar: collapsible host groups, search field at the top, "+ New host" button at the bottom.
+- Left sidebar: collapsible host groups (nested folders since v0.3: `Customer/Site`, a "Folder settings" link on each folder, colour dot), search field at the top, "+ New host" button at the bottom.
 - Main area: host list with name, `user@address:port`, status dot (green / grey) and last connection.
 - Single click: selects the host.
 - Double-click or Enter: opens a session.
@@ -27,7 +27,9 @@ Goal: see and start your connections.
 
 - Fields: name, address, port (default 22), user.
 - Authentication: password, private key (file picker) or SSH agent.
-- Group and tags: plain fields.
+- Folder and tags: plain fields; the folder is a path (`Customer/Site`).
+- Folder settings [v0.3]: the same form opened from a folder (no name, address or port) sets default values for its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting, session log. An empty field inherits from the parent folder; a value set on the host wins. Inherited values are shown under each field.
+- Colour [v0.3]: a theme colour for the host card and its tab (for example production in red), own or inherited.
 - Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
 - Buttons [v0.3]: snippets shown as buttons below this host's terminal (order, removal, at most 20), saved with the host.
 - Session log [v0.3]: switch to log this host's terminal sessions, with the warning about secrets shown in clear text.
