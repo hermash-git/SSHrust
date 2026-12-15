@@ -20,13 +20,16 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
 | **Thème clair** | |
 | ![Accueil clair](docs/captures/09-accueil-clair.png) | |
-| **Tunnels** | |
-| ![Tunnels](docs/captures/12-tunnels.png) | |
+| **Tunnels** | **Surlignage de mots-clés** |
+| ![Tunnels](docs/captures/12-tunnels.png) | ![Surlignage de mots-clés](docs/captures/16-surlignage.png) |
+| **Réglages du surlignage** | |
+| ![Réglages du surlignage](docs/captures/17-reglages-surlignage.png) | |
 
 ## Fonctionnalités
 
 - **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
 - **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Surlignage de mots-clés** : préréglages réseau, désactivés par défaut (états up / down, erreurs, avertissements, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème), pour toutes les sessions ou pour un hôte. Seul l'affichage change, jamais les octets reçus.
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
 - **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.

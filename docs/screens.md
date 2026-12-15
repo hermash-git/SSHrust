@@ -28,6 +28,7 @@ Goal: see and start your connections.
 - Fields: name, address, port (default 22), user.
 - Authentication: password, private key (file picker) or SSH agent.
 - Group and tags: plain fields.
+- Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
 - Buttons: "Test connection", "Save", "Cancel".
 - Validation: errors shown under the field concerned; "Save" is disabled while the form is invalid.
 - The connection test shows an in-progress state, then a readable success or failure.
@@ -51,6 +52,7 @@ Goal: the main screen, the one used most.
 ## 5. Settings
 
 - [v1]: dark / light theme, terminal font and size.
+- [v0.3] Highlighting: network presets (off by default, each with a sample in its colour) and personal rules for all sessions (word or regex, theme colour, order = priority).
 - [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
 - Layout: page with sections on the left.
 

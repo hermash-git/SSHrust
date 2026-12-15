@@ -22,13 +22,16 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Lock screen](docs/captures/en/07-verrouillage.png) | ![Keychain](docs/captures/en/11-trousseau.png) |
 | **Light theme** | |
 | ![Home, light](docs/captures/en/09-accueil-clair.png) | |
-| **Tunnels** | |
-| ![Tunnels](docs/captures/en/12-tunnels.png) | |
+| **Tunnels** | **Keyword highlighting** |
+| ![Tunnels](docs/captures/en/12-tunnels.png) | ![Keyword highlighting](docs/captures/en/16-surlignage.png) |
+| **Highlighting settings** | |
+| ![Highlighting settings](docs/captures/en/17-reglages-surlignage.png) | |
 
 ## Features
 
 - **Hosts**: grouped cards with coloured tags (prod, dev…), instant search, "online" filter, context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config` (a banner appears when new hosts are found there).
 - **Terminal**: multiple tabs, status bar (negotiated algorithms, size), vim / htop / tmux with mouse support (Shift+click for local selection), 256 colours and true colour, scrollback with the mouse wheel, scrollback search (Ctrl+Shift+F, highlighting, match counter), clickable links (Ctrl+click, `http(s)://` and `mailto:` only), mouse selection (double click: word, triple click: line), safe copy and paste (sanitised *bracketed paste*).
+- **Keyword highlighting**: network presets, off by default (up / down states, errors, warnings, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regex, theme colour), for all sessions or for one host. Only the display changes, never the bytes received.
 - **Authentication**: password, private key (with passphrase), SSH agent (`SSH_AUTH_SOCK`; on Windows also the "OpenSSH Authentication Agent" service and Pageant).
 - **Security**: the server key is checked on every connection (confirmation the first time, **blocked** if it changes, with the recorded and received fingerprints side by side; `~/.ssh/known_hosts` is read but never modified); optional encrypted keychain (age) behind a master password; automatic locking.
 - **Reliability**: dropped connections detected in ~45 s (keepalive), "Reconnect" banner, automatic reconnection (3 attempts) when no password has to be asked again.

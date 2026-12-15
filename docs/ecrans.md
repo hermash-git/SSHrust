@@ -28,6 +28,7 @@ Objectif : voir et lancer ses connexions.
 - Champs : nom, adresse, port (défaut 22), utilisateur.
 - Authentification : choix entre mot de passe, clé privée (sélecteur de fichier) ou agent SSH.
 - Groupe et tags : champs simples.
+- Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
 - Boutons : « Tester la connexion », « Enregistrer », « Annuler ».
 - Validation : erreurs affichées sous le champ concerné, bouton « Enregistrer » désactivé tant que le formulaire est invalide.
 - Le test de connexion affiche un état en cours, puis un succès ou un échec lisible.
@@ -51,6 +52,7 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 5. Paramètres
 
 - [v1] : thème sombre / clair, taille et police du terminal.
+- [v0.3] Surlignage : préréglages réseau (désactivés par défaut, chacun avec un exemple dans sa couleur) et règles personnelles pour toutes les sessions (mot ou expression, couleur du thème, ordre = priorité).
 - [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
 - Présentation : page avec sections à gauche.
 

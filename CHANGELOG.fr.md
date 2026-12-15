@@ -4,6 +4,12 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Ajouté
+
+- **Surlignage de mots-clés** (Réglages › Surlignage, et section Surlignage du formulaire d’hôte) : préréglages réseau, désactivés par défaut (avertissements, états négatifs et positifs, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème) pour toutes les sessions ou pour un hôte. Les règles de l’hôte passent d’abord, puis les règles personnelles, puis les préréglages. Seul l’affichage change, jamais les octets reçus du serveur.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

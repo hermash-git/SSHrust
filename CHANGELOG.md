@@ -4,6 +4,12 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Keyword highlighting** (Settings › Highlighting, and a Highlighting section in the host form): network presets, off by default (warnings, negative and positive states, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regular expression, theme colour) for all sessions or for one host. Host rules come first, then personal rules, then presets. Only the display changes, never the bytes received from the server.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added
