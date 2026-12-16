@@ -22,6 +22,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Session log read by someone else | Off by default, warning, files `0600` (Linux, macOS), escape sequences removed |
 | Logon action secret sent to the wrong place | Only in the keychain, sent to its own session after the expected text, echo of the previous send ignored |
 | Command typed once, run on every server by mistake (shared typing) | Off at start, only with 2 panes or more, red banner and frames that cannot be hidden, stops by itself below two panes |
+| Telnet session read or changed on the network | Red "unencrypted" pill that cannot be hidden, no stored secret (action secrets asked every time), no SFTP, tunnels, jump host or automatic reconnection |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -421,6 +422,44 @@ Tests: `logon::tests` (echo ignored, old prompt ignored, delay, regex, secret as
 sent to its session only, cancel and stop), `hosts::tests` (identifiers, inheritance, copy),
 vault tests (separate storage, old keychain) and `crates/app/tests/logon_docker.rs` (two
 actions on a real session, secret never shown, text never seen stops the chain).
+
+## Telnet (24a) — 2026-12-16, to be reviewed
+
+Code: `crates/core/src/telnet.rs` (codec), `crates/app/src/session.rs` (`run_telnet`),
+`crates/core/src/hosts.rs` (`Protocol`).
+
+Threat: Telnet sends everything **in clear text**, passwords included, and authenticates
+nothing: anyone on the path can read and change the traffic. SSHRUST only offers it for
+devices that do not speak SSH, and never lets it look like a protected session.
+
+- **Warning that cannot be hidden**: a red "Telnet · unencrypted" pill in the session header,
+  in the status bar and on the host card, plus a red box in the host form. No setting turns
+  them off.
+- **Nothing SSH-like is pretended**: no host key, no SSH authentication, no SFTP, tunnels or
+  jump hosts (a jump inherited from a folder is ignored, never used to reach the device). The
+  form hides those sections; asking for SFTP or a tunnel on a Telnet host is refused.
+- **No stored secret**: the login and password are typed in the terminal. A logon action that
+  sends a secret asks for it **every time**: the keychain and "Remember for this session" are
+  never used for a Telnet session, even if the same action already has a saved secret, and the
+  prompt says the secret will cross the network in clear text.
+- **No automatic reconnection**: only the "Reconnect" button, so nothing reconnects in clear
+  text on its own.
+- **Minimal negotiation** (RFC 854, NAWS RFC 1073, terminal type RFC 1091): the client accepts
+  only the server's ECHO and SUPPRESS-GO-AHEAD and offers only NAWS, TERMINAL-TYPE
+  (`XTERM-256COLOR`) and SUPPRESS-GO-AHEAD; every other option is refused. It answers only a
+  change of state (no negotiation loop), keeps at most 1 KiB of a sub-negotiation, and doubles
+  the byte 255 in what it sends. Pure module, unit tested.
+- **Limits**: the session log, if enabled, records the Telnet session like an SSH one
+  (passwords are not in it as long as the server does not echo them). A server or anyone on
+  the path can display the expected text of a logon action to obtain its secret: with Telnet
+  this is also readable on the network, hence the prompt every time.
+
+Tests: `telnet::tests` (negotiation, escaping, `CR NUL`, oversized sub-negotiation),
+`chain::tests::a_telnet_host_opens_directly_and_refuses_sftp_and_tunnels`,
+`logon::tests::in_the_app::a_telnet_session_always_asks_the_secret_and_never_keeps_it`,
+`tab::tests::auto_reconnect_only_after_an_unexpected_loss`, form and file tests, and
+`crates/app/tests/telnet_local.rs` against a local busybox `telnetd` (login by two actions,
+window size and resize, vim, log without escape sequence or password, normal end on `exit`).
 
 ## Folders and inherited settings (22) — 2026-12-15
 

@@ -22,6 +22,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Actions à la connexion** (section Actions du formulaire d’hôte et des réglages de dossier) : une fois la session ouverte, chaque action attend un texte affiché par le serveur (mot ou expression régulière, 1 à 120 s), puis envoie une commande ou un secret, dans l’ordre (par exemple `terminal length 0`, puis `enable` et son mot de passe). Les secrets ne sont jamais écrits dans `hosts.toml` : ils viennent du trousseau, ou sont demandés dans une invite masquée (et peuvent y être enregistrés). Le texte n’est cherché que dans ce que le serveur affiche après le dernier envoi : l’écho d’une commande ne déclenche jamais l’action suivante. Un texte jamais vu à temps arrête la chaîne avec un message dans le terminal ; « Actions 1/2 » et un lien « Arrêter » s’affichent dans l’en-tête de session pendant l’exécution. Les actions repartent aussi après une reconnexion ; un hôte sans action prend celles de son dossier.
 
+- **Telnet** (choix du protocole dans le formulaire d’hôte) pour les équipements qui ne connaissent pas SSH. Telnet n’est **pas chiffré** : une pastille rouge « Telnet · non chiffré », impossible à masquer, s’affiche dans l’en-tête de session, la barre d’état et sur la carte de l’hôte, et le formulaire avertit en rouge. Négociation minimale (taille de fenêtre, type de terminal `xterm-256color`, toute autre option refusée). Ni clé d’hôte, ni authentification SSH, ni SFTP, tunnels, rebond ou reconnexion automatique ; les secrets des actions à la connexion sont demandés à chaque fois, jamais mémorisés ni enregistrés. Détails dans `docs/securite.md`.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

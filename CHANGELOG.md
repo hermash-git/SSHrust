@@ -22,6 +22,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Logon actions** (Actions section of the host form and of folder settings): once a session is open, each action waits for a text shown by the server (word or regular expression, 1 to 120 s), then sends a command or a secret, in order (for example `terminal length 0`, then `enable` and its password). Secrets are never written to `hosts.toml`: they are taken from the keychain, or asked for in a masked prompt (and can be saved there). The text is searched only in what the server shows after the last send, so the echo of a command never triggers the next action. A text not seen in time stops the chain with a message in the terminal; "Actions 1/2" and a "Stop" link show in the session header while it runs. Actions also run after a reconnection; a host without actions uses its folder's.
 
+- **Telnet** (Protocol choice in the host form) for devices that do not speak SSH. Telnet is **not encrypted**: a red "Telnet · unencrypted" pill that cannot be hidden shows in the session header, the status bar and on the host card, and the form warns in red. Minimal negotiation (window size, terminal type `xterm-256color`, every other option refused). No host key, SSH authentication, SFTP, tunnels, jump host or automatic reconnection; logon action secrets are asked every time and never remembered or saved. Details in `docs/security.md`.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

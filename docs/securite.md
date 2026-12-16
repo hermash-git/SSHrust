@@ -22,6 +22,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Journal de session lu par quelqu’un d’autre | Désactivé par défaut, avertissement, fichiers en `0600` (Linux, macOS), séquences d’échappement retirées |
 | Secret d’une action à la connexion envoyé au mauvais endroit | Seulement dans le trousseau, envoyé à sa propre session après le texte attendu, écho de l’envoi précédent ignoré |
 | Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
+| Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -422,6 +423,46 @@ fois et envoyé à sa seule session, annulation et arrêt), `hosts::tests` (iden
 héritage, copie), tests du coffre (stockage séparé, ancien trousseau) et
 `crates/app/tests/logon_docker.rs` (deux actions sur une vraie session, secret jamais affiché,
 texte jamais vu qui arrête la chaîne).
+
+## Telnet (24a) — 2026-12-16, à relire
+
+Code : `crates/core/src/telnet.rs` (codec), `crates/app/src/session.rs` (`run_telnet`),
+`crates/core/src/hosts.rs` (`Protocol`).
+
+Menace : Telnet envoie tout **en clair**, mots de passe compris, et n’authentifie rien :
+n’importe qui sur le chemin peut lire et modifier le trafic. SSHRUST ne le propose que pour les
+équipements qui ne connaissent pas SSH, et ne le fait jamais passer pour une session protégée.
+
+- **Avertissement impossible à masquer** : pastille rouge « Telnet · non chiffré » dans
+  l’en-tête de session, dans la barre d’état et sur la carte de l’hôte, plus un encadré rouge
+  dans le formulaire. Aucun réglage ne les retire.
+- **Rien de SSH n’est simulé** : ni clé d’hôte, ni authentification SSH, ni SFTP, tunnels ou
+  rebonds (un rebond hérité d’un dossier est ignoré, jamais utilisé pour joindre
+  l’équipement). Le formulaire masque ces sections ; demander SFTP ou un tunnel pour un hôte
+  Telnet est refusé.
+- **Aucun secret enregistré** : l’identifiant et le mot de passe se tapent dans le terminal.
+  Une action à la connexion qui envoie un secret le demande **à chaque fois** : le trousseau et
+  « Mémoriser pour cette session » ne servent jamais pour une session Telnet, même si la même
+  action a déjà un secret enregistré, et l’invite rappelle que le secret passera en clair.
+- **Pas de reconnexion automatique** : seulement le bouton « Reconnecter », pour que rien ne se
+  reconnecte en clair tout seul.
+- **Négociation minimale** (RFC 854, NAWS RFC 1073, type de terminal RFC 1091) : le client
+  n’accepte du serveur que ECHO et SUPPRESS-GO-AHEAD et ne propose que NAWS, TERMINAL-TYPE
+  (`XTERM-256COLOR`) et SUPPRESS-GO-AHEAD ; toute autre option est refusée. Il ne répond qu’à un
+  changement d’état (pas de boucle de négociation), garde au plus 1 Kio d’une
+  sous-négociation et double l’octet 255 dans ce qu’il envoie. Module pur, testé.
+- **Limites** : le journal de session, s’il est activé, enregistre la session Telnet comme une
+  session SSH (les mots de passe n’y sont pas tant que le serveur ne les affiche pas). Un
+  serveur, ou quelqu’un sur le chemin, peut afficher le texte attendu d’une action pour obtenir
+  son secret : en Telnet, celui-ci se lit aussi sur le réseau, d’où l’invite à chaque fois.
+
+Tests : `telnet::tests` (négociation, échappement, `CR NUL`, sous-négociation trop longue),
+`chain::tests::a_telnet_host_opens_directly_and_refuses_sftp_and_tunnels`,
+`logon::tests::in_the_app::a_telnet_session_always_asks_the_secret_and_never_keeps_it`,
+`tab::tests::auto_reconnect_only_after_an_unexpected_loss`, tests du formulaire et du fichier,
+et `crates/app/tests/telnet_local.rs` contre un `telnetd` busybox local (connexion par deux
+actions, taille de fenêtre et redimensionnement, vim, journal sans séquence d’échappement ni
+mot de passe, fin normale sur `exit`).
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
