@@ -26,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 22] = [
+pub const SCENES: [&str; 23] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -49,6 +49,7 @@ pub const SCENES: [&str; 22] = [
     "20-volets",
     "21-dossiers",
     "22-reglages-dossier",
+    "23-actions",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -689,6 +690,29 @@ impl App {
                 self.active = Some(100);
             }
             "21-dossiers" => self.stage_folders(),
+            "23-actions" => {
+                if let (Some(host), Some(paths)) = (self.host(1).cloned(), self.paths.clone()) {
+                    let mut form = HostForm::edit(&host, paths.home.clone(), paths.known_hosts());
+                    let action =
+                        |expect: &str, regex: bool, send: &str| sshrust_core::LogonAction {
+                            id: 0,
+                            expect: expect.into(),
+                            regex,
+                            send: send.into(),
+                            secret: send.is_empty(),
+                            timeout_secs: 10,
+                        };
+                    form.actions = vec![
+                        action(r"[$#] $", true, "sudo -i"),
+                        action("password for", false, ""),
+                        action("# ", false, "cd /var/www && git status"),
+                    ];
+                    form.action_draft.expect = "# ".into();
+                    form.action_draft.send = "systemctl status nginx".into();
+                    form.section = crate::form::FormSection::Actions;
+                    self.form = Some(form);
+                }
+            }
             "22-reglages-dossier" => {
                 let path = format!("{}/Production", tr("Client A", "Customer A"));
                 let _ = self.update(Message::EditFolder(path));
