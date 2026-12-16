@@ -77,6 +77,34 @@ pub struct Host {
     /// Actions à la connexion (`[[hosts.action]]`), dans l'ordre. Vide = celles du dossier.
     #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<LogonAction>,
+    /// Transport (étape 24) : SSH par défaut, absent du fichier dans ce cas.
+    #[serde(default, skip_serializing_if = "Protocol::is_ssh")]
+    pub protocol: Protocol,
+}
+
+/// Transport d'un hôte. Telnet n'est PAS chiffré : ni clé d'hôte, ni authentification SSH,
+/// ni SFTP, tunnels ou rebonds ; l'identifiant se tape dans le terminal (ou par une action
+/// à la connexion, dont le secret est alors demandé à chaque fois, jamais enregistré).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protocol {
+    #[default]
+    Ssh,
+    Telnet,
+}
+
+impl Protocol {
+    pub fn is_ssh(&self) -> bool {
+        *self == Self::Ssh
+    }
+
+    /// Port par défaut proposé dans le formulaire.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Ssh => 22,
+            Self::Telnet => crate::telnet::DEFAULT_PORT,
+        }
+    }
 }
 
 /// Réglages d'un dossier, hérités par ses hôtes et ses sous-dossiers (`[[folder]]`). Un
@@ -227,7 +255,11 @@ pub struct ImportReport {
 impl Host {
     /// `utilisateur@adresse:port`
     pub fn label(&self) -> String {
-        format!("{}@{}:{}", self.user, self.address, self.port)
+        match self.protocol {
+            Protocol::Ssh => format!("{}@{}:{}", self.user, self.address, self.port),
+            // Telnet : l'identifiant se tape dans le terminal.
+            Protocol::Telnet => format!("telnet://{}:{}", self.address, self.port),
+        }
     }
 
     /// Cible de connexion, avec la politique de vérification de la clé d'hôte.
@@ -898,6 +930,7 @@ pub fn import_ssh_config(
             log: false,
             color: None,
             actions: Vec::new(),
+            protocol: Default::default(),
             name: alias,
         });
     }
@@ -951,6 +984,7 @@ pub(crate) mod tests {
             import_jump: None,
             color: None,
             actions: Vec::new(),
+            protocol: Default::default(),
         }
     }
 
@@ -1439,6 +1473,30 @@ command = "uptime"
         let reloaded = HostStore::load(&path).unwrap();
         assert_eq!(reloaded.hosts(), store.hosts());
         assert_eq!(reloaded.snippets(), store.snippets());
+    }
+
+    /// Étape 24 : `protocol = "telnet"` enregistré, absent pour SSH (ancien fichier = SSH).
+    #[test]
+    fn the_protocol_is_saved_and_old_files_are_ssh() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let ssh = store.upsert(host("serveur"));
+        let telnet = store.upsert(Host {
+            port: 23,
+            protocol: Protocol::Telnet,
+            ..host("switch")
+        });
+        store.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved.matches("protocol").count(), 1, "{saved}");
+        assert!(saved.contains("protocol = \"telnet\""), "{saved}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(ssh).unwrap().protocol, Protocol::Ssh);
+        let switch = reloaded.get(telnet).unwrap();
+        assert_eq!(switch.protocol, Protocol::Telnet);
+        assert_eq!(switch.label(), "telnet://127.0.0.1:23");
+        assert_eq!(Protocol::Telnet.default_port(), 23);
+        assert_eq!(Protocol::Ssh.default_port(), 22);
     }
 
     #[test]

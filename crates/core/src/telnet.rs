@@ -140,43 +140,33 @@ impl Telnet {
 
     fn negotiate(&mut self, verb: u8, option: u8, replies: &mut Vec<u8>) {
         let i = usize::from(option);
+        let remote_ok = matches!(option, ECHO | SGA);
+        let local_ok = matches!(option, NAWS | TTYPE | SGA);
         match verb {
-            WILL => {
-                let accept = matches!(option, ECHO | SGA);
-                if accept && !self.remote[i] {
-                    self.remote[i] = true;
-                    replies.extend([IAC, DO, option]);
-                } else if !accept {
-                    replies.extend([IAC, DONT, option]);
-                }
+            WILL if !remote_ok => replies.extend([IAC, DONT, option]),
+            WILL if !self.remote[i] => {
+                self.remote[i] = true;
+                replies.extend([IAC, DO, option]);
             }
-            WONT => {
-                if self.remote[i] {
-                    self.remote[i] = false;
-                    replies.extend([IAC, DONT, option]);
-                }
+            WONT if self.remote[i] => {
+                self.remote[i] = false;
+                replies.extend([IAC, DONT, option]);
             }
-            DO => {
-                let accept = matches!(option, NAWS | TTYPE | SGA);
-                if accept && !self.local[i] {
-                    self.local[i] = true;
-                    replies.extend([IAC, WILL, option]);
-                    if option == NAWS {
-                        replies.extend(self.naws());
-                    }
-                } else if accept && option == NAWS {
-                    // Redemandé : la taille actuelle, sans réannoncer l'option.
+            DONT if self.local[i] => {
+                self.local[i] = false;
+                replies.extend([IAC, WONT, option]);
+            }
+            DO if !local_ok => replies.extend([IAC, WONT, option]),
+            DO if !self.local[i] => {
+                self.local[i] = true;
+                replies.extend([IAC, WILL, option]);
+                if option == NAWS {
                     replies.extend(self.naws());
-                } else if !accept {
-                    replies.extend([IAC, WONT, option]);
                 }
             }
-            DONT => {
-                if self.local[i] {
-                    self.local[i] = false;
-                    replies.extend([IAC, WONT, option]);
-                }
-            }
+            // Redemandé : la taille actuelle, sans réannoncer l'option.
+            DO if option == NAWS => replies.extend(self.naws()),
+            // Déjà dans l'état demandé : aucune réponse (pas de boucle).
             _ => {}
         }
     }
@@ -265,7 +255,11 @@ mod tests {
         );
         assert!(t.server_echoes());
         // Même demande répétée : pas de nouvelle réponse (pas de boucle).
-        assert!(t.receive(&[IAC, WILL, ECHO, IAC, WILL, SGA]).replies.is_empty());
+        assert!(
+            t.receive(&[IAC, WILL, ECHO, IAC, WILL, SGA])
+                .replies
+                .is_empty()
+        );
         // Option inconnue (LINEMODE, 34) refusée dans les deux sens.
         assert_eq!(
             t.receive(&[IAC, DO, 34, IAC, WILL, 34]).replies,
