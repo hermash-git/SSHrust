@@ -26,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 23] = [
+pub const SCENES: [&str; 25] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -50,6 +50,8 @@ pub const SCENES: [&str; 23] = [
     "21-dossiers",
     "22-reglages-dossier",
     "23-actions",
+    "24-telnet",
+    "25-formulaire-telnet",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -712,6 +714,58 @@ impl App {
                     form.action_draft.expect = "# ".into();
                     form.action_draft.send = "systemctl status nginx".into();
                     form.section = crate::form::FormSection::Actions;
+                    self.form = Some(form);
+                }
+            }
+            "24-telnet" => {
+                // Console d'un commutateur en Telnet : pastilles rouges « non chiffré ». PIÈGE :
+                // `window::screenshot` perd les textes de l'en-tête de session sur ce Xvfb (la
+                // vraie fenêtre est correcte) ; l'image publiée vient de la vraie fenêtre (xwd).
+                self.form = None;
+                let connection = Connection {
+                    host_id: 90,
+                    target: Target {
+                        host: "192.0.2.20".into(),
+                        port: 23,
+                        user: String::new(),
+                        host_key: HostKeyPolicy::Fingerprint(String::new()),
+                    },
+                    auth: HostAuth::Password,
+                    jumps: Vec::new(),
+                    log: None,
+                    protocol: sshrust_core::Protocol::Telnet,
+                };
+                let mut tab = Tab::new(
+                    500,
+                    "sw-acces-02".into(),
+                    connection,
+                    SecretSlot::default(),
+                    self.demo_grid(),
+                    self.theme.terminal_palette(),
+                );
+                tab.demo = true;
+                tab.state = TabState::Connected {
+                    since: Instant::now() - Duration::from_secs(40),
+                };
+                let text = "\nUser Access Verification\n\nUsername: admin\nPassword:\n\n\
+                            sw-acces-02>enable\nPassword:\n\
+                            sw-acces-02#show version | include uptime\n\
+                            sw-acces-02 uptime is 41 weeks, 2 days, 3 hours\n\
+                            sw-acces-02#";
+                tab.show(text.replace('\n', "\r\n").as_bytes());
+                self.tabs.push(tab);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(500));
+            }
+            "25-formulaire-telnet" => {
+                if let Some(paths) = self.paths.clone() {
+                    let mut form = HostForm::new(paths.home.clone(), "", paths.known_hosts());
+                    form.name = "sw-acces-02".into();
+                    form.address = "192.0.2.20".into();
+                    form.group = tr("Réseau/Accès", "Network/Access").into();
+                    let _ = form.update(crate::form::FormMessage::Protocol(
+                        sshrust_core::Protocol::Telnet,
+                    ));
                     self.form = Some(form);
                 }
             }
