@@ -23,6 +23,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Logon action secret sent to the wrong place | Only in the keychain, sent to its own session after the expected text, echo of the previous send ignored |
 | Command typed once, run on every server by mistake (shared typing) | Off at start, only with 2 panes or more, red banner and frames that cannot be hidden, stops by itself below two panes |
 | Telnet session read or changed on the network | Red "unencrypted" pill that cannot be hidden, no stored secret (action secrets asked every time), no SFTP, tunnels, jump host or automatic reconnection |
+| Serial console used by another program at the same time | Port opened in exclusive mode, released only once both threads have stopped; no change to device rights |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -460,6 +461,42 @@ Tests: `telnet::tests` (negotiation, escaping, `CR NUL`, oversized sub-negotiati
 `tab::tests::auto_reconnect_only_after_an_unexpected_loss`, form and file tests, and
 `crates/app/tests/telnet_local.rs` against a local busybox `telnetd` (login by two actions,
 window size and resize, vim, log without escape sequence or password, normal end on `exit`).
+
+## Serial port (24b) — 2026-12-16, to be reviewed
+
+Code: `crates/core/src/serial.rs` (`SerialLink`), `crates/app/src/session.rs` (`run_serial`),
+`crates/core/src/hosts.rs` (`Host::serial`).
+
+Threat: a serial console is a local cable, so nothing crosses the network, but it gives
+administrator access to the device and the port can be held or read by another program on the
+computer.
+
+- **Library**: `serialport` 4.10 (MPL-2.0, maintained), built **without libudev**: on Linux
+  the port list is read from `/sys/class/tty` (SSHRUST checks the folder exists, the library
+  panics otherwise). MPL-2.0 is a per-file licence: SSHRUST uses the crate unchanged, which is
+  compatible with `MIT OR Apache-2.0`.
+- **Exclusive access**: the port is opened in exclusive mode (`TIOCEXCL` and `flock` on Unix),
+  so another program cannot read or write it at the same time; a busy port gives a clear error.
+  Closing the tab waits for the read and write threads, so the port is free again when the
+  session reports its end ("Reconnect" can reopen it at once; the end-to-end test checks it).
+- **Same rules as SSH for the rest**: no SFTP, tunnels or jump host (an inherited jump is
+  ignored), no automatic reconnection. Logon action secrets may come from the keychain (the
+  cable is local), unlike Telnet.
+- **Neutral pill** "Serial · 9600 8N1" in the session header, the status bar and the host card,
+  so the line settings are always visible.
+- **Permissions**: SSHRUST never changes the rights of a device. On Linux a refused port gives a
+  message suggesting the `dialout` group.
+- **Limits**: line settings outside 5 to 8 data bits or 1 to 2 stop bits are refused (file
+  edited by hand). The session log, if enabled, records the console like an SSH session. Not
+  tested on real hardware (USB adapters, Cisco console cable), on Windows (`COM`) or on macOS:
+  only pseudo-terminal pairs here.
+
+Tests: `serial::tests` (settings, file format, missing port, virtual port both ways),
+`chain::tests::a_serial_host_opens_directly_with_its_line_settings`,
+`form::tests::serial_hosts_keep_the_port_name_and_line_settings`,
+`errors::tests::serial_errors_say_what_to_do`, and `crates/app/tests/serial_local.rs` (the
+real session task on a pseudo-terminal pair: both ways, log without escape sequence, normal end
+with the port released, missing port, cable unplugged; runs in CI on Linux and macOS).
 
 ## Folders and inherited settings (22) — 2026-12-15
 

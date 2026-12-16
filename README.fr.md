@@ -5,7 +5,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons, journaux de session, volets côte à côte, dossiers imbriqués, actions à la connexion et Telnet (faits, non publiés), port série. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons, journaux de session, volets côte à côte, dossiers imbriqués, actions à la connexion, Telnet et port série (faits, non publiés). Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -30,8 +30,10 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Dossiers imbriqués](docs/captures/21-dossiers.png) | ![Réglages d’un dossier](docs/captures/22-reglages-dossier.png) |
 | **Actions à la connexion** | **Telnet (non chiffré)** |
 | ![Actions à la connexion](docs/captures/23-actions.png) | ![Session Telnet](docs/captures/24-telnet.png) |
-| **Formulaire d’hôte Telnet** | |
-| ![Formulaire d’hôte Telnet](docs/captures/25-formulaire-telnet.png) | |
+| **Formulaire d’hôte Telnet** | **Console série** |
+| ![Formulaire d’hôte Telnet](docs/captures/25-formulaire-telnet.png) | ![Session série](docs/captures/26-serie.png) |
+| **Formulaire d’hôte série** | |
+| ![Formulaire d’hôte série](docs/captures/27-formulaire-serie.png) | |
 
 ## Fonctionnalités
 
@@ -47,6 +49,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
 - **Actions à la connexion** : par hôte ou par dossier, attendre un texte affiché par le serveur (mot ou regex) puis envoyer une commande ou un secret du trousseau, dans l’ordre (`terminal length 0`, `enable`…) ; jamais de secret dans `hosts.toml` ; un texte jamais vu à temps arrête la chaîne avec un message clair.
 - **Telnet** pour les équipements sans SSH : pastille rouge « Telnet · non chiffré » impossible à masquer, négociation minimale (taille de fenêtre, type de terminal), aucun secret enregistré, ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique.
+- **Port série** (adaptateurs USB, `COM`, câbles console) : port choisi parmi ceux détectés ou tapé, débit, bits de données, parité, bits d’arrêt et contrôle de flux ; pastille neutre « Série · 9600 8N1 », accès exclusif au port, ni SFTP, ni tunnels, ni reconnexion automatique.
 - **Barre de boutons** : des snippets en boutons sous le terminal, une barre différente par hôte ; un clic envoie la commande dans la session affichée (Ctrl+Maj+B masque la barre).
 - **Journaux de session** (désactivés par défaut) : sortie du terminal enregistrée en texte brut, sans séquences ANSI, pour toutes les sessions ou pour les hôtes choisis ; horodatage optionnel, modèle de nom, rotation par taille (rien n’est jamais supprimé), fichiers lisibles par toi seul (`0600`). Les applications plein écran (vim, htop) ne sont pas journalisées.
 - **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X pour fermer un volet ; la session reste ouverte dans son onglet). Chaque session prend la taille de son volet ; séparateurs à déplacer, clic sur un onglet ou onglet glissé sur un volet. **Saisie partagée** (Ctrl+Maj+I) : ce qui est tapé part dans tous les volets, avec un bandeau rouge et des cadres rouges impossibles à masquer tant qu’elle est active ; toujours désactivée au lancement.

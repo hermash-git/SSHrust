@@ -24,6 +24,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Telnet** (choix du protocole dans le formulaire d’hôte) pour les équipements qui ne connaissent pas SSH. Telnet n’est **pas chiffré** : une pastille rouge « Telnet · non chiffré », impossible à masquer, s’affiche dans l’en-tête de session, la barre d’état et sur la carte de l’hôte, et le formulaire avertit en rouge. Négociation minimale (taille de fenêtre, type de terminal `xterm-256color`, toute autre option refusée). Ni clé d’hôte, ni authentification SSH, ni SFTP, tunnels, rebond ou reconnexion automatique ; les secrets des actions à la connexion sont demandés à chaque fois, jamais mémorisés ni enregistrés. Détails dans `docs/securite.md`.
 
+- **Port série** (protocole « Série » dans le formulaire d’hôte) : le nom du port remplace l’adresse (choisi parmi les ports détectés sur l’ordinateur, ou tapé : `/dev/ttyUSB0`, `COM3`), avec débit, bits de données, parité, bits d’arrêt et contrôle de flux (aucun, XON/XOFF, RTS/CTS). Une pastille neutre « Série · 9600 8N1 » montre les réglages de la ligne dans l’en-tête de session, la barre d’état et sur la carte de l’hôte. Le port est ouvert en exclusif et rendu à la fermeture de l’onglet ; erreurs claires pour un port absent, occupé ou refusé (Linux : groupe `dialout`). Ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique ; les secrets d’action peuvent venir du trousseau. Nouvelle dépendance : `serialport` 4.10 (MPL-2.0), compilée sans libudev.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

@@ -23,6 +23,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Secret d’une action à la connexion envoyé au mauvais endroit | Seulement dans le trousseau, envoyé à sa propre session après le texte attendu, écho de l’envoi précédent ignoré |
 | Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
 | Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
+| Console série utilisée en même temps par un autre programme | Port ouvert en exclusif, rendu seulement quand les deux fils sont arrêtés ; aucun changement des droits du périphérique |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -463,6 +464,44 @@ Tests : `telnet::tests` (négociation, échappement, `CR NUL`, sous-négociation
 et `crates/app/tests/telnet_local.rs` contre un `telnetd` busybox local (connexion par deux
 actions, taille de fenêtre et redimensionnement, vim, journal sans séquence d’échappement ni
 mot de passe, fin normale sur `exit`).
+
+## Port série (24b) — 2026-12-16, à relire
+
+Code : `crates/core/src/serial.rs` (`SerialLink`), `crates/app/src/session.rs` (`run_serial`),
+`crates/core/src/hosts.rs` (`Host::serial`).
+
+Menace : une console série est un câble local, rien ne passe sur le réseau, mais elle donne un
+accès administrateur à l’équipement, et le port peut être tenu ou lu par un autre programme de
+l’ordinateur.
+
+- **Bibliothèque** : `serialport` 4.10 (MPL-2.0, maintenue), compilée **sans libudev** : sous
+  Linux, la liste des ports est lue dans `/sys/class/tty` (SSHRUST vérifie que le dossier
+  existe, sinon la bibliothèque panique). La MPL-2.0 est une licence par fichier : SSHRUST
+  utilise la crate sans la modifier, ce qui est compatible avec `MIT OR Apache-2.0`.
+- **Accès exclusif** : le port est ouvert en mode exclusif (`TIOCEXCL` et `flock` sous Unix),
+  un autre programme ne peut donc pas le lire ni l’écrire en même temps ; un port occupé donne
+  une erreur claire. Fermer l’onglet attend les fils de lecture et d’écriture : le port est
+  libre quand la session annonce sa fin (« Reconnecter » peut le rouvrir aussitôt ; le test de
+  bout en bout le vérifie).
+- **Mêmes règles que SSH pour le reste** : ni SFTP, ni tunnels, ni rebond (un rebond hérité est
+  ignoré), pas de reconnexion automatique. Les secrets d’action peuvent venir du trousseau (le
+  câble est local), contrairement à Telnet.
+- **Pastille neutre** « Série · 9600 8N1 » dans l’en-tête de session, la barre d’état et la carte
+  de l’hôte : les réglages de la ligne restent visibles.
+- **Droits** : SSHRUST ne change jamais les droits d’un périphérique. Sous Linux, un port refusé
+  donne un message qui suggère le groupe `dialout`.
+- **Limites** : des réglages hors 5 à 8 bits de données ou 1 à 2 bits d’arrêt sont refusés
+  (fichier modifié à la main). Le journal de session, s’il est activé, enregistre la console
+  comme une session SSH. Pas testé sur du vrai matériel (adaptateurs USB, câble console Cisco),
+  sous Windows (`COM`) ni sous macOS : seulement des paires de pseudo-terminaux ici.
+
+Tests : `serial::tests` (réglages, format du fichier, port absent, port virtuel dans les deux
+sens), `chain::tests::a_serial_host_opens_directly_with_its_line_settings`,
+`form::tests::serial_hosts_keep_the_port_name_and_line_settings`,
+`errors::tests::serial_errors_say_what_to_do` et `crates/app/tests/serial_local.rs` (la vraie
+tâche de session sur une paire de pseudo-terminaux : deux sens, journal sans séquence
+d’échappement, fin normale avec port rendu, port absent, câble débranché ; tourne en CI sous
+Linux et macOS).
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
