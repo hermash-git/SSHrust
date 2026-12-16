@@ -30,6 +30,7 @@ Goal: see and start your connections.
 - Folder and tags: plain fields; the folder is a path (`Customer/Site`).
 - Folder settings [v0.3]: the same form opened from a folder (no name, address or port) sets default values for its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting, session log. An empty field inherits from the parent folder; a value set on the host wins. Inherited values are shown under each field.
 - Colour [v0.3]: a theme colour for the host card and its tab (for example production in red), own or inherited.
+- Actions [v0.3]: logon actions, in order: wait for a text (word or regex, delay 1 to 120 s), then send a command or a keychain secret (at most 16). A host without actions uses its folder's. The session header shows "Actions 1/2" with a "Stop" link while they run; a text not seen in time stops them with a message in the terminal.
 - Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
 - Buttons [v0.3]: snippets shown as buttons below this host's terminal (order, removal, at most 20), saved with the host.
 - Session log [v0.3]: switch to log this host's terminal sessions, with the warning about secrets shown in clear text.

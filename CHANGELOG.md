@@ -20,6 +20,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Nested folders and inherited settings**: the host "Group" becomes a **Folder** that can be nested (`Customer/Site/Room`, shown as an indented tree on the Hosts page). A folder's settings (link "Folder settings" on the folder) give default values to its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting rules and session log. An empty field inherits from the parent folder, a value set on the host wins; highlighting rules add up (host, then folders from the nearest, then global rules), and logging is on if the host or any of its folders asks for it. A **colour** per host or folder marks the host card and its tab (for example production in red). A folder jump that would make a loop is refused. Old `hosts.toml` files open without loss; the old import group `~/.ssh/config` is renamed `SSH config`.
 
+- **Logon actions** (Actions section of the host form and of folder settings): once a session is open, each action waits for a text shown by the server (word or regular expression, 1 to 120 s), then sends a command or a secret, in order (for example `terminal length 0`, then `enable` and its password). Secrets are never written to `hosts.toml`: they are taken from the keychain, or asked for in a masked prompt (and can be saved there). The text is searched only in what the server shows after the last send, so the echo of a command never triggers the next action. A text not seen in time stops the chain with a message in the terminal; "Actions 1/2" and a "Stop" link show in the session header while it runs. Actions also run after a reconnection; a host without actions uses its folder's.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

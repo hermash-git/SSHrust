@@ -20,6 +20,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Malicious paste into the terminal | `encode_paste` removes every control character (including `ESC [ 201 ~`) |
 | Traffic recorded today, decrypted later by a quantum computer | Hybrid post-quantum key exchange first (ML-KEM, sntrup761), shown in the status bar |
 | Session log read by someone else | Off by default, warning, files `0600` (Linux, macOS), escape sequences removed |
+| Logon action secret sent to the wrong place | Only in the keychain, sent to its own session after the expected text, echo of the previous send ignored |
 | Command typed once, run on every server by mistake (shared typing) | Off at start, only with 2 panes or more, red banner and frames that cannot be hidden, stops by itself below two panes |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
@@ -387,6 +388,39 @@ Code: `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcas
 
 Tests: `panes::tests` (off at start, targets, per-terminal encoding, stop below two panes) and
 `crates/app/tests/panes_docker.rs` (one command typed once reaches four real sessions).
+
+## Logon actions (23) — 2026-12-16
+
+Code: `crates/app/src/logon.rs` (`LogonRun`), `crates/core/src/hosts.rs` (`LogonAction`),
+`crates/vault/src/lib.rs` (`action_secrets`).
+
+Threat: an action sends a secret (an `enable` password, for example) to the wrong place: to
+another session, before the expected prompt, or into a file in clear text.
+
+- **No secret in `hosts.toml`**: an action only says "send the secret of action N". The secret
+  is in the encrypted keychain (`[[action_secrets]]` inside the age file, keyed by the action's
+  identifier), or asked for in a masked prompt ("Remember for this session" keeps it in memory,
+  wiped on lock). Duplicating a host gives its actions new identifiers: the copy never reuses
+  the original's secret. The secret of a deleted action is removed from the keychain (at the
+  next save of a host or folder while the keychain is unlocked).
+- **Sent only to its session**, after the server's host key has been checked like any
+  connection, and only once the expected text has appeared. Shared typing, other panes and
+  other tabs never receive it.
+- **The echo cannot trigger the next action**: the text is searched only in what the server
+  shows after the last send, and the line of that send (its echo) is skipped until its line
+  break. A command that contains `Password:` therefore never releases the secret by itself.
+- **Bounded**: at most 16 actions, a delay of 1 to 120 s per action (a value edited by hand is
+  clamped), expected text of 256 characters at most, regular expressions with a size limit.
+  A text not seen in time stops the chain with a message in the terminal; nothing more is sent.
+- **Limits**: a server you connected to can still display the expected text to obtain the
+  secret; that is the nature of the feature, so only put secrets on hosts you trust. The bytes
+  sent go through russh, whose buffers are not wiped (same limit as passwords). An older
+  version of SSHRUST opens a keychain holding action secrets but drops them if it saves it.
+
+Tests: `logon::tests` (echo ignored, old prompt ignored, delay, regex, secret asked once and
+sent to its session only, cancel and stop), `hosts::tests` (identifiers, inheritance, copy),
+vault tests (separate storage, old keychain) and `crates/app/tests/logon_docker.rs` (two
+actions on a real session, secret never shown, text never seen stops the chain).
 
 ## Folders and inherited settings (22) — 2026-12-15
 

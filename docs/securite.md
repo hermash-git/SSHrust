@@ -20,6 +20,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
 | Trafic enregistré aujourd’hui, déchiffré plus tard par un ordinateur quantique | Échange de clés hybride post-quantique en tête (ML-KEM, sntrup761), affiché dans la barre d’état |
 | Journal de session lu par quelqu’un d’autre | Désactivé par défaut, avertissement, fichiers en `0600` (Linux, macOS), séquences d’échappement retirées |
+| Secret d’une action à la connexion envoyé au mauvais endroit | Seulement dans le trousseau, envoyé à sa propre session après le texte attendu, écho de l’envoi précédent ignoré |
 | Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
@@ -383,6 +384,44 @@ Code : `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadca
 Tests : `panes::tests` (désactivée au départ, cibles, encodage propre à chaque terminal, arrêt
 sous deux volets) et `crates/app/tests/panes_docker.rs` (une commande tapée une fois arrive
 dans quatre vraies sessions).
+
+## Actions à la connexion (23) — 2026-12-16
+
+Code : `crates/app/src/logon.rs` (`LogonRun`), `crates/core/src/hosts.rs` (`LogonAction`),
+`crates/vault/src/lib.rs` (`action_secrets`).
+
+Menace : une action envoie un secret (un mot de passe `enable`, par exemple) au mauvais
+endroit : dans une autre session, avant l’invite attendue, ou en clair dans un fichier.
+
+- **Aucun secret dans `hosts.toml`** : une action dit seulement « envoyer le secret de l’action
+  N ». Le secret est dans le trousseau chiffré (`[[action_secrets]]` dans le fichier age, par
+  identifiant d’action), ou demandé dans une invite masquée (« Mémoriser pour cette session »
+  le garde en mémoire, effacé au verrouillage). Dupliquer un hôte donne de nouveaux identifiants
+  à ses actions : la copie ne reprend jamais le secret de l’original. Le secret d’une action
+  supprimée est retiré du trousseau (au prochain enregistrement d’un hôte ou d’un dossier,
+  trousseau ouvert).
+- **Envoyé à sa session seulement**, après la vérification de la clé d’hôte comme pour toute
+  connexion, et seulement une fois le texte attendu apparu. La saisie partagée, les autres
+  volets et les autres onglets ne le reçoivent jamais.
+- **L’écho ne peut pas déclencher l’action suivante** : le texte n’est cherché que dans ce que
+  le serveur affiche après le dernier envoi, et la ligne de cet envoi (son écho) est ignorée
+  jusqu’à son saut de ligne. Une commande qui contient `Password:` ne libère donc jamais le
+  secret d’elle-même.
+- **Bornes** : 16 actions au plus, un délai de 1 à 120 s par action (une valeur modifiée à la
+  main est ramenée dans ces bornes), un texte attendu de 256 caractères au plus, des
+  expressions régulières de taille limitée. Un texte jamais vu à temps arrête la chaîne avec un
+  message dans le terminal ; plus rien n’est envoyé.
+- **Limites** : un serveur auquel on s’est connecté peut toujours afficher le texte attendu pour
+  obtenir le secret ; c’est le principe de la fonction, donc ne mettre de secret que sur des
+  hôtes de confiance. Les octets envoyés passent par russh, dont les tampons ne sont pas effacés
+  (même limite que les mots de passe). Une version plus ancienne de SSHRUST ouvre un trousseau
+  qui contient des secrets d’action, mais les perd si elle l’enregistre.
+
+Tests : `logon::tests` (écho ignoré, ancienne invite ignorée, délai, regex, secret demandé une
+fois et envoyé à sa seule session, annulation et arrêt), `hosts::tests` (identifiants,
+héritage, copie), tests du coffre (stockage séparé, ancien trousseau) et
+`crates/app/tests/logon_docker.rs` (deux actions sur une vraie session, secret jamais affiché,
+texte jamais vu qui arrête la chaîne).
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 

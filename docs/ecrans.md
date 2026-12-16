@@ -30,6 +30,7 @@ Objectif : voir et lancer ses connexions.
 - Dossier et tags : champs simples ; le dossier est un chemin (`Client/Site`).
 - Réglages du dossier [v0.3] : le même formulaire ouvert depuis un dossier (sans nom, adresse ni port) fixe les valeurs par défaut de ses hôtes et sous-dossiers : utilisateur, méthode d’authentification, rebond, couleur, boutons, surlignage, journal. Un champ vide hérite du dossier parent ; une valeur fixée sur l’hôte l’emporte. Les valeurs héritées sont indiquées sous chaque champ.
 - Couleur [v0.3] : une couleur du thème pour la carte de l’hôte et son onglet (par exemple la production en rouge), propre ou héritée.
+- Actions [v0.3] : actions à la connexion, dans l’ordre : attendre un texte (mot ou regex, délai de 1 à 120 s), puis envoyer une commande ou un secret du trousseau (16 au plus). Un hôte sans action prend celles de son dossier. L’en-tête de session affiche « Actions 1/2 » avec un lien « Arrêter » pendant leur exécution ; un texte jamais vu à temps les arrête avec un message dans le terminal.
 - Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
 - Boutons [v0.3] : snippets affichés en boutons sous le terminal de cet hôte (ordre, suppression, 20 au plus), enregistrés avec l’hôte.
 - Journal [v0.3] : interrupteur pour journaliser les sessions terminal de cet hôte, avec l’avertissement sur les secrets écrits en clair.
