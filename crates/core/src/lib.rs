@@ -13,8 +13,8 @@ pub use error::{
 };
 pub use hosts::{
     Folder, HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport,
-    JumpError, MAX_BUTTONS, Snippet, StoreError, folder_ancestors, import_ssh_config,
-    normalize_folder,
+    JumpError, LogonAction, MAX_ACTION_TIMEOUT, MAX_ACTIONS, MAX_BUTTONS, Snippet, StoreError,
+    folder_ancestors, import_ssh_config, normalize_folder,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;

@@ -74,6 +74,9 @@ pub struct Host {
     /// Couleur de repère (onglet, carte), par exemple rouge pour la production.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<HighlightColor>,
+    /// Actions à la connexion (`[[hosts.action]]`), dans l'ordre. Vide = celles du dossier.
+    #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<LogonAction>,
 }
 
 /// Réglages d'un dossier, hérités par ses hôtes et ses sous-dossiers (`[[folder]]`). Un
@@ -99,6 +102,9 @@ pub struct Folder {
     /// Règles de surlignage, après celles de l'hôte et avant les règles globales.
     #[serde(default, rename = "highlight", skip_serializing_if = "Vec::is_empty")]
     pub highlights: Vec<HighlightRule>,
+    /// Actions à la connexion des hôtes qui n'en ont pas.
+    #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<LogonAction>,
 }
 
 impl Folder {
@@ -152,6 +158,48 @@ fn default_port() -> u16 {
 
 /// Nombre maximal de boutons dans la barre d’un hôte.
 pub const MAX_BUTTONS: usize = 20;
+
+/// Nombre maximal d'actions à la connexion d'un hôte ou d'un dossier.
+pub const MAX_ACTIONS: usize = 16;
+
+/// Délai d'attente d'une action : par défaut et maximum (secondes).
+pub const DEFAULT_ACTION_TIMEOUT: u32 = 10;
+pub const MAX_ACTION_TIMEOUT: u32 = 120;
+
+/// Action à la connexion (étape 23) : attendre un texte affiché par le serveur, puis envoyer
+/// une commande (suivie d'Entrée) ou un secret du trousseau. Aucun secret ici : `secret`
+/// dit seulement qu'il faut prendre celui enregistré sous `id` dans le trousseau.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LogonAction {
+    /// Identifiant unique dans `hosts.toml` (clé du secret dans le trousseau), donné à
+    /// l'enregistrement ; 0 = nouvelle action.
+    #[serde(default)]
+    pub id: u64,
+    /// Texte attendu (mot littéral, casse comprise, ou expression régulière).
+    pub expect: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub regex: bool,
+    /// Commande envoyée (Entrée ajoutée) ; ignorée si `secret`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub send: String,
+    /// Envoyer le secret du trousseau enregistré pour cette action.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// Délai maximal d'attente du texte, en secondes (1 à [`MAX_ACTION_TIMEOUT`]).
+    #[serde(default = "default_action_timeout", rename = "timeout")]
+    pub timeout_secs: u32,
+}
+
+fn default_action_timeout() -> u32 {
+    DEFAULT_ACTION_TIMEOUT
+}
+
+impl LogonAction {
+    /// Délai borné (un fichier modifié à la main ne peut imposer ni 0 ni une heure).
+    pub fn timeout(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.timeout_secs.clamp(1, MAX_ACTION_TIMEOUT)))
+    }
+}
 
 /// Nombre maximal de rebonds avant la cible (garde-fou contre une chaîne absurde).
 pub const MAX_JUMPS: usize = 8;
@@ -444,6 +492,7 @@ impl HostStore {
         if folder.auth == Some(HostAuth::Inherit) {
             folder.auth = None;
         }
+        self.number_actions(&mut folder.actions);
         self.folders.retain(|f| f.path != folder.path);
         if !folder.is_empty() {
             self.folders.push(folder);
@@ -480,6 +529,11 @@ impl HostStore {
                 .iter()
                 .flat_map(|f| f.highlights.iter().cloned())
                 .collect(),
+            actions: chain
+                .iter()
+                .find(|f| !f.actions.is_empty())
+                .map(|f| f.actions.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -500,6 +554,9 @@ impl HostStore {
         }
         if host.buttons.is_empty() {
             host.buttons = from.buttons;
+        }
+        if host.actions.is_empty() {
+            host.actions = from.actions;
         }
         host.highlights.extend(from.highlights);
         host.log |= from.log;
@@ -541,9 +598,60 @@ impl HostStore {
         self.raw.iter().map(|h| h.id).max().unwrap_or(0) + 1
     }
 
+    /// Toutes les actions enregistrées (hôtes et dossiers).
+    fn all_actions(&self) -> impl Iterator<Item = &LogonAction> {
+        self.raw
+            .iter()
+            .flat_map(|h| &h.actions)
+            .chain(self.folders.iter().flat_map(|f| &f.actions))
+    }
+
+    /// Action d'identifiant `id` et son propriétaire : `Ok(nom de l'hôte)` ou
+    /// `Err(chemin du dossier)`.
+    pub fn find_action(&self, id: u64) -> Option<(Result<&str, &str>, &LogonAction)> {
+        self.raw
+            .iter()
+            .find_map(|h| {
+                h.actions
+                    .iter()
+                    .find(|a| a.id == id)
+                    .map(|a| (Ok(h.name.as_str()), a))
+            })
+            .or_else(|| {
+                self.folders.iter().find_map(|f| {
+                    f.actions
+                        .iter()
+                        .find(|a| a.id == id)
+                        .map(|a| (Err(f.path.as_str()), a))
+                })
+            })
+    }
+
+    /// Identifiants des actions enregistrées : le secret d'une action disparue peut être
+    /// oublié du trousseau.
+    pub fn action_ids(&self) -> std::collections::HashSet<u64> {
+        self.all_actions().map(|a| a.id).collect()
+    }
+
+    /// Donne un identifiant aux nouvelles actions (0) et à celles dont l'identifiant est en
+    /// double dans la liste ; garde au plus [`MAX_ACTIONS`] actions.
+    fn number_actions(&self, actions: &mut Vec<LogonAction>) {
+        actions.truncate(MAX_ACTIONS);
+        let mut next = self.all_actions().map(|a| a.id).max().unwrap_or(0) + 1;
+        let mut seen = std::collections::HashSet::new();
+        for action in actions.iter_mut() {
+            if action.id == 0 || !seen.insert(action.id) {
+                action.id = next;
+                seen.insert(next);
+                next += 1;
+            }
+        }
+    }
+
     /// Ajoute (si `host.id == 0` ou inconnu) ou remplace un hôte ; renvoie son identifiant.
     /// `host` contient les valeurs PROPRES de l'hôte (formulaire, [`raw`](Self::raw)).
     pub fn upsert(&mut self, mut host: Host) -> u64 {
+        self.number_actions(&mut host.actions);
         if let Some(existing) = self
             .raw
             .iter_mut()
@@ -619,6 +727,10 @@ impl HostStore {
         copy.id = 0;
         copy.name = format!("{} (copie)", copy.name);
         copy.last_connected = None;
+        // Nouvelles actions : le secret d'une action reste lié à l'hôte d'origine.
+        for action in &mut copy.actions {
+            action.id = 0;
+        }
         Some(self.upsert(copy))
     }
 
@@ -785,6 +897,7 @@ pub fn import_ssh_config(
             buttons: Vec::new(),
             log: false,
             color: None,
+            actions: Vec::new(),
             name: alias,
         });
     }
@@ -837,6 +950,7 @@ pub(crate) mod tests {
             log: false,
             import_jump: None,
             color: None,
+            actions: Vec::new(),
         }
     }
 
@@ -1325,6 +1439,80 @@ command = "uptime"
         let reloaded = HostStore::load(&path).unwrap();
         assert_eq!(reloaded.hosts(), store.hosts());
         assert_eq!(reloaded.snippets(), store.snippets());
+    }
+
+    #[test]
+    fn logon_actions_get_unique_ids_are_saved_and_inherited() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let action = |expect: &str| LogonAction {
+            id: 0,
+            expect: expect.into(),
+            regex: false,
+            send: "terminal length 0".into(),
+            secret: false,
+            timeout_secs: DEFAULT_ACTION_TIMEOUT,
+        };
+        store.set_folder(Folder {
+            path: "Cisco".into(),
+            actions: vec![
+                action("#"),
+                LogonAction {
+                    secret: true,
+                    send: String::new(),
+                    ..action("Password:")
+                },
+            ],
+            ..Folder::default()
+        });
+        let mut sw = host("sw-01");
+        sw.group = Some("Cisco".into());
+        let sw = store.upsert(sw);
+        let mut own = host("sw-02");
+        own.group = Some("Cisco".into());
+        own.actions = vec![action(">"), action(">")];
+        let own = store.upsert(own);
+
+        // Identifiants donnés à l'enregistrement, uniques dans tout le fichier.
+        let ids = store.action_ids();
+        assert_eq!(ids.len(), 4);
+        assert!(!ids.contains(&0));
+        // Hôte sans action : celles du dossier ; une liste propre l'emporte.
+        assert_eq!(store.get(sw).unwrap().actions.len(), 2);
+        assert!(store.get(sw).unwrap().actions[1].secret);
+        assert_eq!(store.get(own).unwrap().actions[0].expect, ">");
+        assert!(store.raw(sw).unwrap().actions.is_empty());
+
+        // Copie : nouvelles actions, pas les identifiants (ni donc les secrets) de l'original.
+        let copy = store.duplicate(own).unwrap();
+        let copied: Vec<u64> = store
+            .raw(copy)
+            .unwrap()
+            .actions
+            .iter()
+            .map(|a| a.id)
+            .collect();
+        assert!(copied.iter().all(|id| !ids.contains(id)), "{copied:?}");
+
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[hosts.action]]") && text.contains("[[folder.action]]"));
+        assert!(!text.contains("timeout_secs"), "{text}");
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(sw), store.get(sw));
+        assert_eq!(reloaded.action_ids(), store.action_ids());
+
+        // Délai d'un fichier modifié à la main : borné.
+        let wild = LogonAction {
+            timeout_secs: 0,
+            ..action("x")
+        };
+        assert_eq!(wild.timeout(), std::time::Duration::from_secs(1));
+        let wild = LogonAction {
+            timeout_secs: 99_999,
+            ..action("x")
+        };
+        assert_eq!(wild.timeout().as_secs(), u64::from(MAX_ACTION_TIMEOUT));
     }
 
     #[test]
