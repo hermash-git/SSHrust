@@ -6,6 +6,7 @@ pub mod known_hosts;
 mod session;
 pub mod sftp;
 mod shell;
+pub mod telnet;
 pub mod tunnel;
 
 pub use error::{
