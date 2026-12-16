@@ -5070,6 +5070,7 @@ dependencies = [
  "jiff",
  "minisign-verify",
  "png",
+ "regex-automata",
  "rfd",
  "serde",
  "serde_json",

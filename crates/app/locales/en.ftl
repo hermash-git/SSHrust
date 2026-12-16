@@ -118,6 +118,7 @@ keychain-secret-count =
     }
 keychain-saved-secrets = Saved secrets
 keychain-kind-passphrase = key passphrase
+keychain-kind-action = action secret "{ $expect }"
 keychain-kind-password = password
 keychain-forget = Forget
 keychain-no-secret = No saved secrets: tick "Save in the keychain" when a password or passphrase is asked at connection time.
@@ -731,3 +732,42 @@ form-buttons-inherited =
     }
 form-folder-logging-switch = Log the sessions of this folder’s hosts
 form-logging-inherited = Already logged by a parent folder.
+
+## Logon actions (step 23)
+
+form-section-actions = Actions
+form-actions-hint = Once the session is open, each action waits for a text shown by the server, then sends a command or a keychain secret, in order. A text not seen within its delay stops the chain.
+form-folder-actions-hint = Logon actions of the hosts in this folder that have none.
+form-actions-inherited =
+    { $count ->
+        [one] No action of its own: the folder's runs ({ $count } action).
+       *[other] No action of its own: the folder's run ({ $count } actions).
+    }
+logon-none = No logon action.
+logon-waits = wait for "{ $expect }" ({ $kind }, { $secs } s)
+logon-sends-secret = keychain secret
+logon-wait-for = Wait for
+logon-then-send = Then send
+logon-timeout = Delay
+logon-seconds = seconds
+logon-command = Command
+logon-secret = Secret
+logon-expect-placeholder = Text shown, for example Password: or #
+logon-send-placeholder = Command, for example terminal length 0
+logon-secret-hint = Asked for at the first connection, then taken from the keychain if saved there. Never written to hosts.toml.
+logon-add = Add action
+logon-regex-hint = Regular expression searched in the text shown since the last send: ^ and $ mark its start and end (a prompt at the end of the text: [>#]\s*$).
+logon-error-empty = Enter the text to wait for.
+logon-error-long = Text too long ({ $max } characters at most).
+logon-error-regex = Invalid expression: { $error }
+logon-error-too-many = { $max } actions at most.
+logon-error-send = Enter the command to send, or choose "Secret".
+logon-error-timeout = Delay in seconds, from 1 to { $max }.
+logon-pill = Actions { $current }/{ $total }
+logon-stop = Stop
+logon-stopped = Logon actions stopped.
+logon-timed-out = Action { $index }: "{ $expect }" not seen after { $secs } s, actions stopped.
+logon-invalid = Action { $index }: invalid expected text ({ $error }), actions stopped.
+logon-no-secret = Action { $index }: no secret given, actions stopped.
+secret-action-title = Secret for "{ $expect }"
+secret-action = Action secret

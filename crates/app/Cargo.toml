@@ -30,6 +30,7 @@ fluent-bundle.workspace = true
 unic-langid.workspace = true
 sys-locale.workspace = true
 jiff.workspace = true
+regex-automata.workspace = true
 
 [dev-dependencies]
 # `time` : délais des tests contre le serveur SSH local (tokio est déjà une dépendance).

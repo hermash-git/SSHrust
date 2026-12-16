@@ -11,6 +11,7 @@ use sshrust_core::{
 
 use crate::buttons::{self, ButtonEdit, SnippetChoice};
 use crate::highlights::{self, RuleDraft, RuleEdit};
+use crate::logon::{self, ActionDraft, ActionEdit};
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
 use crate::{fonts, t, ui};
@@ -32,6 +33,7 @@ pub enum FormSection {
     HostKey,
     Highlighting,
     Buttons,
+    Actions,
     Logging,
 }
 
@@ -78,6 +80,8 @@ pub enum FormMessage {
     Highlight(RuleEdit),
     /// Barre de boutons de l'hôte.
     Buttons(ButtonEdit),
+    /// Actions à la connexion.
+    Action(ActionEdit),
     /// Journal de session pour cet hôte.
     Log(bool),
     /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
@@ -144,6 +148,9 @@ pub struct HostForm {
     /// Barre de boutons (identifiants de snippets) et snippets proposés, remplis par l'app.
     pub buttons: Vec<u64>,
     pub snippet_choices: Vec<SnippetChoice>,
+    /// Actions à la connexion et action en cours de saisie.
+    pub actions: Vec<sshrust_core::LogonAction>,
+    pub action_draft: ActionDraft,
     /// Journal de session pour cet hôte.
     pub log: bool,
     /// Réglage global « toutes les sessions » (affichage seulement), rempli par l'app.
@@ -185,6 +192,8 @@ impl HostForm {
             highlight_draft: RuleDraft::default(),
             buttons: Vec::new(),
             snippet_choices: Vec::new(),
+            actions: Vec::new(),
+            action_draft: ActionDraft::default(),
             log: false,
             log_all: false,
             color: None,
@@ -225,6 +234,8 @@ impl HostForm {
             highlight_draft: RuleDraft::default(),
             buttons: host.buttons.clone(),
             snippet_choices: Vec::new(),
+            actions: host.actions.clone(),
+            action_draft: ActionDraft::default(),
             log: host.log,
             log_all: false,
             color: host.color,
@@ -258,6 +269,7 @@ impl HostForm {
         form.color = folder.color;
         form.buttons = folder.buttons.clone();
         form.highlights = folder.highlights.clone();
+        form.actions = folder.actions.clone();
         form
     }
 
@@ -365,6 +377,7 @@ impl HostForm {
             color: self.color,
             buttons: self.buttons.clone(),
             highlights: self.highlights.clone(),
+            actions: self.actions.clone(),
         })
     }
 
@@ -394,6 +407,7 @@ impl HostForm {
             buttons: self.buttons.clone(),
             log: self.log,
             color: self.color,
+            actions: self.actions.clone(),
         })
     }
 
@@ -493,6 +507,9 @@ impl HostForm {
             }
             // Comme le surlignage : enregistré avec l'hôte.
             FormMessage::Buttons(edit) => edit.apply(&mut self.buttons),
+            FormMessage::Action(edit) => {
+                self.action_draft.apply(edit, &mut self.actions);
+            }
             FormMessage::Log(on) => self.log = on,
             FormMessage::Color(color) => self.color = color,
             FormMessage::Test => {
@@ -628,6 +645,13 @@ impl HostForm {
                 ),
                 ui::nav_item(
                     t,
+                    t!("form-section-actions"),
+                    None,
+                    self.section == FormSection::Actions,
+                    FormMessage::Section(FormSection::Actions),
+                ),
+                ui::nav_item(
+                    t,
                     t!("form-section-logging"),
                     None,
                     self.section == FormSection::Logging,
@@ -708,6 +732,35 @@ impl HostForm {
                     &self.snippet_choices,
                     FormMessage::Buttons
                 ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Actions => column![
+                column![
+                    text(t!("form-section-actions"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-actions-hint")
+                        } else {
+                            t!("form-actions-hint")
+                        }
+                    ),
+                    // Liste vide : celle du dossier s'exécute.
+                    (self.actions.is_empty() && !self.inherited.actions.is_empty()).then(|| {
+                        ui::caption(
+                            t,
+                            t!(
+                                "form-actions-inherited",
+                                count = self.inherited.actions.len()
+                            ),
+                        )
+                    }),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                logon::editor(t, &self.actions, &self.action_draft, FormMessage::Action),
             ]
             .spacing(t.spacing.x(2.0))
             .into(),

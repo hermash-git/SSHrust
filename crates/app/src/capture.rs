@@ -100,6 +100,7 @@ fn demo_host(
         buttons: Vec::new(),
         log: false,
         color: None,
+        actions: Vec::new(),
     }
 }
 

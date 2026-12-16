@@ -40,6 +40,11 @@ impl LogText {
         std::mem::take(&mut self.lines.done)
     }
 
+    /// Ligne en cours, pas encore terminée (une invite qui attend la saisie, par exemple).
+    pub fn current_line(&self) -> String {
+        self.lines.line.iter().collect()
+    }
+
     /// Fin de session : la ligne en cours (une invite, par exemple), si elle n'est pas vide.
     pub fn finish(&mut self) -> Option<String> {
         let line = self.lines.take_line();

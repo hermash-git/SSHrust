@@ -9,6 +9,7 @@ use sshrust_terminal::{
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::logon::{self, LogonRun};
 use crate::session::{Command, Connection, SecretSlot, SessionEvent, TabId};
 
 /// Durée d'une image à 60 Hz.
@@ -88,6 +89,10 @@ pub struct Tab {
     pub search: Option<SearchBar>,
     /// Fichier du journal de session, une fois ouvert.
     pub log: Option<std::path::PathBuf>,
+    /// Actions à la connexion en cours (étape 23).
+    pub logon: Option<LogonRun>,
+    /// Action dont le texte est apparu et qui attend son secret (lu par l'application).
+    secret_request: Option<u64>,
 }
 
 /// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
@@ -120,6 +125,8 @@ impl Tab {
             commands: None,
             algorithms: None,
             log: None,
+            logon: None,
+            secret_request: None,
             retry: None,
             attempts: 0,
             reconnecting: false,
@@ -243,6 +250,13 @@ impl Tab {
                     self.send(Command::Write(replies));
                 }
                 self.output_refresh();
+                let event = self
+                    .logon
+                    .as_mut()
+                    .and_then(|run| run.feed(&bytes, Instant::now()));
+                if let Some(event) = event {
+                    self.logon_event(event);
+                }
             }
             SessionEvent::Log(Ok(path)) => self.log = Some(path),
             SessionEvent::Log(Err(why)) => {
@@ -251,6 +265,8 @@ impl Tab {
             }
             SessionEvent::Closed(code, reason) => {
                 self.commands = None;
+                self.logon = None;
+                self.secret_request = None;
                 if reason.is_unexpected() {
                     let why = crate::errors::close(&reason);
                     self.notice(&why);
@@ -261,6 +277,8 @@ impl Tab {
                 }
             }
             SessionEvent::Failed { message, .. } => {
+                self.logon = None;
+                self.secret_request = None;
                 self.notice(&t!("tab-error", error = message.as_str()));
                 self.state = TabState::Failed(message);
                 self.commands = None;
@@ -315,6 +333,8 @@ impl Tab {
         self.retry = None;
         self.reconnecting = true;
         self.commands = None;
+        self.logon = None;
+        self.secret_request = None;
         self.state = TabState::Connecting;
         // Nouvel emplacement de secret = nouvelle identité d'abonnement : iced lance une
         // nouvelle tâche de session.
@@ -322,6 +342,69 @@ impl Tab {
         self.engine
             .feed(format!("\r\n\x1b[0m── {} ──\r\n", t!("tab-reconnecting")).as_bytes());
         self.refresh();
+    }
+
+    /// Lance les actions à la connexion (session qui vient de s'ouvrir).
+    pub fn start_logon(&mut self, actions: Vec<sshrust_core::LogonAction>) {
+        self.secret_request = None;
+        self.logon = LogonRun::new(actions, Instant::now());
+    }
+
+    fn logon_event(&mut self, event: logon::Event) {
+        match event {
+            logon::Event::Send { bytes, last } => {
+                self.send(Command::Write(bytes));
+                if last {
+                    self.logon = None;
+                }
+            }
+            logon::Event::NeedSecret { action } => self.secret_request = Some(action),
+            logon::Event::TimedOut {
+                index,
+                expect,
+                secs,
+            } => self.stop_logon(&t!(
+                "logon-timed-out",
+                index = index,
+                expect = expect.as_str(),
+                secs = secs
+            )),
+            logon::Event::Invalid { index, error } => {
+                self.stop_logon(&t!("logon-invalid", index = index, error = error.as_str()))
+            }
+        }
+    }
+
+    /// Délai des actions dépassé ?
+    pub fn logon_tick(&mut self, now: Instant) {
+        if let Some(event) = self.logon.as_ref().and_then(|run| run.tick(now)) {
+            self.logon_event(event);
+        }
+    }
+
+    /// Arrête les actions, avec un message dans le terminal.
+    pub fn stop_logon(&mut self, why: &str) {
+        if self.logon.take().is_some() {
+            self.secret_request = None;
+            self.notice(why);
+        }
+    }
+
+    /// Action qui attend son secret (une seule fois par demande).
+    pub fn take_secret_request(&mut self) -> Option<u64> {
+        self.secret_request.take()
+    }
+
+    /// Envoie le secret de l'action qui l'attend, à cette session seulement.
+    pub fn logon_secret(&mut self, secret: &str) {
+        let Some(run) = self.logon.as_mut().filter(|run| run.waiting_secret()) else {
+            return;
+        };
+        let (bytes, last) = run.secret(secret, Instant::now());
+        self.send(Command::Write(bytes.to_vec()));
+        if last {
+            self.logon = None;
+        }
     }
 
     /// Demande la fermeture propre de la connexion (avant de retirer l'onglet).

@@ -39,6 +39,11 @@ const SEARCH_INPUT: &str = "terminal-search";
 pub enum SecretKind {
     Password,
     Passphrase,
+    /// Secret d'une action à la connexion, pour la session `tab` seulement.
+    Action {
+        tab: TabId,
+        action: u64,
+    },
 }
 
 pub struct SecretPrompt {
@@ -161,6 +166,8 @@ pub struct App {
     pub(crate) update: crate::update_view::UpdateState,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
+    /// Secrets d'actions « mémorisés pour cette session », par identifiant d'action.
+    pub(crate) remembered_actions: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
     pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
@@ -283,6 +290,10 @@ pub enum Message {
     Sftp(TabId, SftpMsg),
     ConfirmOverwrite,
     RetryTick(Instant),
+    /// Délais des actions à la connexion.
+    LogonTick(Instant),
+    /// Arrêter les actions à la connexion d'une session.
+    StopLogon(TabId),
     /// Mode capture : la scène `0` a été capturée (ou la fenêtre est introuvable).
     Captured(usize, Option<window::Screenshot>),
 }
@@ -347,6 +358,7 @@ impl App {
             notice: None,
             update: Default::default(),
             remembered: HashMap::new(),
+            remembered_actions: HashMap::new(),
             probing: HashSet::new(),
             vault,
             lock_screen,
@@ -1057,14 +1069,27 @@ impl App {
         let host_id = tab.connection.host_id;
         let auto = tab.wants_auto_reconnect(&event);
         let can_auto = auto && self.secret_without_prompt(host_id).is_some();
+        // Actions à la connexion : celles de l'hôte (ou de son dossier), à chaque session
+        // ouverte, reconnexion comprise.
+        let actions = ready
+            .then(|| self.host(host_id).map(|h| h.actions.clone()))
+            .flatten()
+            .unwrap_or_default();
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
         tab.on_session(event);
+        if ready {
+            tab.start_logon(actions);
+        }
+        let secret_request = tab.take_secret_request();
         if can_auto {
             tab.schedule_retry(Instant::now());
         } else if auto {
             tab.retry = None;
+        }
+        if let Some(action) = secret_request {
+            self.action_secret(id, host_id, action);
         }
         if ready {
             if let Ok(store) = &mut self.store {
@@ -1302,7 +1327,8 @@ impl App {
                             Ok(()) => self.info(format!("« {} » supprimé.", host.name)),
                             Err(e) => self.error(e),
                         }
-                        return self.forget_secret(id);
+                        let pruned = self.prune_action_secrets();
+                        return Task::batch([self.forget_secret(id), pruned]);
                     }
                 }
             }
@@ -1333,12 +1359,25 @@ impl App {
                 if let Some(Modal::Secret(prompt)) = self.modal.take() {
                     let SecretPrompt {
                         host_id,
+                        kind,
                         value,
                         remember,
                         save_to_vault,
                         reconnect_tab,
-                        ..
                     } = prompt;
+                    if let SecretKind::Action { tab, action } = kind {
+                        if remember {
+                            self.remembered_actions.insert(action, value.clone());
+                        }
+                        if let Some(tab) = self.tab_mut(tab) {
+                            tab.logon_secret(&value);
+                        }
+                        return if save_to_vault {
+                            self.store_action_secret(action, value)
+                        } else {
+                            Task::none()
+                        };
+                    }
                     if remember {
                         self.remembered.insert(host_id, value.clone());
                     }
@@ -1359,7 +1398,27 @@ impl App {
                     return saved;
                 }
             }
-            Message::CancelModal => self.modal = None,
+            Message::CancelModal => {
+                if let Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::Action { tab, .. },
+                    ..
+                })) = self.modal.take()
+                    && let Some(tab) = self.tab_mut(tab)
+                {
+                    let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+                    tab.stop_logon(&t!("logon-no-secret", index = index));
+                }
+            }
+            Message::LogonTick(now) => {
+                for tab in &mut self.tabs {
+                    tab.logon_tick(now);
+                }
+            }
+            Message::StopLogon(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.stop_logon(&t!("logon-stopped"));
+                }
+            }
             Message::HostKeyProbed(host_id, result) => return self.on_host_key(host_id, result),
             Message::ReplaceConfirm(value) => {
                 if let Some(Modal::HostKeyChanged { confirm, .. }) = &mut self.modal {
@@ -1444,6 +1503,7 @@ impl App {
                         // Règles propres à l'hôte peut-être changées : sessions ouvertes à jour.
                         self.refresh_highlights();
                         self.resize_tabs();
+                        return self.prune_action_secrets();
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
@@ -1454,6 +1514,40 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Le texte d'une action à secret est apparu : secret mémorisé ou du trousseau, sinon
+    /// invite masquée. Une autre invite déjà ouverte arrête la chaîne (pas de file d'invites).
+    fn action_secret(&mut self, tab_id: TabId, host_id: u64, action: u64) {
+        let known = self
+            .remembered_actions
+            .get(&action)
+            .cloned()
+            .or_else(|| self.vault.vault().and_then(|v| v.action(action)));
+        let busy = self.modal.is_some() || self.lock_screen.is_some();
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return;
+        };
+        if let Some(secret) = known {
+            tab.logon_secret(&secret);
+            return;
+        }
+        if busy {
+            let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+            tab.stop_logon(&t!("logon-no-secret", index = index));
+            return;
+        }
+        self.modal = Some(Modal::Secret(SecretPrompt {
+            host_id,
+            kind: SecretKind::Action {
+                tab: tab_id,
+                action,
+            },
+            value: Zeroizing::new(String::new()),
+            remember: false,
+            save_to_vault: self.vault.vault().is_some(),
+            reconnect_tab: None,
+        }));
     }
 
     /// Valeurs que les dossiers transmettent à l'hôte ou au dossier du formulaire.
@@ -1493,6 +1587,7 @@ impl App {
                 // Surlignage, boutons, journal hérités : sessions ouvertes à jour.
                 self.refresh_highlights();
                 self.resize_tabs();
+                return self.prune_action_secrets();
             }
             Err(e) => {
                 if let Some(form) = &mut self.form {
@@ -2127,6 +2222,23 @@ impl App {
                 iced::widget::tooltip::Position::Bottom,
             ));
         }
+        // Actions à la connexion en cours : progression et arrêt.
+        if let Some(run) = &tab.logon {
+            let (current, total) = run.progress();
+            header = header
+                .push(ui::pill(
+                    t,
+                    iced::widget::text(t!("logon-pill", current = current, total = total))
+                        .size(t.text.xs)
+                        .color(c.accent),
+                    c.accent_tint,
+                ))
+                .push(ui::link_button(
+                    t,
+                    t!("logon-stop"),
+                    Some(Message::StopLogon(tab.id)),
+                ));
+        }
         let header = header
             .push(iced::widget::Space::new().width(Length::Fill))
             .push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
@@ -2349,6 +2461,10 @@ impl App {
         {
             subscriptions.push(iced::event::listen_with(locking::activity));
             subscriptions.push(time::every(locking::check_interval(after)).map(Message::LockTick));
+        }
+        // Délais des actions à la connexion, tant qu'une chaîne attend un texte.
+        if self.tabs.iter().any(|tab| tab.logon.is_some()) {
+            subscriptions.push(time::every(Duration::from_millis(250)).map(Message::LogonTick));
         }
         // Horloge seulement quand une durée de session est affichée.
         if self.active_tab().is_some_and(|tab| tab.uptime().is_some()) {

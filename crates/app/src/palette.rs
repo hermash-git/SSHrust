@@ -664,6 +664,7 @@ mod tests {
                 buttons: Vec::new(),
                 log: false,
                 color: None,
+                actions: Vec::new(),
             });
         }
         store.upsert_snippet(Snippet {

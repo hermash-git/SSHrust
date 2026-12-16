@@ -150,6 +150,46 @@ impl App {
                 .align_y(Alignment::Center),
             );
         }
+        // Secrets des actions à la connexion (étape 23).
+        let actions = self
+            .vault
+            .vault()
+            .map(|v| v.action_ids())
+            .unwrap_or_default();
+        for id in actions {
+            let Some((owner, action)) = self.store.as_ref().ok().and_then(|s| s.find_action(id))
+            else {
+                continue;
+            };
+            any = true;
+            let owner = match owner {
+                Ok(host) => host.to_owned(),
+                Err(folder) => crate::form::folder_label(folder),
+            };
+            list = list.push(
+                row![
+                    text(owner)
+                        .size(t.text.base)
+                        .color(c.text)
+                        .width(Length::FillPortion(2)),
+                    text(t!("keychain-kind-action", expect = action.expect.as_str()))
+                        .size(t.text.md)
+                        .color(c.text_muted)
+                        .width(Length::FillPortion(2)),
+                    text("••••••••••")
+                        .size(t.text.md)
+                        .color(c.text_subtle)
+                        .width(Length::FillPortion(1)),
+                    ui::link_button(
+                        t,
+                        t!("keychain-forget"),
+                        Some(Message::Vault(VaultMessage::ForgetAction(id)))
+                    ),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .align_y(Alignment::Center),
+            );
+        }
         if !any {
             list = list.push(ui::caption(t, t!("keychain-no-secret")));
         }

@@ -626,6 +626,19 @@ impl App {
                     SecretKind::Passphrase => {
                         (t!("secret-passphrase-title"), t!("secret-passphrase"))
                     }
+                    SecretKind::Action { tab, .. } => {
+                        let expect = self
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == tab)
+                            .and_then(|t| t.logon.as_ref())
+                            .map(|run| run.current().expect.clone())
+                            .unwrap_or_default();
+                        (
+                            t!("secret-action-title", expect = expect.as_str()),
+                            t!("secret-action"),
+                        )
+                    }
                 };
                 column![
                     text(title).size(t.text.h4).color(c.text),
@@ -1003,6 +1016,7 @@ mod tests {
             buttons: Vec::new(),
             log: false,
             color: None,
+            actions: Vec::new(),
         }
     }
 

@@ -239,6 +239,7 @@ mod tests {
             buttons,
             log: false,
             color: None,
+            actions: Vec::new(),
         }
     }
 

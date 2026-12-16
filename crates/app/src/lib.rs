@@ -13,6 +13,7 @@ pub mod home;
 pub mod i18n;
 pub mod keychain;
 pub mod locking;
+pub mod logon;
 pub mod nav;
 pub mod palette;
 pub mod panes;

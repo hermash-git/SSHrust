@@ -118,6 +118,7 @@ keychain-secret-count =
     }
 keychain-saved-secrets = Secrets enregistrés
 keychain-kind-passphrase = passphrase de la clé
+keychain-kind-action = secret d’action « { $expect } »
 keychain-kind-password = mot de passe
 keychain-forget = Oublier
 keychain-no-secret = Aucun secret enregistré : cochez « Enregistrer dans le trousseau » quand un mot de passe ou une passphrase est demandé à la connexion.
@@ -746,3 +747,42 @@ form-buttons-inherited =
     }
 form-folder-logging-switch = Journaliser les sessions des hôtes de ce dossier
 form-logging-inherited = Déjà journalisé par un dossier parent.
+
+## Actions à la connexion (étape 23)
+
+form-section-actions = Actions
+form-actions-hint = Après l’ouverture de la session, chaque action attend un texte affiché par le serveur puis envoie une commande ou un secret du trousseau, dans l’ordre. Un texte jamais vu dans son délai arrête la chaîne.
+form-folder-actions-hint = Actions à la connexion des hôtes du dossier qui n’en ont pas.
+form-actions-inherited =
+    { $count ->
+        [one] Aucune action propre : celle du dossier s’exécute ({ $count } action).
+       *[other] Aucune action propre : celles du dossier s’exécutent ({ $count } actions).
+    }
+logon-none = Aucune action à la connexion.
+logon-waits = attendre « { $expect } » ({ $kind }, { $secs } s)
+logon-sends-secret = secret du trousseau
+logon-wait-for = Attendre
+logon-then-send = Puis envoyer
+logon-timeout = Délai
+logon-seconds = secondes
+logon-command = Commande
+logon-secret = Secret
+logon-expect-placeholder = Texte affiché, par exemple Password: ou #
+logon-send-placeholder = Commande, par exemple terminal length 0
+logon-secret-hint = Demandé à la première connexion, puis pris dans le trousseau s’il y est enregistré. Jamais écrit dans hosts.toml.
+logon-add = Ajouter l’action
+logon-regex-hint = Expression régulière cherchée dans le texte affiché depuis le dernier envoi : ^ et $ en marquent le début et la fin (une invite en fin de texte : [>#]\s*$).
+logon-error-empty = Indique le texte à attendre.
+logon-error-long = Texte trop long ({ $max } caractères au plus).
+logon-error-regex = Expression invalide : { $error }
+logon-error-too-many = { $max } actions au plus.
+logon-error-send = Indique la commande à envoyer, ou choisis « Secret ».
+logon-error-timeout = Délai en secondes, de 1 à { $max }.
+logon-pill = Actions { $current }/{ $total }
+logon-stop = Arrêter
+logon-stopped = Actions à la connexion arrêtées.
+logon-timed-out = Action { $index } : « { $expect } » non vu après { $secs } s, actions arrêtées.
+logon-invalid = Action { $index } : texte attendu invalide ({ $error }), actions arrêtées.
+logon-no-secret = Action { $index } : secret non fourni, actions arrêtées.
+secret-action-title = Secret pour « { $expect } »
+secret-action = Secret de l’action
