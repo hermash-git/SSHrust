@@ -1,5 +1,5 @@
 //! Étape 24a, bout en bout SANS fenêtre, sur le serveur Telnet de test (busybox telnetd,
-//! `~/sshtest/telnet.sh`, 127.0.0.1:2323, faux login test / sshrust-test) : la VRAIE tâche
+//! `docker/telnet/login.sh`, voir `docker/README.md`, 127.0.0.1:2323, faux login test / sshrust-test) : la VRAIE tâche
 //! de session de l'app (`session::stream`, comme un onglet) ouvre la connexion, les actions
 //! à la connexion tapent l'identifiant et le mot de passe, la taille du terminal arrive au
 //! serveur (NAWS) et suit un redimensionnement, vim s'affiche à la bonne taille, le journal
@@ -106,7 +106,7 @@ fn has_line(s: &Screen, line: &str) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "nécessite le serveur Telnet de test (~/sshtest/telnet.sh)"]
+#[ignore = "nécessite le serveur Telnet de test (docker/README.md)"]
 async fn a_telnet_session_logs_in_resizes_runs_vim_and_ends() {
     let dir = std::env::temp_dir().join(format!("sshrust-telnet-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
