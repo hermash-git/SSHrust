@@ -222,6 +222,7 @@ mod tests {
 
     fn host(name: &str, buttons: Vec<u64>) -> Host {
         Host {
+            passwords: Vec::new(),
             id: 0,
             name: name.into(),
             address: format!("{name}.example"),

@@ -648,6 +648,7 @@ mod tests {
         let mut store = HostStore::load(dir.join("hosts.toml")).unwrap();
         for name in ["prod-api", "prod-db", "staging"] {
             store.upsert(Host {
+                passwords: Vec::new(),
                 id: 0,
                 name: name.into(),
                 address: format!("{name}.example"),

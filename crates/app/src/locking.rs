@@ -252,7 +252,7 @@ impl App {
         let Ok(store) = &self.store else {
             return Task::none();
         };
-        let alive = store.action_ids();
+        let alive = store.secret_ids();
         self.remembered_actions.retain(|id, _| alive.contains(id));
         let VaultState::Unlocked(vault) = &mut self.vault else {
             return Task::none();

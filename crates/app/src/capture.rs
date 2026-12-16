@@ -88,6 +88,7 @@ fn demo_host(
     ago: u64,
 ) -> Host {
     Host {
+        passwords: Vec::new(),
         id,
         name: name.into(),
         address: address.into(),

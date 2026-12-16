@@ -267,6 +267,7 @@ mod tests {
             ("direct", None),
         ] {
             store.upsert(Host {
+                passwords: Vec::new(),
                 id: 0,
                 name: name.into(),
                 address: format!("{name}.example"),

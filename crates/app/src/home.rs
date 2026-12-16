@@ -1027,6 +1027,7 @@ mod tests {
 
     fn host(name: &str, folder: Option<&str>) -> Host {
         Host {
+            passwords: Vec::new(),
             id: 0,
             name: name.into(),
             address: format!("{name}.example"),

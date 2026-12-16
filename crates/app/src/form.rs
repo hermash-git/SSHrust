@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
 use sshrust_core::{
     Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, Protocol, PublicKey,
-    normalize_folder,
+    Zeroizing, normalize_folder,
     serial::{self, FlowControl, Parity, SerialSettings},
 };
 
@@ -170,6 +170,10 @@ pub struct HostForm {
     pub snippet_choices: Vec<SnippetChoice>,
     /// Actions à la connexion et action en cours de saisie.
     pub actions: Vec<sshrust_core::LogonAction>,
+    /// Mots de passe à la demande (sans secret) ; les secrets saisis attendent l’enregistrement
+    /// dans `password_secrets`, alignés sur cette liste.
+    pub passwords: Vec<sshrust_core::SessionPassword>,
+    pub password_secrets: Vec<Option<Zeroizing<String>>>,
     pub action_draft: ActionDraft,
     /// Journal de session pour cet hôte.
     pub log: bool,
@@ -218,6 +222,8 @@ impl HostForm {
             buttons: Vec::new(),
             snippet_choices: Vec::new(),
             actions: Vec::new(),
+            passwords: Vec::new(),
+            password_secrets: Vec::new(),
             action_draft: ActionDraft::default(),
             log: false,
             log_all: false,
@@ -263,6 +269,8 @@ impl HostForm {
             buttons: host.buttons.clone(),
             snippet_choices: Vec::new(),
             actions: host.actions.clone(),
+            passwords: host.passwords.clone(),
+            password_secrets: vec![None; host.passwords.len()],
             action_draft: ActionDraft::default(),
             log: host.log,
             log_all: false,
@@ -305,6 +313,8 @@ impl HostForm {
         form.buttons = folder.buttons.clone();
         form.highlights = folder.highlights.clone();
         form.actions = folder.actions.clone();
+        form.passwords = folder.passwords.clone();
+        form.password_secrets = vec![None; folder.passwords.len()];
         form
     }
 
@@ -426,6 +436,7 @@ impl HostForm {
             return None;
         }
         Some(Folder {
+            passwords: self.passwords.clone(),
             path,
             user: Some(self.user.trim().to_owned()).filter(|u| !u.is_empty()),
             auth: Some(self.host_auth()).filter(|a| *a != HostAuth::Inherit),
@@ -447,6 +458,7 @@ impl HostForm {
         let group = normalize_folder(&self.group);
         let tags = parse_tags(&self.tags);
         Some(Host {
+            passwords: self.passwords.clone(),
             id: self.editing.unwrap_or(0),
             name: self.name.trim().to_owned(),
             address: self.address.trim().to_owned(),

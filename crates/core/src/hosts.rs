@@ -77,6 +77,10 @@ pub struct Host {
     /// Actions à la connexion (`[[hosts.action]]`), dans l'ordre. Vide = celles du dossier.
     #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<LogonAction>,
+    /// Mots de passe tapés à la demande dans la session (`[[hosts.password]]`, étape 25).
+    /// Vide = ceux du dossier.
+    #[serde(default, rename = "password", skip_serializing_if = "Vec::is_empty")]
+    pub passwords: Vec<SessionPassword>,
     /// Transport (étape 24) : SSH par défaut, absent du fichier dans ce cas.
     #[serde(default, skip_serializing_if = "Protocol::is_ssh")]
     pub protocol: Protocol,
@@ -141,6 +145,9 @@ pub struct Folder {
     /// Actions à la connexion des hôtes qui n'en ont pas.
     #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<LogonAction>,
+    /// Mots de passe à la demande des hôtes qui n'en ont pas.
+    #[serde(default, rename = "password", skip_serializing_if = "Vec::is_empty")]
+    pub passwords: Vec<SessionPassword>,
 }
 
 impl Folder {
@@ -235,6 +242,37 @@ impl LogonAction {
     pub fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(u64::from(self.timeout_secs.clamp(1, MAX_ACTION_TIMEOUT)))
     }
+}
+
+/// Nombre maximal de mots de passe à la demande d'un hôte ou d'un dossier.
+pub const MAX_PASSWORDS: usize = 8;
+
+/// Mot de passe utilisé DANS une session (`sudo`, `su`, `enable`…), tapé à la demande
+/// (étape 25). Aucun secret ici : il est dans le trousseau sous `id` (même suite
+/// d'identifiants que les actions à la connexion), ou demandé au moment de l'envoi.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionPassword {
+    /// Identifiant unique dans `hosts.toml` (clé du secret dans le trousseau) ; 0 = nouveau.
+    #[serde(default)]
+    pub id: u64,
+    /// Nom affiché : « sudo », « enable »…
+    pub name: String,
+    /// Texte de l'invite qui appelle CE mot de passe (facultatif, littéral) ; sinon les
+    /// invites habituelles (`[sudo] password for …:`, `Password:`) le proposent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prompt: String,
+    /// Appuyer sur Entrée après le mot de passe.
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    pub enter: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // signature imposée par serde
+fn is_yes(value: &bool) -> bool {
+    *value
 }
 
 /// Nombre maximal de rebonds avant la cible (garde-fou contre une chaîne absurde).
@@ -539,7 +577,7 @@ impl HostStore {
         if folder.auth == Some(HostAuth::Inherit) {
             folder.auth = None;
         }
-        self.number_actions(&mut folder.actions);
+        self.number_secrets(&mut folder.actions, &mut folder.passwords);
         self.folders.retain(|f| f.path != folder.path);
         if !folder.is_empty() {
             self.folders.push(folder);
@@ -581,6 +619,11 @@ impl HostStore {
                 .find(|f| !f.actions.is_empty())
                 .map(|f| f.actions.clone())
                 .unwrap_or_default(),
+            passwords: chain
+                .iter()
+                .find(|f| !f.passwords.is_empty())
+                .map(|f| f.passwords.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -604,6 +647,9 @@ impl HostStore {
         }
         if host.actions.is_empty() {
             host.actions = from.actions;
+        }
+        if host.passwords.is_empty() {
+            host.passwords = from.passwords;
         }
         host.highlights.extend(from.highlights);
         host.log |= from.log;
@@ -674,21 +720,59 @@ impl HostStore {
             })
     }
 
-    /// Identifiants des actions enregistrées : le secret d'une action disparue peut être
-    /// oublié du trousseau.
-    pub fn action_ids(&self) -> std::collections::HashSet<u64> {
-        self.all_actions().map(|a| a.id).collect()
+    /// Tous les mots de passe à la demande enregistrés (hôtes et dossiers).
+    fn all_passwords(&self) -> impl Iterator<Item = &SessionPassword> {
+        self.raw
+            .iter()
+            .flat_map(|h| &h.passwords)
+            .chain(self.folders.iter().flat_map(|f| &f.passwords))
     }
 
-    /// Donne un identifiant aux nouvelles actions (0) et à celles dont l'identifiant est en
-    /// double dans la liste ; garde au plus [`MAX_ACTIONS`] actions.
-    fn number_actions(&self, actions: &mut Vec<LogonAction>) {
+    /// Mot de passe d'identifiant `id` et son propriétaire : `Ok(nom de l'hôte)` ou
+    /// `Err(chemin du dossier)`.
+    pub fn find_password(&self, id: u64) -> Option<(Result<&str, &str>, &SessionPassword)> {
+        self.raw
+            .iter()
+            .find_map(|h| {
+                h.passwords
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| (Ok(h.name.as_str()), p))
+            })
+            .or_else(|| {
+                self.folders.iter().find_map(|f| {
+                    f.passwords
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| (Err(f.path.as_str()), p))
+                })
+            })
+    }
+
+    /// Identifiants des secrets que le trousseau peut garder (actions et mots de passe
+    /// enregistrés) : le secret d'une entrée disparue peut être oublié.
+    pub fn secret_ids(&self) -> std::collections::HashSet<u64> {
+        self.all_actions()
+            .map(|a| a.id)
+            .chain(self.all_passwords().map(|p| p.id))
+            .collect()
+    }
+
+    /// Donne un identifiant aux nouvelles actions et aux nouveaux mots de passe (0), et à
+    /// ceux dont l'identifiant est en double ; une seule suite pour les deux (clés du
+    /// trousseau). Garde au plus [`MAX_ACTIONS`] actions et [`MAX_PASSWORDS`] mots de passe.
+    fn number_secrets(&self, actions: &mut Vec<LogonAction>, passwords: &mut Vec<SessionPassword>) {
         actions.truncate(MAX_ACTIONS);
-        let mut next = self.all_actions().map(|a| a.id).max().unwrap_or(0) + 1;
+        passwords.truncate(MAX_PASSWORDS);
+        let mut next = self.secret_ids().into_iter().max().unwrap_or(0) + 1;
         let mut seen = std::collections::HashSet::new();
-        for action in actions.iter_mut() {
-            if action.id == 0 || !seen.insert(action.id) {
-                action.id = next;
+        let ids = actions
+            .iter_mut()
+            .map(|a| &mut a.id)
+            .chain(passwords.iter_mut().map(|p| &mut p.id));
+        for id in ids {
+            if *id == 0 || !seen.insert(*id) {
+                *id = next;
                 seen.insert(next);
                 next += 1;
             }
@@ -698,7 +782,7 @@ impl HostStore {
     /// Ajoute (si `host.id == 0` ou inconnu) ou remplace un hôte ; renvoie son identifiant.
     /// `host` contient les valeurs PROPRES de l'hôte (formulaire, [`raw`](Self::raw)).
     pub fn upsert(&mut self, mut host: Host) -> u64 {
-        self.number_actions(&mut host.actions);
+        self.number_secrets(&mut host.actions, &mut host.passwords);
         if let Some(existing) = self
             .raw
             .iter_mut()
@@ -777,6 +861,9 @@ impl HostStore {
         // Nouvelles actions : le secret d'une action reste lié à l'hôte d'origine.
         for action in &mut copy.actions {
             action.id = 0;
+        }
+        for password in &mut copy.passwords {
+            password.id = 0;
         }
         Some(self.upsert(copy))
     }
@@ -924,6 +1011,7 @@ pub fn import_ssh_config(
             None => HostAuth::Password,
         };
         hosts.push(Host {
+            passwords: Vec::new(),
             id: 0,
             address: params.host_name.clone().unwrap_or_else(|| alias.clone()),
             port: params.port.unwrap_or(22),
@@ -982,6 +1070,7 @@ pub(crate) mod tests {
 
     pub(crate) fn host(name: &str) -> Host {
         Host {
+            passwords: Vec::new(),
             id: 0,
             name: name.into(),
             address: "127.0.0.1".into(),
@@ -1556,6 +1645,83 @@ command = "uptime"
         assert_eq!(custom.serial_settings().summary(), "115200 8E1");
     }
 
+    /// Étape 25 : mots de passe à la demande nommés, sans secret dans le fichier, hérités du
+    /// dossier, identifiants partagés avec les actions (clés du trousseau).
+    #[test]
+    fn session_passwords_share_secret_ids_and_are_inherited() {
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let password = |name: &str| SessionPassword {
+            id: 0,
+            name: name.into(),
+            prompt: String::new(),
+            enter: true,
+        };
+        store.set_folder(Folder {
+            path: "Linux".into(),
+            passwords: vec![password("sudo")],
+            ..Folder::default()
+        });
+        let mut web = host("web-01");
+        web.group = Some("Linux".into());
+        let web = store.upsert(web);
+        let mut sw = host("sw-01");
+        sw.actions = vec![LogonAction {
+            id: 0,
+            expect: "Password:".into(),
+            regex: false,
+            send: String::new(),
+            secret: true,
+            timeout_secs: DEFAULT_ACTION_TIMEOUT,
+        }];
+        sw.passwords = vec![
+            SessionPassword {
+                prompt: "Password:".into(),
+                enter: false,
+                ..password("enable")
+            },
+            password("enable"),
+        ];
+        let sw = store.upsert(sw);
+
+        // Une seule suite d'identifiants pour les actions et les mots de passe.
+        let ids = store.secret_ids();
+        assert_eq!(ids.len(), 4, "{ids:?}");
+        assert!(!ids.contains(&0));
+        let resolved = store.get(web).unwrap();
+        assert_eq!(resolved.passwords[0].name, "sudo");
+        assert!(
+            store.raw(web).unwrap().passwords.is_empty(),
+            "hérité, pas copié"
+        );
+        let sudo = resolved.passwords[0].id;
+        assert_eq!(store.find_password(sudo).unwrap().0, Err("Linux"));
+        let enable = store.get(sw).unwrap().passwords[0].id;
+        assert_eq!(store.find_password(enable).unwrap().0, Ok("sw-01"));
+
+        // Copie : nouveaux identifiants (le secret reste à l'original).
+        let copy = store.duplicate(sw).unwrap();
+        let copied = &store.raw(copy).unwrap().passwords;
+        assert!(copied.iter().all(|p| !ids.contains(&p.id)), "{copied:?}");
+
+        store.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[hosts.password]]") && text.contains("[[folder.password]]"));
+        // « enter = true » (par défaut) n'est pas écrit ; une invite vide non plus.
+        assert_eq!(text.matches("enter = false").count(), 2, "{text}");
+        assert!(!text.contains("enter = true") && !text.contains("prompt = \"\""));
+        let reloaded = HostStore::load(&path).unwrap();
+        assert_eq!(reloaded.get(sw), store.get(sw));
+        assert_eq!(reloaded.secret_ids(), store.secret_ids());
+        // Ancien fichier (sans mots de passe) : liste vide.
+        let old: Host = toml::from_str(
+            "id = 1\nname = \"a\"\naddress = \"h\"\nport = 22\nuser = \"u\"\n\
+             [auth]\nmethod = \"password\"\n",
+        )
+        .unwrap();
+        assert!(old.passwords.is_empty());
+    }
+
     #[test]
     fn logon_actions_get_unique_ids_are_saved_and_inherited() {
         let path = temp_dir().join("hosts.toml");
@@ -1589,7 +1755,7 @@ command = "uptime"
         let own = store.upsert(own);
 
         // Identifiants donnés à l'enregistrement, uniques dans tout le fichier.
-        let ids = store.action_ids();
+        let ids = store.secret_ids();
         assert_eq!(ids.len(), 4);
         assert!(!ids.contains(&0));
         // Hôte sans action : celles du dossier ; une liste propre l'emporte.
@@ -1615,7 +1781,7 @@ command = "uptime"
         assert!(!text.contains("timeout_secs"), "{text}");
         let reloaded = HostStore::load(&path).unwrap();
         assert_eq!(reloaded.get(sw), store.get(sw));
-        assert_eq!(reloaded.action_ids(), store.action_ids());
+        assert_eq!(reloaded.secret_ids(), store.secret_ids());
 
         // Délai d'un fichier modifié à la main : borné.
         let wild = LogonAction {
