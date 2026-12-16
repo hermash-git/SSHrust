@@ -36,6 +36,8 @@ regex-automata.workspace = true
 # `time` : délais des tests contre le serveur SSH local (tokio est déjà une dépendance).
 tokio = { workspace = true, features = ["macros", "rt", "time"] }
 ttf-parser.workspace = true
+# Test série de bout en bout : paire de pseudo-terminaux (déjà dans l’arbre via le cœur).
+serialport.workspace = true
 
 [lints]
 workspace = true

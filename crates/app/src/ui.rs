@@ -777,6 +777,21 @@ pub fn danger_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) ->
         .into()
 }
 
+/// Pastille neutre d'une session série : « Série · 9600 8N1 ».
+pub fn serial_pill<'a, M: 'a>(
+    t: &Theme,
+    line: &sshrust_core::serial::SerialSettings,
+) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("serial-pill", line = line.summary()))
+            .size(t.text.xs)
+            .color(c.accent),
+        c.accent_tint,
+    )
+}
+
 /// Pastille rouge « Telnet · non chiffré », impossible à masquer (en-tête de session,
 /// barre d'état, carte d'hôte).
 pub fn unencrypted_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {

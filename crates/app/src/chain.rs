@@ -113,6 +113,7 @@ impl App {
                 jumps: hops,
                 log: None,
                 protocol: sshrust_core::Protocol::Ssh,
+                serial: None,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -158,6 +159,7 @@ impl App {
                         jumps,
                         log: None,
                         protocol: sshrust_core::Protocol::Ssh,
+                        serial: None,
                     },
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
@@ -174,6 +176,7 @@ impl App {
                     jumps: Vec::new(),
                     log: None,
                     protocol: sshrust_core::Protocol::Ssh,
+                    serial: None,
                 },
                 SecretSlot::new(secret),
             ),
@@ -283,6 +286,7 @@ mod tests {
                 color: None,
                 actions: Vec::new(),
                 protocol: Default::default(),
+                serial: None,
             });
         }
         app.store = Ok(store);
@@ -371,6 +375,40 @@ mod tests {
         let _ = app.connect_for_tunnels(2);
         assert_eq!(app.tabs.len(), tabs);
         assert!(app.tunnel_opening.is_empty() && app.opening.is_empty());
+    }
+
+    /// Série (étape 24b) : comme Telnet, onglet direct avec les réglages de la ligne, sans
+    /// rebond hérité, ni SFTP ni tunnels.
+    #[test]
+    fn a_serial_host_opens_directly_with_its_line_settings() {
+        use sshrust_core::serial::{Parity, SerialSettings};
+        let line = SerialSettings {
+            baud: 115_200,
+            parity: Parity::Even,
+            ..SerialSettings::default()
+        };
+        let mut app = app();
+        if let Ok(store) = &mut app.store {
+            store.update(2, |h| {
+                h.protocol = sshrust_core::Protocol::Serial;
+                h.address = "/dev/ttyUSB0".into();
+                h.port = 0;
+                h.serial = Some(line);
+            });
+        }
+        let _ = app.connect(2);
+        assert!(app.probing.is_empty() && app.modal.is_none() && app.chain.is_none());
+        let tab = app.tabs.last().expect("onglet série");
+        assert!(!tab.connection.is_ssh() && !tab.connection.is_telnet());
+        assert!(tab.connection.jumps.is_empty(), "jamais de rebond en série");
+        assert_eq!(tab.connection.serial_settings(), line);
+        assert_eq!(tab.connection.label(), "/dev/ttyUSB0");
+
+        let _ = app.update(crate::app::Message::OpenSftp(2));
+        assert!(app.sftp_tabs.is_empty(), "pas de SFTP en série");
+        let tabs = app.tabs.len();
+        let _ = app.connect_for_tunnels(2);
+        assert_eq!(app.tabs.len(), tabs);
     }
 
     #[test]

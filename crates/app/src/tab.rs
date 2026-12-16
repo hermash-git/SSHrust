@@ -297,8 +297,8 @@ impl Tab {
     /// Vrai si une reconnexion automatique est pertinente après cet événement : connexion
     /// perdue, ou échec passager d'une reconnexion déjà en cours. Jamais après un `exit`.
     pub fn wants_auto_reconnect(&self, event: &SessionEvent) -> bool {
-        // Telnet : jamais (décision de l'étape 24 ; reconnexion manuelle seulement).
-        if self.connection.is_telnet() {
+        // Telnet et série : jamais (décision de l'étape 24 ; reconnexion manuelle seulement).
+        if !self.connection.is_ssh() {
             return false;
         }
         match event {
@@ -641,6 +641,7 @@ pub(crate) mod tests {
             jumps: Vec::new(),
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let palette = Palette {
             foreground: Default::default(),
@@ -718,6 +719,9 @@ pub(crate) mod tests {
         t.connection.protocol = sshrust_core::Protocol::Telnet;
         assert!(!t.wants_auto_reconnect(&lost()));
         assert!(!t.wants_auto_reconnect(&network_failure()));
+        // Série non plus (câble débranché : rebrancher puis « Reconnecter »).
+        t.connection.protocol = sshrust_core::Protocol::Serial;
+        assert!(!t.wants_auto_reconnect(&lost()));
     }
 
     #[test]

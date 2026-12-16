@@ -186,6 +186,7 @@ mod tests {
             jumps: Vec::new(),
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
         let (sender, mut events) = iced::futures::channel::mpsc::channel(64);

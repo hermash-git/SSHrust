@@ -3,6 +3,7 @@
 mod error;
 pub mod hosts;
 pub mod known_hosts;
+pub mod serial;
 mod session;
 pub mod sftp;
 mod shell;

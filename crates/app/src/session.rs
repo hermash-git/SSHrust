@@ -12,7 +12,7 @@ use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use sshrust_core::{
     Auth, CloseReason, ConnectOptions, HostAuth, LostReason, Protocol, Session, ShellEvent, Target,
-    Zeroizing,
+    Zeroizing, serial::SerialSettings,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -32,8 +32,11 @@ pub struct Connection {
     /// Journal de session (terminal seulement), choisi à l'ouverture de l'onglet : une
     /// reconnexion continue le même fichier.
     pub log: Option<Box<crate::session_log::LogSpec>>,
-    /// Transport : SSH, ou Telnet (non chiffré, sans rebond ni authentification SSH).
+    /// Transport : SSH, Telnet (non chiffré, sans rebond ni authentification SSH) ou port
+    /// série (`target.host` = nom du port).
     pub protocol: Protocol,
+    /// Réglages de la ligne (port série seulement).
+    pub serial: Option<SerialSettings>,
 }
 
 /// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
@@ -114,11 +117,21 @@ impl Connection {
             Protocol::Ssh => format!("{}@{}:{}", t.user, t.host, t.port),
             // Telnet : l'identifiant se tape dans le terminal.
             Protocol::Telnet => format!("telnet://{}:{}", t.host, t.port),
+            Protocol::Serial => t.host.clone(),
         }
     }
 
     pub fn is_telnet(&self) -> bool {
         self.protocol == Protocol::Telnet
+    }
+
+    pub fn is_ssh(&self) -> bool {
+        self.protocol == Protocol::Ssh
+    }
+
+    /// Réglages de la ligne d'une session série (9600 8N1 par défaut).
+    pub fn serial_settings(&self) -> SerialSettings {
+        self.serial.unwrap_or_default()
     }
 }
 
@@ -244,8 +257,10 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(TabId, SessionEvent)>,
 ) -> sshrust_core::Result<()> {
-    if connection.is_telnet() {
-        return run_telnet(id, connection, output).await;
+    match connection.protocol {
+        Protocol::Telnet => return run_telnet(id, connection, output).await,
+        Protocol::Serial => return run_serial(id, connection, output).await,
+        Protocol::Ssh => {}
     }
     let session = open(connection, secret).await?;
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
@@ -389,6 +404,64 @@ async fn run_telnet(
     Ok(())
 }
 
+/// Session sur un port série (étape 24b) : liaison ouverte hors de la boucle asynchrone,
+/// mêmes événements qu'une session SSH (pas de taille de fenêtre : `Resize` est ignoré).
+#[allow(clippy::result_large_err)]
+async fn run_serial(
+    id: TabId,
+    connection: &Connection,
+    output: &mut Sender<(TabId, SessionEvent)>,
+) -> sshrust_core::Result<()> {
+    use sshrust_core::serial::{SerialEvent, SerialLink};
+
+    let port = connection.target.host.clone();
+    let settings = connection.serial_settings();
+    let mut link = tokio::task::spawn_blocking(move || SerialLink::open(&port, &settings))
+        .await
+        .map_err(|e| sshrust_core::Error::Serial {
+            port: connection.target.host.clone(),
+            source: std::io::Error::other(e.to_string()).into(),
+        })??;
+    let (commands, mut orders) = unbounded_channel();
+    let _ = output.send((id, SessionEvent::Ready(commands, None))).await;
+    let log = start_log(id, connection, output).await;
+
+    let reason = loop {
+        tokio::select! {
+            event = link.next() => match event {
+                Some(SerialEvent::Data(bytes)) => {
+                    if let Some(log) = &log {
+                        log.write(&bytes);
+                    }
+                    let _ = output.send((id, SessionEvent::Output(bytes))).await;
+                }
+                // Câble débranché, adaptateur retiré…
+                Some(SerialEvent::Lost(why)) => {
+                    break CloseReason::ConnectionLost(LostReason::Network(why));
+                }
+                None => break CloseReason::ConnectionLost(LostReason::Cut),
+            },
+            order = orders.recv() => match order {
+                Some(Command::Write(bytes)) => link.write(&bytes),
+                Some(Command::Resize(..)) => {}
+                Some(Command::Close) | None => {
+                    // Port rendu AVANT d'annoncer la fin : « Reconnecter » peut le rouvrir.
+                    let _ = tokio::task::spawn_blocking(move || link.close()).await;
+                    close_log(log).await;
+                    let _ = output
+                        .send((id, SessionEvent::Closed(None, CloseReason::Exited)))
+                        .await;
+                    return Ok(());
+                }
+            },
+        }
+    };
+    let _ = tokio::task::spawn_blocking(move || link.close()).await;
+    close_log(log).await;
+    let _ = output.send((id, SessionEvent::Closed(None, reason))).await;
+    Ok(())
+}
+
 /// Termine le journal (ligne en cours écrite, fichier sur le disque) hors de la tâche
 /// asynchrone.
 async fn close_log(log: Option<crate::session_log::SessionLog>) {
@@ -449,6 +522,7 @@ mod tests {
             }],
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let secrets = || {
             SecretSlot::with_jumps(

@@ -129,6 +129,7 @@ async fn a_telnet_session_logs_in_resizes_runs_vim_and_ends() {
             lost: "[perdus : {count}]".into(),
         })),
         protocol: Protocol::Telnet,
+        serial: None,
     };
     let mut events = Box::pin(session::stream(&(7, connection, SecretSlot::default())));
 

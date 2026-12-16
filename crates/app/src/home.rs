@@ -418,11 +418,13 @@ impl App {
             ),
             (false, None) => (t!("home-never-connected"), c.text_subtle),
         };
-        let telnet = host.protocol == Protocol::Telnet;
+        let ssh = host.protocol.is_ssh();
         let mut tags = row![].spacing(t.spacing.x(0.75));
-        // Telnet : repère rouge en premier, toujours affiché.
-        if telnet {
-            tags = tags.push(ui::unencrypted_pill(t));
+        // Telnet : repère rouge en premier, toujours affiché ; série : réglages de la ligne.
+        match host.protocol {
+            Protocol::Telnet => tags = tags.push(ui::unencrypted_pill(t)),
+            Protocol::Serial => tags = tags.push(ui::serial_pill(t, &host.serial_settings())),
+            Protocol::Ssh => {}
         }
         for tag in &host.tags {
             tags = tags.push(ui::tag_chip(t, tag));
@@ -433,7 +435,7 @@ impl App {
             ui::link_button(t, "Terminal", Some(Message::OpenHost(host.id))),
         ];
         // SFTP : SSH seulement.
-        if !telnet {
+        if ssh {
             footer = footer
                 .push(text("·").size(t.text.sm).color(c.text_subtle))
                 .push(ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))));
@@ -455,10 +457,10 @@ impl App {
                     ]
                     .spacing(t.spacing.x(1.25))
                     .align_y(Alignment::Center),
-                    text(if telnet {
-                        host.label()
-                    } else {
+                    text(if ssh {
                         format!("{} · {auth}", host.label())
+                    } else {
+                        host.label()
                     })
                     .size(t.text.md)
                     .color(c.text_muted),
@@ -1044,6 +1046,7 @@ mod tests {
             color: None,
             actions: Vec::new(),
             protocol: Default::default(),
+            serial: None,
         }
     }
 

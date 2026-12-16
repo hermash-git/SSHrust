@@ -80,6 +80,10 @@ pub struct Host {
     /// Transport (étape 24) : SSH par défaut, absent du fichier dans ce cas.
     #[serde(default, skip_serializing_if = "Protocol::is_ssh")]
     pub protocol: Protocol,
+    /// Réglages de la ligne d'un hôte série (`[hosts.serial]`) ; l'adresse est alors le nom
+    /// du port (`/dev/ttyUSB0`, `COM3`). Absent = 9600 8N1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serial: Option<crate::serial::SerialSettings>,
 }
 
 /// Transport d'un hôte. Telnet n'est PAS chiffré : ni clé d'hôte, ni authentification SSH,
@@ -91,6 +95,8 @@ pub enum Protocol {
     #[default]
     Ssh,
     Telnet,
+    /// Port série local (console d'un équipement) : rien ne passe par le réseau.
+    Serial,
 }
 
 impl Protocol {
@@ -98,11 +104,13 @@ impl Protocol {
         *self == Self::Ssh
     }
 
-    /// Port par défaut proposé dans le formulaire.
+    /// Port par défaut proposé dans le formulaire (aucun pour le série : l'adresse est le
+    /// nom du port).
     pub fn default_port(self) -> u16 {
         match self {
             Self::Ssh => 22,
             Self::Telnet => crate::telnet::DEFAULT_PORT,
+            Self::Serial => 0,
         }
     }
 }
@@ -259,7 +267,13 @@ impl Host {
             Protocol::Ssh => format!("{}@{}:{}", self.user, self.address, self.port),
             // Telnet : l'identifiant se tape dans le terminal.
             Protocol::Telnet => format!("telnet://{}:{}", self.address, self.port),
+            Protocol::Serial => format!("{} · {}", self.address, self.serial_settings().summary()),
         }
+    }
+
+    /// Réglages de la ligne série (9600 8N1 s'ils ne sont pas enregistrés).
+    pub fn serial_settings(&self) -> crate::serial::SerialSettings {
+        self.serial.unwrap_or_default()
     }
 
     /// Cible de connexion, avec la politique de vérification de la clé d'hôte.
@@ -931,6 +945,7 @@ pub fn import_ssh_config(
             color: None,
             actions: Vec::new(),
             protocol: Default::default(),
+            serial: None,
             name: alias,
         });
     }
@@ -985,6 +1000,7 @@ pub(crate) mod tests {
             color: None,
             actions: Vec::new(),
             protocol: Default::default(),
+            serial: None,
         }
     }
 
@@ -1497,6 +1513,45 @@ command = "uptime"
         assert_eq!(switch.label(), "telnet://127.0.0.1:23");
         assert_eq!(Protocol::Telnet.default_port(), 23);
         assert_eq!(Protocol::Ssh.default_port(), 22);
+    }
+
+    /// Étape 24b : hôte série = nom du port + réglages de la ligne (`[hosts.serial]`).
+    #[test]
+    fn serial_hosts_keep_their_line_settings() {
+        use crate::serial::{FlowControl, Parity, SerialSettings};
+        let path = temp_dir().join("hosts.toml");
+        let mut store = HostStore::load(&path).unwrap();
+        let console = store.upsert(Host {
+            address: "/dev/ttyUSB0".into(),
+            port: 0,
+            protocol: Protocol::Serial,
+            ..host("console")
+        });
+        let line = SerialSettings {
+            baud: 115_200,
+            data_bits: 8,
+            parity: Parity::Even,
+            stop_bits: 1,
+            flow: FlowControl::Hardware,
+        };
+        let custom = store.upsert(Host {
+            address: "COM3".into(),
+            port: 0,
+            protocol: Protocol::Serial,
+            serial: Some(line),
+            ..host("routeur")
+        });
+        store.save().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("protocol = \"serial\""), "{saved}");
+        assert_eq!(saved.matches("[hosts.serial]").count(), 1, "{saved}");
+        let reloaded = HostStore::load(&path).unwrap();
+        let console = reloaded.get(console).unwrap();
+        assert_eq!(console.serial_settings(), SerialSettings::default());
+        assert_eq!(console.label(), "/dev/ttyUSB0 · 9600 8N1");
+        let custom = reloaded.get(custom).unwrap();
+        assert_eq!(custom.serial, Some(line));
+        assert_eq!(custom.label(), "COM3 · 115200 8E1");
     }
 
     #[test]

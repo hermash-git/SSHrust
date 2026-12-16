@@ -241,6 +241,7 @@ mod tests {
             color: None,
             actions: Vec::new(),
             protocol: Default::default(),
+            serial: None,
         }
     }
 

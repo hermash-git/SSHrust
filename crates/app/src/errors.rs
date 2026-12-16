@@ -20,6 +20,20 @@ fn shown(path: &Path) -> String {
 }
 
 /// Erreur d'une session SSH (connexion, clé d'hôte, authentification, SFTP, tunnel…).
+/// Port série : absent, occupé ou interdit (Linux : groupe `dialout`), avec le texte du système.
+fn serial(port: &str, source: &sshrust_core::serial::PortError) -> String {
+    use sshrust_core::serial::PortErrorKind as ErrorKind;
+    let error = source.description.clone();
+    match source.kind() {
+        ErrorKind::Io(std::io::ErrorKind::NotFound) => t!("err-serial-missing", port = port),
+        ErrorKind::NoDevice => t!("err-serial-busy", port = port, error = error),
+        ErrorKind::Io(std::io::ErrorKind::PermissionDenied) => {
+            t!("err-serial-denied", port = port, error = error)
+        }
+        _ => t!("err-serial", port = port, error = error),
+    }
+}
+
 pub fn core(error: &Error) -> String {
     match error {
         Error::Connect { addr, source } => t!(
@@ -111,6 +125,7 @@ pub fn core(error: &Error) -> String {
         }
         Error::Agent(problem) => t!("err-agent", error = agent(problem)),
         Error::Timeout { addr } => t!("err-timeout", addr = addr.as_str()),
+        Error::Serial { port, source } => serial(port, source),
         Error::Jump { jump, source } => t!("err-jump", jump = jump.as_str(), error = core(source)),
         Error::JumpRefused {
             jump,
@@ -297,6 +312,27 @@ pub fn master(problem: MasterProblem) -> String {
 mod tests {
     use super::*;
     use crate::i18n::{self, Lang};
+
+    /// Série : port absent, occupé ou interdit, chacun avec son conseil.
+    #[test]
+    fn serial_errors_say_what_to_do() {
+        use sshrust_core::serial::{PortError, PortErrorKind};
+        let error = |kind| Error::Serial {
+            port: "/dev/ttyUSB0".into(),
+            source: PortError::new(kind, "Permission denied"),
+        };
+        let denied = core(&error(PortErrorKind::Io(
+            std::io::ErrorKind::PermissionDenied,
+        )));
+        assert!(
+            denied.contains("/dev/ttyUSB0") && denied.contains("dialout"),
+            "{denied}"
+        );
+        let missing = core(&error(PortErrorKind::Io(std::io::ErrorKind::NotFound)));
+        assert!(missing.contains("n’existe pas"), "{missing}");
+        let busy = core(&error(PortErrorKind::NoDevice));
+        assert!(busy.contains("occupé"), "{busy}");
+    }
 
     #[test]
     fn core_errors_follow_the_language() {

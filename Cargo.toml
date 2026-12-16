@@ -39,6 +39,10 @@ sys-locale = "0.3"
 # Étape 20 : heure locale des journaux de session (déjà dans l’arbre via russh-sftp ; les
 # fonctions par défaut ajoutent le fuseau horaire du système).
 jiff = "1.1"
+# Étape 24b : port série. MPL-2.0 (licence par fichier, compatible tant que ses fichiers ne
+# sont pas modifiés). Sans libudev : la liste des ports est lue dans /sys sous Linux (aucune
+# bibliothèque système à installer, mieux pour l’AppImage).
+serialport = { version = "4.10", default-features = false }
 # Étape 23 : regex des actions à la connexion (déjà dans l’arbre via alacritty_terminal).
 regex-automata = "0.4"
 age = { version = "0.13", default-features = false }

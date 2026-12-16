@@ -610,16 +610,13 @@ impl App {
         if self.host(host_id).is_none() || self.probing.contains(&host_id) {
             return Task::none();
         }
-        // Telnet : ni clé d'hôte, ni secret, ni rebond ; ni SFTP ni tunnels (SSH seulement).
-        if let Some(host) = self
-            .host(host_id)
-            .filter(|h| h.protocol == Protocol::Telnet)
-            .cloned()
-        {
+        // Telnet et série : ni clé d'hôte, ni secret, ni rebond ; ni SFTP ni tunnels (SSH
+        // seulement).
+        if let Some(host) = self.host(host_id).filter(|h| !h.protocol.is_ssh()).cloned() {
             let tunnels = self.tunnel_opening.remove(&host_id);
             if tunnels || self.opening.get(&host_id) == Some(&TabKind::Sftp) {
                 self.opening.remove(&host_id);
-                self.error(t!("telnet-ssh-only", name = host.name.as_str()));
+                self.error(t!("transport-ssh-only", name = host.name.as_str()));
                 return Task::none();
             }
             return self.open_tab(&host, None);
@@ -830,8 +827,8 @@ impl App {
     /// Fin du parcours d'un hôte (clé reconnue, secret obtenu) : saut suivant d'un rebond,
     /// ou ouverture de l'onglet (ou de la connexion des tunnels).
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
-        let step = if host.protocol == Protocol::Telnet {
-            Step::Open(telnet_connection(host), SecretSlot::default())
+        let step = if !host.protocol.is_ssh() {
+            Step::Open(direct_connection(host), SecretSlot::default())
         } else {
             self.chain_step(host, secret)
         };
@@ -989,11 +986,11 @@ impl App {
         else {
             return Task::none();
         };
-        // Telnet : aucun secret de connexion, relance directe.
+        // Telnet et série : aucun secret de connexion, relance directe.
         if let Some(tab) = self
             .tabs
             .iter_mut()
-            .find(|t| t.id == id && t.connection.is_telnet())
+            .find(|t| t.id == id && !t.connection.is_ssh())
         {
             tab.restart(SecretSlot::default(), false);
             return Task::none();
@@ -2246,6 +2243,10 @@ impl App {
         if tab.connection.is_telnet() {
             header = header.push(ui::unencrypted_pill(t));
         }
+        // Série : réglages de la ligne (`9600 8N1`).
+        if let Some(line) = &tab.connection.serial {
+            header = header.push(ui::serial_pill(t, line));
+        }
         // Journal en cours : pastille, chemin du fichier au survol.
         if let Some(path) = &tab.log {
             let pill = ui::pill(
@@ -2288,7 +2289,7 @@ impl App {
         }
         let mut header = header.push(iced::widget::Space::new().width(Length::Fill));
         // SFTP : SSH seulement.
-        if !tab.connection.is_telnet() {
+        if tab.connection.is_ssh() {
             header = header.push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
         }
         container(header.spacing(t.spacing.x(1.25)).align_y(Alignment::Center))
@@ -2433,6 +2434,11 @@ impl App {
                     if tab.connection.is_telnet() {
                         left = left.push(ui::caption(t, "Telnet".to_owned()));
                         left = left.push(ui::unencrypted_pill(t));
+                        parts.push(String::new());
+                    }
+                    if let Some(line) = &tab.connection.serial {
+                        left = left.push(ui::caption(t, tab.connection.label()));
+                        left = left.push(ui::serial_pill(t, line));
                         parts.push(String::new());
                     }
                     if let Some(algorithms) = &tab.algorithms {
@@ -2634,20 +2640,22 @@ fn short_cipher(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
 }
 
-/// Nom court d'un échange de clés : sans le domaine ni le hachage
-/// (`mlkem768x25519-sha256` → `mlkem768x25519`).
-/// Connexion Telnet de `host` : aucune clé d'hôte ni authentification (champs inutilisés).
-fn telnet_connection(host: &Host) -> Connection {
+/// Connexion Telnet ou série de `host` : aucune clé d'hôte ni authentification SSH (champs
+/// inutilisés), jamais de rebond.
+fn direct_connection(host: &Host) -> Connection {
     Connection {
         host_id: host.id,
         target: host.target(sshrust_core::HostKeyPolicy::Fingerprint(String::new())),
         auth: HostAuth::Password,
         jumps: Vec::new(),
         log: None,
-        protocol: Protocol::Telnet,
+        protocol: host.protocol,
+        serial: (host.protocol == Protocol::Serial).then(|| host.serial_settings()),
     }
 }
 
+/// Nom court d'un échange de clés : sans le domaine ni le hachage
+/// (`mlkem768x25519-sha256` → `mlkem768x25519`).
 fn short_kex(name: &str) -> &str {
     let name = short_cipher(name);
     name.rsplit_once("-sha").map_or(name, |(base, _)| base)

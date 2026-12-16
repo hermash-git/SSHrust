@@ -8,6 +8,7 @@ use sshrust_core::known_hosts::{self, HostKeyStatus};
 use sshrust_core::{
     Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, Protocol, PublicKey,
     normalize_folder,
+    serial::{self, FlowControl, Parity, SerialSettings},
 };
 
 use crate::buttons::{self, ButtonEdit, SnippetChoice};
@@ -87,14 +88,30 @@ pub enum FormMessage {
     Log(bool),
     /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
     Color(Option<HighlightColor>),
-    /// Transport : SSH ou Telnet (non chiffré).
+    /// Transport : SSH, Telnet (non chiffré) ou port série.
     Protocol(Protocol),
+    /// Réglages d'un hôte série.
+    Serial(SerialEdit),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
     Trust,
     Save,
     Cancel,
+}
+
+/// Modification des réglages d'un hôte série.
+#[derive(Debug, Clone)]
+pub enum SerialEdit {
+    /// Port choisi dans la liste des ports détectés (devient l'adresse).
+    Port(String),
+    Baud(u32),
+    DataBits(u8),
+    Parity(Parity),
+    StopBits(u8),
+    Flow(FlowControl),
+    /// Relire la liste des ports de la machine.
+    Refresh,
 }
 
 /// Ce que l'application doit faire après un message du formulaire.
@@ -162,6 +179,9 @@ pub struct HostForm {
     pub color: Option<HighlightColor>,
     /// Transport de l'hôte (jamais pour un dossier : il ne se règle que par hôte).
     pub protocol: Protocol,
+    /// Réglages de la ligne (hôte série) et ports détectés sur cette machine.
+    pub serial: SerialSettings,
+    pub serial_ports: Vec<String>,
     /// Mode dossier : chemin du dossier dont on règle les valeurs (pas d'adresse, pas de
     /// clé du serveur). `None` = formulaire d'hôte.
     folder: Option<String>,
@@ -203,6 +223,8 @@ impl HostForm {
             log_all: false,
             color: None,
             protocol: Protocol::Ssh,
+            serial: SerialSettings::default(),
+            serial_ports: Vec::new(),
             folder: None,
             inherited: Folder::default(),
             probe: Probe::Idle,
@@ -246,6 +268,12 @@ impl HostForm {
             log_all: false,
             color: host.color,
             protocol: host.protocol,
+            serial: host.serial_settings(),
+            serial_ports: if host.protocol == Protocol::Serial {
+                serial::list_ports()
+            } else {
+                Vec::new()
+            },
             folder: None,
             inherited: Folder::default(),
             probe: Probe::Idle,
@@ -317,10 +345,10 @@ impl HostForm {
                 None
             }
         };
-        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier). Telnet :
-        // l'identifiant se tape dans le terminal, le champ n'existe pas.
+        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier). Telnet et
+        // série : l'identifiant se tape dans le terminal, le champ n'existe pas.
         let user_optional =
-            self.folder.is_some() || self.inherited.user.is_some() || self.is_telnet();
+            self.folder.is_some() || self.inherited.user.is_some() || self.is_direct();
         let user = if user_optional && self.user.trim().is_empty() {
             None
         } else {
@@ -344,19 +372,31 @@ impl HostForm {
                 || t!("form-error-address"),
                 || t!("form-error-address-space"),
             ),
-            port: self.port_value().is_none().then(|| t!("form-error-port")),
+            // Série : pas de port réseau (l'adresse est le nom du port série).
+            port: (!self.is_serial() && self.port_value().is_none()).then(|| t!("form-error-port")),
             user,
             key_path: self.key_path_error(),
         }
     }
 
-    /// Hôte Telnet : pas d'authentification SSH, de clé du serveur ni de rebond.
+    /// Hôte Telnet : liaison non chiffrée (encadré rouge).
     pub fn is_telnet(&self) -> bool {
         self.folder.is_none() && self.protocol == Protocol::Telnet
     }
 
+    /// Hôte série : port de la machine au lieu d'une adresse réseau.
+    pub fn is_serial(&self) -> bool {
+        self.folder.is_none() && self.protocol == Protocol::Serial
+    }
+
+    /// Hôte joint sans SSH (Telnet, série) : pas d'authentification SSH, de clé du serveur ni
+    /// de rebond.
+    pub fn is_direct(&self) -> bool {
+        self.folder.is_none() && !self.protocol.is_ssh()
+    }
+
     fn key_path_error(&self) -> Option<String> {
-        if self.is_telnet() {
+        if self.is_direct() {
             return None;
         }
         match self.auth {
@@ -410,7 +450,11 @@ impl HostForm {
             id: self.editing.unwrap_or(0),
             name: self.name.trim().to_owned(),
             address: self.address.trim().to_owned(),
-            port: self.port_value()?,
+            port: if self.is_serial() {
+                0
+            } else {
+                self.port_value()?
+            },
             user: self.user.trim().to_owned(),
             auth,
             group,
@@ -426,6 +470,7 @@ impl HostForm {
             color: self.color,
             actions: self.actions.clone(),
             protocol: self.protocol,
+            serial: self.is_serial().then_some(self.serial),
         })
     }
 
@@ -538,14 +583,29 @@ impl HostForm {
                     self.endpoint_changed();
                 }
                 self.protocol = protocol;
-                if protocol == Protocol::Telnet {
+                if !protocol.is_ssh() {
                     self.probe = Probe::Idle;
                     if matches!(self.section, FormSection::Auth | FormSection::HostKey) {
                         self.section = FormSection::General;
                     }
                 }
+                if protocol == Protocol::Serial {
+                    self.serial_ports = serial::list_ports();
+                }
             }
-            FormMessage::Test if self.is_telnet() => {}
+            FormMessage::Serial(edit) => match edit {
+                SerialEdit::Port(port) => {
+                    self.address = port;
+                    self.endpoint_changed();
+                }
+                SerialEdit::Baud(baud) => self.serial.baud = baud,
+                SerialEdit::DataBits(bits) => self.serial.data_bits = bits,
+                SerialEdit::Parity(parity) => self.serial.parity = parity,
+                SerialEdit::StopBits(bits) => self.serial.stop_bits = bits,
+                SerialEdit::Flow(flow) => self.serial.flow = flow,
+                SerialEdit::Refresh => self.serial_ports = serial::list_ports(),
+            },
+            FormMessage::Test if self.is_direct() => {}
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -648,8 +708,8 @@ impl HostForm {
                     self.section == FormSection::General,
                     FormMessage::Section(FormSection::General),
                 ),
-                // Ni authentification SSH ni clé de serveur pour Telnet.
-                (!self.is_telnet()).then(|| ui::nav_item(
+                // Ni authentification SSH ni clé de serveur pour Telnet et le série.
+                (!self.is_direct()).then(|| ui::nav_item(
                     t,
                     t!("form-section-auth"),
                     badge(errors.key_path.is_some()),
@@ -657,7 +717,7 @@ impl HostForm {
                     FormMessage::Section(FormSection::Auth),
                 )),
                 // Pas de clé de serveur pour un dossier.
-                (self.folder.is_none() && !self.is_telnet()).then(|| ui::nav_item(
+                (self.folder.is_none() && !self.is_direct()).then(|| ui::nav_item(
                     t,
                     t!("form-section-host-key"),
                     None,
@@ -843,8 +903,8 @@ impl HostForm {
         .height(BODY_HEIGHT);
 
         let can_test = errors.address.is_none() && errors.port.is_none();
-        let test_button = if self.folder.is_some() || self.is_telnet() {
-            // Un dossier n'a pas d'adresse à tester ; Telnet n'a pas de clé de serveur.
+        let test_button = if self.folder.is_some() || self.is_direct() {
+            // Un dossier n'a pas d'adresse à tester ; Telnet et série n'ont pas de clé de serveur.
             Space::new().into()
         } else if self.probe == Probe::Running {
             ui::link_button(t, t!("form-testing"), None)
@@ -947,13 +1007,14 @@ impl HostForm {
             tags = tags.push(ui::tag_chip(t, &tag));
         }
         let telnet = self.is_telnet();
-        // Telnet : l'identifiant se tape dans le terminal, pas de rebond.
-        let user: Element<'a, FormMessage> = if telnet {
+        let serial = self.is_serial();
+        // Telnet et série : l'identifiant se tape dans le terminal, pas de rebond.
+        let user: Element<'a, FormMessage> = if self.is_direct() {
             Space::new().width(Length::Fill).into()
         } else {
             user
         };
-        let jump: Element<'a, FormMessage> = if telnet {
+        let jump: Element<'a, FormMessage> = if self.is_direct() {
             Space::new().width(Length::Fill).into()
         } else {
             self.jump_view(t)
@@ -967,6 +1028,7 @@ impl HostForm {
                 &[
                     (Protocol::Ssh, "SSH".to_owned()),
                     (Protocol::Telnet, "Telnet".to_owned()),
+                    (Protocol::Serial, t!("form-protocol-serial")),
                 ],
                 self.protocol,
                 FormMessage::Protocol,
@@ -998,31 +1060,36 @@ impl HostForm {
                     ),
                 ]
                 .spacing(gap),
-                row![
-                    self.field(
-                        t,
-                        t!("form-address"),
-                        &t!("form-address-placeholder"),
-                        &self.address,
-                        errors.address.clone(),
-                        FormMessage::Address,
-                    ),
+                if serial {
+                    self.serial_view(t, errors.address.clone())
+                } else {
                     row![
-                        container(self.field(
+                        self.field(
                             t,
-                            t!("form-port"),
-                            if telnet { "23" } else { "22" },
-                            &self.port,
-                            errors.port.clone(),
-                            FormMessage::Port
-                        ))
-                        .width(96),
-                        user,
+                            t!("form-address"),
+                            &t!("form-address-placeholder"),
+                            &self.address,
+                            errors.address.clone(),
+                            FormMessage::Address,
+                        ),
+                        row![
+                            container(self.field(
+                                t,
+                                t!("form-port"),
+                                if telnet { "23" } else { "22" },
+                                &self.port,
+                                errors.port.clone(),
+                                FormMessage::Port
+                            ))
+                            .width(96),
+                            user,
+                        ]
+                        .spacing(t.spacing.x(3.0))
+                        .width(Length::Fill),
                     ]
-                    .spacing(t.spacing.x(3.0))
-                    .width(Length::Fill),
-                ]
-                .spacing(gap),
+                    .spacing(gap)
+                    .into()
+                },
                 row![
                     column![
                         self.field(
@@ -1090,6 +1157,140 @@ impl HostForm {
 
     /// Liste « Rebond » : connexion directe (ou rebond du dossier) ou à travers un autre
     /// hôte enregistré.
+    /// Hôte série : nom du port (tapé ou choisi parmi les ports détectés) et réglages de la
+    /// ligne.
+    fn serial_view<'a>(
+        &'a self,
+        t: &'a Theme,
+        address_error: Option<String>,
+    ) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let gap = t.spacing.x(2.5);
+        let label = |s: String| text(s).size(t.text.md).color(c.text_muted);
+        fn edit<V>(e: fn(V) -> SerialEdit) -> impl Fn(V) -> FormMessage {
+            move |v| FormMessage::Serial(e(v))
+        }
+        let detected: Element<'a, FormMessage> = if self.serial_ports.is_empty() {
+            text(t!("form-serial-no-ports"))
+                .size(t.text.sm)
+                .color(c.text_subtle)
+                .into()
+        } else {
+            let selected = self
+                .serial_ports
+                .iter()
+                .find(|p| **p == self.address.trim())
+                .cloned();
+            pick_list(
+                self.serial_ports.as_slice(),
+                selected,
+                edit(SerialEdit::Port),
+            )
+            .placeholder(t!("form-serial-detected"))
+            .text_size(t.text.base)
+            .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+            .width(Length::Fill)
+            .style(ui::pick_list_style(t))
+            .into()
+        };
+        let baud = pick_list(
+            serial::COMMON_BAUD_RATES.as_slice(),
+            Some(self.serial.baud),
+            edit(SerialEdit::Baud),
+        )
+        .text_size(t.text.base)
+        .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+        .width(Length::Fill)
+        .style(ui::pick_list_style(t));
+        column![
+            row![
+                self.field(
+                    t,
+                    t!("form-serial-port"),
+                    &t!("form-serial-port-placeholder"),
+                    &self.address,
+                    address_error,
+                    FormMessage::Address,
+                ),
+                column![
+                    label(t!("form-serial-detected")),
+                    row![
+                        detected,
+                        ui::ghost_button(
+                            t,
+                            t!("form-serial-refresh"),
+                            Some(FormMessage::Serial(SerialEdit::Refresh)),
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(t.spacing.x(0.75))
+                .width(Length::Fill),
+            ]
+            .spacing(gap),
+            row![
+                column![label(t!("form-serial-baud")), baud]
+                    .spacing(t.spacing.x(0.75))
+                    .width(Length::Fill),
+                column![
+                    label(t!("form-serial-data-bits")),
+                    ui::segmented(
+                        t,
+                        &[(5u8, "5"), (6, "6"), (7, "7"), (8, "8")],
+                        self.serial.data_bits,
+                        edit(SerialEdit::DataBits),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
+                column![
+                    label(t!("form-serial-stop-bits")),
+                    ui::segmented(
+                        t,
+                        &[(1u8, "1"), (2, "2")],
+                        self.serial.stop_bits,
+                        edit(SerialEdit::StopBits),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
+            ]
+            .spacing(gap),
+            row![
+                column![
+                    label(t!("form-serial-parity")),
+                    ui::segmented(
+                        t,
+                        &[
+                            (Parity::None, t!("form-serial-parity-none")),
+                            (Parity::Odd, t!("form-serial-parity-odd")),
+                            (Parity::Even, t!("form-serial-parity-even")),
+                        ],
+                        self.serial.parity,
+                        edit(SerialEdit::Parity),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
+                column![
+                    label(t!("form-serial-flow")),
+                    ui::segmented(
+                        t,
+                        &[
+                            (FlowControl::None, t!("form-serial-flow-none")),
+                            (FlowControl::Software, "XON/XOFF".to_owned()),
+                            (FlowControl::Hardware, "RTS/CTS".to_owned()),
+                        ],
+                        self.serial.flow,
+                        edit(SerialEdit::Flow),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
+            ]
+            .spacing(gap),
+        ]
+        .spacing(gap)
+        .into()
+    }
+
     fn jump_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
         let inherited = self
             .inherited
@@ -1334,6 +1535,50 @@ mod tests {
             !f.errors().is_empty(),
             "SSH : utilisateur et clé exigés de nouveau"
         );
+    }
+
+    /// Série (étape 24b) : le port de la machine tient lieu d'adresse, pas de port réseau, et
+    /// les réglages de la ligne sont enregistrés avec l'hôte.
+    #[test]
+    fn serial_hosts_keep_the_port_name_and_line_settings() {
+        use sshrust_core::serial::{FlowControl, Parity, SerialSettings};
+        let mut f = HostForm::new("/home/u".into(), "u", known_hosts());
+        f.name = "Console".into();
+        f.user.clear();
+        let _ = f.update(FormMessage::Protocol(Protocol::Serial));
+        assert!(f.is_serial() && f.is_direct() && !f.is_telnet());
+        assert!(f.errors().address.is_some(), "nom du port exigé");
+        assert!(f.errors().port.is_none(), "pas de port réseau en série");
+        let _ = f.update(FormMessage::Serial(SerialEdit::Port("/dev/ttyUSB0".into())));
+        for edit in [
+            SerialEdit::Baud(115_200),
+            SerialEdit::DataBits(7),
+            SerialEdit::Parity(Parity::Even),
+            SerialEdit::StopBits(2),
+            SerialEdit::Flow(FlowControl::Hardware),
+        ] {
+            let _ = f.update(FormMessage::Serial(edit));
+        }
+        assert!(f.errors().is_empty(), "{:?}", f.errors());
+        assert!(matches!(f.update(FormMessage::Test), FormAction::None));
+        let host = f.to_host().expect("hôte valide");
+        assert_eq!(host.protocol, Protocol::Serial);
+        assert_eq!((host.address.as_str(), host.port), ("/dev/ttyUSB0", 0));
+        let line = SerialSettings {
+            baud: 115_200,
+            data_bits: 7,
+            parity: Parity::Even,
+            stop_bits: 2,
+            flow: FlowControl::Hardware,
+        };
+        assert_eq!(host.serial, Some(line));
+        // Rouvert : mêmes réglages ; retour à SSH : port 22, plus de réglages série.
+        let mut f = HostForm::edit(&host, "/home/u".into(), known_hosts());
+        assert_eq!(f.serial, line);
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "22");
+        f.user = "u".into();
+        assert_eq!(f.to_host().expect("hôte SSH").serial, None);
     }
 
     fn form() -> HostForm {

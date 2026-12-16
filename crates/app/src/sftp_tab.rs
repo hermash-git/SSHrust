@@ -922,6 +922,7 @@ mod tests {
             jumps: Vec::new(),
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }

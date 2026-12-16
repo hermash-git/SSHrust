@@ -105,6 +105,7 @@ fn demo_host(
         color: None,
         actions: Vec::new(),
         protocol: Default::default(),
+        serial: None,
     }
 }
 
@@ -247,6 +248,7 @@ impl App {
             jumps: Vec::new(),
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -734,6 +736,7 @@ impl App {
                     jumps: Vec::new(),
                     log: None,
                     protocol: sshrust_core::Protocol::Telnet,
+                    serial: None,
                 };
                 let mut tab = Tab::new(
                     500,
