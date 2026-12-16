@@ -31,6 +31,9 @@ pub enum LostReason {
     Network(String),
     #[error("the connection was cut")]
     Cut,
+    /// Port série interrompu : câble ou adaptateur débranché (texte du système).
+    #[error("serial port interrupted ({0})")]
+    Device(String),
     /// Le canal s'est fermé sans raison connue.
     #[error("connection interrupted")]
     Interrupted,

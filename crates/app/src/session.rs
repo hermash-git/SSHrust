@@ -437,7 +437,7 @@ async fn run_serial(
                 }
                 // Câble débranché, adaptateur retiré…
                 Some(SerialEvent::Lost(why)) => {
-                    break CloseReason::ConnectionLost(LostReason::Network(why));
+                    break CloseReason::ConnectionLost(LostReason::Device(why));
                 }
                 None => break CloseReason::ConnectionLost(LostReason::Cut),
             },

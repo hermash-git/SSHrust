@@ -234,6 +234,7 @@ pub fn lost(reason: &LostReason) -> String {
         LostReason::Inactivity => t!("err-lost-inactivity"),
         LostReason::Network(detail) => t!("err-lost-network", error = detail.as_str()),
         LostReason::Cut => t!("err-lost-cut"),
+        LostReason::Device(detail) => t!("err-lost-device", error = detail.as_str()),
         LostReason::Interrupted => t!("err-lost-interrupted"),
         LostReason::Other(detail) => detail.clone(),
     }

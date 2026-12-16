@@ -267,7 +267,8 @@ impl Host {
             Protocol::Ssh => format!("{}@{}:{}", self.user, self.address, self.port),
             // Telnet : l'identifiant se tape dans le terminal.
             Protocol::Telnet => format!("telnet://{}:{}", self.address, self.port),
-            Protocol::Serial => format!("{} · {}", self.address, self.serial_settings().summary()),
+            // Série : le nom du port ; les réglages de la ligne sont dans la pastille.
+            Protocol::Serial => self.address.clone(),
         }
     }
 
@@ -1548,10 +1549,11 @@ command = "uptime"
         let reloaded = HostStore::load(&path).unwrap();
         let console = reloaded.get(console).unwrap();
         assert_eq!(console.serial_settings(), SerialSettings::default());
-        assert_eq!(console.label(), "/dev/ttyUSB0 · 9600 8N1");
+        assert_eq!(console.label(), "/dev/ttyUSB0");
+        assert_eq!(console.serial_settings().summary(), "9600 8N1");
         let custom = reloaded.get(custom).unwrap();
         assert_eq!(custom.serial, Some(line));
-        assert_eq!(custom.label(), "COM3 · 115200 8E1");
+        assert_eq!(custom.serial_settings().summary(), "115200 8E1");
     }
 
     #[test]

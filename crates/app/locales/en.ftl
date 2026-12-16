@@ -625,6 +625,7 @@ err-close-server-message = connection closed by the server: { $message }
 err-lost-keepalive = the server stopped responding (keepalive)
 err-lost-inactivity = prolonged inactivity
 err-lost-network = network error ({ $error })
+err-lost-device = serial port interrupted: cable or adapter unplugged? ({ $error })
 err-lost-cut = the connection was cut
 err-lost-interrupted = connection interrupted
 

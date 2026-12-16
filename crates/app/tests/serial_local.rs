@@ -174,7 +174,7 @@ async fn a_missing_port_fails_and_a_lost_cable_is_reported() {
             Ok(Some((5, SessionEvent::Log(_)))) => {}
             Ok(Some((5, SessionEvent::Closed(None, CloseReason::ConnectionLost(reason))))) => {
                 assert!(
-                    matches!(reason, LostReason::Network(_) | LostReason::Cut),
+                    matches!(reason, LostReason::Device(_) | LostReason::Cut),
                     "{reason:?}"
                 );
                 break;

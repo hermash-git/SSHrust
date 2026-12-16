@@ -26,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 25] = [
+pub const SCENES: [&str; 27] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -52,6 +52,8 @@ pub const SCENES: [&str; 25] = [
     "23-actions",
     "24-telnet",
     "25-formulaire-telnet",
+    "26-serie",
+    "27-formulaire-serie",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -769,6 +771,57 @@ impl App {
                     let _ = form.update(crate::form::FormMessage::Protocol(
                         sshrust_core::Protocol::Telnet,
                     ));
+                    self.form = Some(form);
+                }
+            }
+            "26-serie" => {
+                // Console série (étape 24b) ; comme pour Telnet, l'image publiée vient de la
+                // vraie fenêtre (xwd), `window::screenshot` perdant les textes de l'en-tête.
+                self.form = None;
+                let connection = Connection {
+                    host_id: 91,
+                    target: Target {
+                        host: "/dev/ttyUSB0".into(),
+                        port: 0,
+                        user: String::new(),
+                        host_key: HostKeyPolicy::Fingerprint(String::new()),
+                    },
+                    auth: HostAuth::Password,
+                    jumps: Vec::new(),
+                    log: None,
+                    protocol: sshrust_core::Protocol::Serial,
+                    serial: Some(sshrust_core::serial::SerialSettings::default()),
+                };
+                let mut tab = Tab::new(
+                    510,
+                    "console-rtr-01".into(),
+                    connection,
+                    SecretSlot::default(),
+                    self.demo_grid(),
+                    self.theme.terminal_palette(),
+                );
+                tab.demo = true;
+                tab.state = TabState::Connected {
+                    since: Instant::now() - Duration::from_secs(25),
+                };
+                let text = "\nrtr-01 con0 is now available\n\nPress RETURN to get started.\n\n\
+                            rtr-01>show clock\n*10:42:07.315 UTC Wed Dec 16 2026\nrtr-01>";
+                tab.show(text.replace('\n', "\r\n").as_bytes());
+                self.tabs.push(tab);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(510));
+            }
+            "27-formulaire-serie" => {
+                if let Some(paths) = self.paths.clone() {
+                    let mut form = HostForm::new(paths.home.clone(), "", paths.known_hosts());
+                    form.name = "console-rtr-01".into();
+                    form.group = tr("Réseau/Consoles", "Network/Consoles").into();
+                    let _ = form.update(crate::form::FormMessage::Protocol(
+                        sshrust_core::Protocol::Serial,
+                    ));
+                    // Ports de démonstration (la machine de capture n'en a pas).
+                    form.serial_ports = vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()];
+                    form.address = "/dev/ttyUSB0".into();
                     self.form = Some(form);
                 }
             }
