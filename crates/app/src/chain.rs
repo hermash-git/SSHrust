@@ -112,6 +112,7 @@ impl App {
                 auth: last.auth,
                 jumps: hops,
                 log: None,
+                protocol: sshrust_core::Protocol::Ssh,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -156,6 +157,7 @@ impl App {
                         auth: host.auth.clone(),
                         jumps,
                         log: None,
+                        protocol: sshrust_core::Protocol::Ssh,
                     },
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
@@ -171,6 +173,7 @@ impl App {
                     auth: host.auth.clone(),
                     jumps: Vec::new(),
                     log: None,
+                    protocol: sshrust_core::Protocol::Ssh,
                 },
                 SecretSlot::new(secret),
             ),
@@ -279,6 +282,7 @@ mod tests {
                 log: false,
                 color: None,
                 actions: Vec::new(),
+                protocol: Default::default(),
             });
         }
         app.store = Ok(store);
@@ -336,6 +340,37 @@ mod tests {
         let jumps: Vec<_> = jumps.iter().map(|s| s.as_deref().cloned()).collect();
         assert_eq!(jumps, [Some("s1".to_owned()), Some("s2".to_owned())]);
         assert!(app.chain.is_none(), "parcours terminé");
+    }
+
+    /// Telnet (étape 24) : onglet ouvert tout de suite, sans lecture de clé, sans secret
+    /// et sans rebond (même hérité) ; SFTP et tunnels refusés.
+    #[test]
+    fn a_telnet_host_opens_directly_and_refuses_sftp_and_tunnels() {
+        let mut app = app();
+        if let Ok(store) = &mut app.store {
+            // « interne » passe normalement par le bastion.
+            store.update(2, |h| {
+                h.protocol = sshrust_core::Protocol::Telnet;
+                h.port = 23;
+            });
+        }
+        let _ = app.connect(2);
+        assert!(app.probing.is_empty() && app.modal.is_none() && app.chain.is_none());
+        let tab = app.tabs.last().expect("onglet Telnet");
+        assert!(tab.connection.is_telnet());
+        assert!(
+            tab.connection.jumps.is_empty(),
+            "jamais de rebond pour Telnet"
+        );
+        assert_eq!(tab.connection.label(), "telnet://interne.example:23");
+
+        let _ = app.update(crate::app::Message::OpenSftp(2));
+        assert!(app.sftp_tabs.is_empty(), "pas de SFTP en Telnet");
+        assert!(matches!(&app.notice, Some((_, true))), "erreur affichée");
+        let tabs = app.tabs.len();
+        let _ = app.connect_for_tunnels(2);
+        assert_eq!(app.tabs.len(), tabs);
+        assert!(app.tunnel_opening.is_empty() && app.opening.is_empty());
     }
 
     #[test]

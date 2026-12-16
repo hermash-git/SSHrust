@@ -921,6 +921,7 @@ mod tests {
             auth: HostAuth::Password,
             jumps: Vec::new(),
             log: None,
+            protocol: sshrust_core::Protocol::Ssh,
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }

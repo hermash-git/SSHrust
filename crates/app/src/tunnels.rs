@@ -299,9 +299,11 @@ impl App {
         self.store
             .as_ref()
             .map(|store| {
+                // Tunnels : hôtes SSH seulement.
                 store
                     .hosts()
                     .iter()
+                    .filter(|h| h.protocol.is_ssh())
                     .map(|h| HostChoice {
                         id: h.id,
                         name: h.name.clone(),

@@ -274,6 +274,8 @@ form-group-placeholder = Customer/Site
 form-address = Address (host, IP or alias)
 form-address-placeholder = example.com or 192.168.1.10
 form-port = Port
+form-protocol = Protocol
+form-telnet-warning = Telnet is NOT encrypted: everything typed or shown, passwords included, crosses the network in clear text. No host key, SFTP, tunnels or jump host. Keep it for a trusted network or a device that does not speak SSH.
 form-user = User
 form-tags = Tags
 form-tags-placeholder = prod, api (comma-separated)
@@ -771,3 +773,8 @@ logon-invalid = Action { $index }: invalid expected text ({ $error }), actions s
 logon-no-secret = Action { $index }: no secret given, actions stopped.
 secret-action-title = Secret for "{ $expect }"
 secret-action = Action secret
+
+# Telnet (step 24)
+telnet-unencrypted = Telnet · unencrypted
+telnet-ssh-only = “{ $name }” is a Telnet host: SFTP and tunnels need SSH.
+secret-telnet-cleartext = Telnet: this secret will cross the network IN CLEAR TEXT. It is neither remembered nor saved in the keychain; it will be asked again at each connection.

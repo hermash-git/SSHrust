@@ -6,7 +6,8 @@ use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
 use sshrust_core::{
-    Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, PublicKey, normalize_folder,
+    Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, Protocol, PublicKey,
+    normalize_folder,
 };
 
 use crate::buttons::{self, ButtonEdit, SnippetChoice};
@@ -86,6 +87,8 @@ pub enum FormMessage {
     Log(bool),
     /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
     Color(Option<HighlightColor>),
+    /// Transport : SSH ou Telnet (non chiffré).
+    Protocol(Protocol),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -157,6 +160,8 @@ pub struct HostForm {
     pub log_all: bool,
     /// Couleur de repère propre (`None` = celle du dossier, ou aucune).
     pub color: Option<HighlightColor>,
+    /// Transport de l'hôte (jamais pour un dossier : il ne se règle que par hôte).
+    pub protocol: Protocol,
     /// Mode dossier : chemin du dossier dont on règle les valeurs (pas d'adresse, pas de
     /// clé du serveur). `None` = formulaire d'hôte.
     folder: Option<String>,
@@ -197,6 +202,7 @@ impl HostForm {
             log: false,
             log_all: false,
             color: None,
+            protocol: Protocol::Ssh,
             folder: None,
             inherited: Folder::default(),
             probe: Probe::Idle,
@@ -239,6 +245,7 @@ impl HostForm {
             log: host.log,
             log_all: false,
             color: host.color,
+            protocol: host.protocol,
             folder: None,
             inherited: Folder::default(),
             probe: Probe::Idle,
@@ -310,8 +317,10 @@ impl HostForm {
                 None
             }
         };
-        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier).
-        let user_optional = self.folder.is_some() || self.inherited.user.is_some();
+        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier). Telnet :
+        // l'identifiant se tape dans le terminal, le champ n'existe pas.
+        let user_optional =
+            self.folder.is_some() || self.inherited.user.is_some() || self.is_telnet();
         let user = if user_optional && self.user.trim().is_empty() {
             None
         } else {
@@ -341,7 +350,15 @@ impl HostForm {
         }
     }
 
+    /// Hôte Telnet : pas d'authentification SSH, de clé du serveur ni de rebond.
+    pub fn is_telnet(&self) -> bool {
+        self.folder.is_none() && self.protocol == Protocol::Telnet
+    }
+
     fn key_path_error(&self) -> Option<String> {
+        if self.is_telnet() {
+            return None;
+        }
         match self.auth {
             AuthChoice::Key if self.key_path.trim().is_empty() => Some(t!("form-error-key-path")),
             AuthChoice::Key if !self.key_path_expanded().is_file() => {
@@ -408,6 +425,7 @@ impl HostForm {
             log: self.log,
             color: self.color,
             actions: self.actions.clone(),
+            protocol: self.protocol,
         })
     }
 
@@ -512,6 +530,22 @@ impl HostForm {
             }
             FormMessage::Log(on) => self.log = on,
             FormMessage::Color(color) => self.color = color,
+            FormMessage::Protocol(protocol) => {
+                // Port par défaut de l'ancien transport (ou vide) : celui du nouveau.
+                let port = self.port.trim();
+                if port.is_empty() || port == self.protocol.default_port().to_string() {
+                    self.port = protocol.default_port().to_string();
+                    self.endpoint_changed();
+                }
+                self.protocol = protocol;
+                if protocol == Protocol::Telnet {
+                    self.probe = Probe::Idle;
+                    if matches!(self.section, FormSection::Auth | FormSection::HostKey) {
+                        self.section = FormSection::General;
+                    }
+                }
+            }
+            FormMessage::Test if self.is_telnet() => {}
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -614,15 +648,16 @@ impl HostForm {
                     self.section == FormSection::General,
                     FormMessage::Section(FormSection::General),
                 ),
-                ui::nav_item(
+                // Ni authentification SSH ni clé de serveur pour Telnet.
+                (!self.is_telnet()).then(|| ui::nav_item(
                     t,
                     t!("form-section-auth"),
                     badge(errors.key_path.is_some()),
                     self.section == FormSection::Auth,
                     FormMessage::Section(FormSection::Auth),
-                ),
+                )),
                 // Pas de clé de serveur pour un dossier.
-                self.folder.is_none().then(|| ui::nav_item(
+                (self.folder.is_none() && !self.is_telnet()).then(|| ui::nav_item(
                     t,
                     t!("form-section-host-key"),
                     None,
@@ -808,8 +843,8 @@ impl HostForm {
         .height(BODY_HEIGHT);
 
         let can_test = errors.address.is_none() && errors.port.is_none();
-        let test_button = if self.folder.is_some() {
-            // Un dossier n'a pas d'adresse à tester.
+        let test_button = if self.folder.is_some() || self.is_telnet() {
+            // Un dossier n'a pas d'adresse à tester ; Telnet n'a pas de clé de serveur.
             Space::new().into()
         } else if self.probe == Probe::Running {
             ui::link_button(t, t!("form-testing"), None)
@@ -911,74 +946,107 @@ impl HostForm {
         for tag in parse_tags(&self.tags) {
             tags = tags.push(ui::tag_chip(t, &tag));
         }
-        column![
-            row![
-                self.field(
-                    t,
-                    t!("form-name"),
-                    &t!("form-name-placeholder"),
-                    &self.name,
-                    errors.name.clone(),
-                    FormMessage::Name
-                ),
-                self.field(
-                    t,
-                    t!("form-group"),
-                    &t!("form-group-placeholder"),
-                    &self.group,
-                    None,
-                    FormMessage::Group
-                ),
-            ]
-            .spacing(gap),
-            row![
-                self.field(
-                    t,
-                    t!("form-address"),
-                    &t!("form-address-placeholder"),
-                    &self.address,
-                    errors.address.clone(),
-                    FormMessage::Address,
-                ),
+        let telnet = self.is_telnet();
+        // Telnet : l'identifiant se tape dans le terminal, pas de rebond.
+        let user: Element<'a, FormMessage> = if telnet {
+            Space::new().width(Length::Fill).into()
+        } else {
+            user
+        };
+        let jump: Element<'a, FormMessage> = if telnet {
+            Space::new().width(Length::Fill).into()
+        } else {
+            self.jump_view(t)
+        };
+        let protocol = column![
+            text(t!("form-protocol"))
+                .size(t.text.md)
+                .color(c.text_muted),
+            ui::segmented(
+                t,
+                &[
+                    (Protocol::Ssh, "SSH".to_owned()),
+                    (Protocol::Telnet, "Telnet".to_owned()),
+                ],
+                self.protocol,
+                FormMessage::Protocol,
+            ),
+        ]
+        .spacing(t.spacing.x(0.75));
+        let mut col = column![protocol].spacing(t.spacing.x(2.5));
+        if telnet {
+            col = col.push(ui::danger_box(t, t!("form-telnet-warning")));
+        }
+        col.push(
+            column![
                 row![
-                    container(self.field(
-                        t,
-                        t!("form-port"),
-                        "22",
-                        &self.port,
-                        errors.port.clone(),
-                        FormMessage::Port
-                    ))
-                    .width(96),
-                    user,
-                ]
-                .spacing(t.spacing.x(3.0))
-                .width(Length::Fill),
-            ]
-            .spacing(gap),
-            row![
-                column![
                     self.field(
                         t,
-                        t!("form-tags"),
-                        &t!("form-tags-placeholder"),
-                        &self.tags,
-                        None,
-                        FormMessage::Tags,
+                        t!("form-name"),
+                        &t!("form-name-placeholder"),
+                        &self.name,
+                        errors.name.clone(),
+                        FormMessage::Name
                     ),
-                    tags,
+                    self.field(
+                        t,
+                        t!("form-group"),
+                        &t!("form-group-placeholder"),
+                        &self.group,
+                        None,
+                        FormMessage::Group
+                    ),
                 ]
-                .spacing(t.spacing.x(1.0))
-                .width(Length::Fill),
-                self.jump_view(t),
+                .spacing(gap),
+                row![
+                    self.field(
+                        t,
+                        t!("form-address"),
+                        &t!("form-address-placeholder"),
+                        &self.address,
+                        errors.address.clone(),
+                        FormMessage::Address,
+                    ),
+                    row![
+                        container(self.field(
+                            t,
+                            t!("form-port"),
+                            if telnet { "23" } else { "22" },
+                            &self.port,
+                            errors.port.clone(),
+                            FormMessage::Port
+                        ))
+                        .width(96),
+                        user,
+                    ]
+                    .spacing(t.spacing.x(3.0))
+                    .width(Length::Fill),
+                ]
+                .spacing(gap),
+                row![
+                    column![
+                        self.field(
+                            t,
+                            t!("form-tags"),
+                            &t!("form-tags-placeholder"),
+                            &self.tags,
+                            None,
+                            FormMessage::Tags,
+                        ),
+                        tags,
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .width(Length::Fill),
+                    jump,
+                ]
+                .spacing(gap),
+                self.color_view(t),
+                text(t!("form-tags-hint"))
+                    .size(t.text.sm)
+                    .color(c.text_subtle),
             ]
-            .spacing(gap),
-            self.color_view(t),
-            text(t!("form-tags-hint"))
-                .size(t.text.sm)
-                .color(c.text_subtle),
-        ]
-        .spacing(t.spacing.x(2.5))
+            .spacing(t.spacing.x(2.5)),
+        )
         .into()
     }
 
@@ -1232,6 +1300,40 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("known_hosts"));
         KnownHosts::new(dir.join("known_hosts"), vec![dir.join("openssh")])
+    }
+
+    /// Telnet : port par défaut suivi, ni utilisateur ni clé exigés, pas de test de clé.
+    #[test]
+    fn telnet_hosts_need_no_user_key_or_host_key() {
+        let mut f = HostForm::new("/home/u".into(), "u", known_hosts());
+        f.name = "Switch".into();
+        f.address = "10.0.0.2".into();
+        assert_eq!(f.port, "22");
+        f.auth = AuthChoice::Key;
+        f.key_path = "/nulle/part".into();
+        f.section = FormSection::Auth;
+        let _ = f.update(FormMessage::Protocol(Protocol::Telnet));
+        assert_eq!(f.port, "23", "port Telnet par défaut");
+        assert_eq!(f.section, FormSection::General, "section SSH quittée");
+        f.user.clear();
+        assert!(f.errors().is_empty(), "{:?}", f.errors());
+        assert!(matches!(f.update(FormMessage::Test), FormAction::None));
+        assert_eq!(f.probe, Probe::Idle);
+        let host = f.to_host().expect("hôte valide");
+        assert_eq!(host.protocol, Protocol::Telnet);
+        assert_eq!(host.port, 23);
+        // Port choisi à la main : gardé ; retour à SSH avec le port par défaut : 22.
+        f.port = "2323".into();
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "2323");
+        f.port = "23".into();
+        let _ = f.update(FormMessage::Protocol(Protocol::Telnet));
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "22");
+        assert!(
+            !f.errors().is_empty(),
+            "SSH : utilisateur et clé exigés de nouveau"
+        );
     }
 
     fn form() -> HostForm {

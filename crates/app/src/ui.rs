@@ -758,6 +758,38 @@ pub fn warning_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -
         .into()
 }
 
+/// Encadré rouge : risque à ne pas masquer (connexion non chiffrée).
+pub fn danger_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.error_tint)),
+            border: Border {
+                color: c.error,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Pastille rouge « Telnet · non chiffré », impossible à masquer (en-tête de session,
+/// barre d'état, carte d'hôte).
+pub fn unencrypted_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("telnet-unencrypted"))
+            .size(t.text.xs)
+            .color(c.error),
+        c.error_tint,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

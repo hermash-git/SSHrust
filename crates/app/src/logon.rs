@@ -650,6 +650,7 @@ mod tests {
                 log: false,
                 color: None,
                 actions: Vec::new(),
+                protocol: Default::default(),
             }
         }
 
@@ -743,6 +744,41 @@ mod tests {
             output(&mut app, 2, "Password: ");
             assert!(app.modal.is_none());
             assert_eq!(written(&mut rx[1]), [b"enable-pw\r".to_vec()]);
+        }
+
+        /// Telnet : le secret part en clair, il est donc demandé à CHAQUE fois, même s'il est
+        /// mémorisé pour une autre session, et jamais mémorisé ni enregistré lui-même.
+        #[test]
+        fn a_telnet_session_always_asks_the_secret_and_never_keeps_it() {
+            let (mut app, mut rx) = app();
+            app.tabs[1].connection.protocol = sshrust_core::Protocol::Telnet;
+            // Session SSH : secret mémorisé.
+            output(&mut app, 1, "Password: ");
+            let _ = app.update(Message::SecretInput("enable-pw".into()));
+            let _ = app.update(Message::SecretRemember(true));
+            let _ = app.update(Message::SecretSubmit);
+            assert_eq!(written(&mut rx[0]), [b"enable-pw\r".to_vec()]);
+            let remembered = app.remembered_actions.len();
+
+            // Session Telnet, même action : invite quand même, sans trousseau proposé.
+            output(&mut app, 2, "Password: ");
+            let Some(Modal::Secret(prompt)) = &app.modal else {
+                panic!("invite attendue malgré le secret mémorisé");
+            };
+            assert!(!prompt.save_to_vault);
+            assert!(written(&mut rx[1]).is_empty(), "rien envoyé sans saisie");
+            let _ = app.update(Message::SecretInput("telnet-pw".into()));
+            let _ = app.update(Message::SecretRemember(true));
+            let _ = app.update(Message::SecretSaveToVault(true));
+            let _ = app.update(Message::SecretSubmit);
+            assert_eq!(written(&mut rx[1]), [b"telnet-pw\r".to_vec()]);
+            assert_eq!(app.remembered_actions.len(), remembered);
+            assert!(
+                app.remembered_actions
+                    .values()
+                    .all(|s| s.as_str() == "enable-pw"),
+                "secret Telnet jamais mémorisé"
+            );
         }
 
         #[test]

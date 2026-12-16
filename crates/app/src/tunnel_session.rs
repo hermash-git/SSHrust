@@ -185,6 +185,7 @@ mod tests {
             auth: HostAuth::Password,
             jumps: Vec::new(),
             log: None,
+            protocol: sshrust_core::Protocol::Ssh,
         };
         let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
         let (sender, mut events) = iced::futures::channel::mpsc::channel(64);

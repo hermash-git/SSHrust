@@ -274,6 +274,8 @@ form-group-placeholder = Client/Site
 form-address = Adresse (hôte, IP ou alias)
 form-address-placeholder = exemple.com ou 192.168.1.10
 form-port = Port
+form-protocol = Protocole
+form-telnet-warning = Telnet n’est PAS chiffré : tout ce qui est tapé ou affiché, mots de passe compris, passe en clair sur le réseau. Pas de clé d’hôte, de SFTP, de tunnels ni de rebond. À réserver à un réseau de confiance ou à un équipement qui ne connaît pas SSH.
 form-user = Utilisateur
 form-tags = Tags
 form-tags-placeholder = prod, api (séparés par des virgules)
@@ -786,3 +788,8 @@ logon-invalid = Action { $index } : texte attendu invalide ({ $error }), actions
 logon-no-secret = Action { $index } : secret non fourni, actions arrêtées.
 secret-action-title = Secret pour « { $expect } »
 secret-action = Secret de l’action
+
+# Telnet (étape 24)
+telnet-unencrypted = Telnet · non chiffré
+telnet-ssh-only = « { $name } » est un hôte Telnet : SFTP et tunnels demandent SSH.
+secret-telnet-cleartext = Telnet : ce secret partira EN CLAIR sur le réseau. Il n’est ni mémorisé ni enregistré dans le trousseau, il sera redemandé à chaque connexion.

@@ -6,7 +6,7 @@ use iced::widget::{
     Space, button, checkbox, column, container, mouse_area, opaque, row, scrollable, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
-use sshrust_core::{Host, HostAuth, folder_ancestors, normalize_folder};
+use sshrust_core::{Host, HostAuth, Protocol, folder_ancestors, normalize_folder};
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
 use crate::locking::VaultMessage;
@@ -418,19 +418,27 @@ impl App {
             ),
             (false, None) => (t!("home-never-connected"), c.text_subtle),
         };
+        let telnet = host.protocol == Protocol::Telnet;
         let mut tags = row![].spacing(t.spacing.x(0.75));
+        // Telnet : repère rouge en premier, toujours affiché.
+        if telnet {
+            tags = tags.push(ui::unencrypted_pill(t));
+        }
         for tag in &host.tags {
             tags = tags.push(ui::tag_chip(t, tag));
         }
-        let footer = row![
+        let mut footer = row![
             text(status).size(t.text.sm).color(status_color),
             Space::new().width(Length::Fill),
             ui::link_button(t, "Terminal", Some(Message::OpenHost(host.id))),
-            text("·").size(t.text.sm).color(c.text_subtle),
-            ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))),
-        ]
-        .spacing(t.spacing.x(0.75))
-        .align_y(Alignment::Center);
+        ];
+        // SFTP : SSH seulement.
+        if !telnet {
+            footer = footer
+                .push(text("·").size(t.text.sm).color(c.text_subtle))
+                .push(ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))));
+        }
+        let footer = footer.spacing(t.spacing.x(0.75)).align_y(Alignment::Center);
         let radius = t.radius.lg;
         mouse_area(
             container(
@@ -447,9 +455,13 @@ impl App {
                     ]
                     .spacing(t.spacing.x(1.25))
                     .align_y(Alignment::Center),
-                    text(format!("{} · {auth}", host.label()))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(if telnet {
+                        host.label()
+                    } else {
+                        format!("{} · {auth}", host.label())
+                    })
+                    .size(t.text.md)
+                    .color(c.text_muted),
                     container(tags).height(22),
                     footer,
                 ]
@@ -552,7 +564,11 @@ impl App {
         container(
             row![
                 ui::ghost_button(t, t!("menu-connect"), Some(Message::OpenHost(host.id))),
-                ui::ghost_button(t, t!("menu-open-sftp"), Some(Message::OpenSftp(host.id))),
+                ui::ghost_button(
+                    t,
+                    t!("menu-open-sftp"),
+                    (host.protocol == Protocol::Ssh).then_some(Message::OpenSftp(host.id))
+                ),
                 ui::ghost_button(t, t!("menu-edit"), Some(Message::EditHost(host.id))),
                 ui::ghost_button(
                     t,
@@ -640,6 +656,9 @@ impl App {
                         )
                     }
                 };
+                // Telnet : ni mémorisation ni trousseau, et l'avertissement « en clair ».
+                let telnet = matches!(prompt.kind, SecretKind::Action { tab, .. }
+                    if self.tab_is_telnet(tab));
                 column![
                     text(title).size(t.text.h4).color(c.text),
                     ui::caption(t, host.map(Host::label).unwrap_or_default()),
@@ -651,12 +670,19 @@ impl App {
                         Message::SecretInput,
                         Message::SecretSubmit,
                     ),
-                    checkbox(prompt.remember)
-                        .label(t!("secret-remember"))
-                        .on_toggle(Message::SecretRemember)
-                        .size(t.text.base)
-                        .text_size(t.text.md),
-                    if self.vault.vault().is_some() {
+                    if telnet {
+                        ui::danger_box(t, t!("secret-telnet-cleartext"))
+                    } else {
+                        checkbox(prompt.remember)
+                            .label(t!("secret-remember"))
+                            .on_toggle(Message::SecretRemember)
+                            .size(t.text.base)
+                            .text_size(t.text.md)
+                            .into()
+                    },
+                    if telnet {
+                        Space::new().into()
+                    } else if self.vault.vault().is_some() {
                         Element::from(
                             checkbox(prompt.save_to_vault)
                                 .label(t!("secret-save-to-vault"))
@@ -1017,6 +1043,7 @@ mod tests {
             log: false,
             color: None,
             actions: Vec::new(),
+            protocol: Default::default(),
         }
     }
 

@@ -102,6 +102,7 @@ fn demo_host(
         log: false,
         color: None,
         actions: Vec::new(),
+        protocol: Default::default(),
     }
 }
 
@@ -243,6 +244,7 @@ impl App {
             auth: HostAuth::Agent,
             jumps: Vec::new(),
             log: None,
+            protocol: sshrust_core::Protocol::Ssh,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(

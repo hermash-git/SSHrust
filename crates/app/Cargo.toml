@@ -14,7 +14,7 @@ path = "src/main.rs"
 iced.workspace = true
 sshrust-terminal.workspace = true
 sshrust-core.workspace = true
-tokio = { workspace = true, features = ["macros", "sync", "rt"] }
+tokio = { workspace = true, features = ["macros", "sync", "rt", "net", "io-util"] }
 sshrust-vault = { path = "../vault" }
 directories.workspace = true
 serde.workspace = true

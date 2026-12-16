@@ -244,7 +244,8 @@ impl App {
                 Action::Page(page),
             ));
         }
-        for host in hosts {
+        // SFTP : hôtes SSH seulement.
+        for host in hosts.iter().filter(|h| h.protocol.is_ssh()) {
             items.push(action(
                 t!("palette-open-sftp", host = host.name.as_str()),
                 "",
@@ -665,6 +666,7 @@ mod tests {
                 log: false,
                 color: None,
                 actions: Vec::new(),
+                protocol: Default::default(),
             });
         }
         store.upsert_snippet(Snippet {

@@ -9,7 +9,7 @@ use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, HostStore, PublicKey, Zeroizing};
+use sshrust_core::{Host, HostAuth, HostStore, Protocol, PublicKey, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::chain::{Chain, Step};
@@ -141,7 +141,7 @@ pub struct App {
     pub(crate) tabs: Vec<Tab>,
     pub(crate) sftp_tabs: Vec<SftpTab>,
     /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
-    opening: HashMap<u64, TabKind>,
+    pub(crate) opening: HashMap<u64, TabKind>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
     pub(crate) next_id: TabId,
@@ -191,7 +191,7 @@ pub struct App {
     /// Palette de commandes ouverte (Ctrl+K / Ctrl+Maj+K).
     pub(crate) palette: Option<crate::palette::PaletteState>,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
-    tunnel_opening: HashSet<u64>,
+    pub(crate) tunnel_opening: HashSet<u64>,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
     pub(crate) chain: Option<Chain>,
     /// Page Terminal divisée en volets (`None` = une seule session affichée).
@@ -610,6 +610,20 @@ impl App {
         if self.host(host_id).is_none() || self.probing.contains(&host_id) {
             return Task::none();
         }
+        // Telnet : ni clé d'hôte, ni secret, ni rebond ; ni SFTP ni tunnels (SSH seulement).
+        if let Some(host) = self
+            .host(host_id)
+            .filter(|h| h.protocol == Protocol::Telnet)
+            .cloned()
+        {
+            let tunnels = self.tunnel_opening.remove(&host_id);
+            if tunnels || self.opening.get(&host_id) == Some(&TabKind::Sftp) {
+                self.opening.remove(&host_id);
+                self.error(t!("telnet-ssh-only", name = host.name.as_str()));
+                return Task::none();
+            }
+            return self.open_tab(&host, None);
+        }
         // Un parcours par rebonds en cours garde la main : un nouveau départ effacerait ses
         // étapes et une clé lue en retard ouvrirait une session vers le rebond lui-même.
         if let Some(chain) = &self.chain
@@ -816,7 +830,12 @@ impl App {
     /// Fin du parcours d'un hôte (clé reconnue, secret obtenu) : saut suivant d'un rebond,
     /// ou ouverture de l'onglet (ou de la connexion des tunnels).
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
-        let (connection, secret) = match self.chain_step(host, secret) {
+        let step = if host.protocol == Protocol::Telnet {
+            Step::Open(telnet_connection(host), SecretSlot::default())
+        } else {
+            self.chain_step(host, secret)
+        };
+        let (connection, secret) = match step {
             Step::Next(task) => return task,
             Step::Open(connection, secret) => (connection, secret),
             Step::Blocked(message) => {
@@ -970,6 +989,15 @@ impl App {
         else {
             return Task::none();
         };
+        // Telnet : aucun secret de connexion, relance directe.
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == id && t.connection.is_telnet())
+        {
+            tab.restart(SecretSlot::default(), false);
+            return Task::none();
+        }
         if let Some(secret) = self.secret_without_prompt(host_id) {
             self.restart_tab(id, secret);
             return Task::none();
@@ -1366,6 +1394,10 @@ impl App {
                         reconnect_tab,
                     } = prompt;
                     if let SecretKind::Action { tab, action } = kind {
+                        // Telnet : jamais mémorisé ni enregistré, même si demandé.
+                        let telnet = self.tab_is_telnet(tab);
+                        let (remember, save_to_vault) =
+                            (remember && !telnet, save_to_vault && !telnet);
                         if remember {
                             self.remembered_actions.insert(action, value.clone());
                         }
@@ -1519,11 +1551,15 @@ impl App {
     /// Le texte d'une action à secret est apparu : secret mémorisé ou du trousseau, sinon
     /// invite masquée. Une autre invite déjà ouverte arrête la chaîne (pas de file d'invites).
     fn action_secret(&mut self, tab_id: TabId, host_id: u64, action: u64) {
+        // Telnet : le secret part en clair sur le réseau ; il est demandé à CHAQUE fois,
+        // jamais pris dans le trousseau ni mémorisé (décision de l'étape 24).
+        let telnet = self.tab_is_telnet(tab_id);
         let known = self
             .remembered_actions
             .get(&action)
             .cloned()
-            .or_else(|| self.vault.vault().and_then(|v| v.action(action)));
+            .or_else(|| self.vault.vault().and_then(|v| v.action(action)))
+            .filter(|_| !telnet);
         let busy = self.modal.is_some() || self.lock_screen.is_some();
         let Some(tab) = self.tab_mut(tab_id) else {
             return;
@@ -1545,9 +1581,16 @@ impl App {
             },
             value: Zeroizing::new(String::new()),
             remember: false,
-            save_to_vault: self.vault.vault().is_some(),
+            save_to_vault: self.vault.vault().is_some() && !telnet,
             reconnect_tab: None,
         }));
+    }
+
+    /// Vrai si l'onglet `id` est une session Telnet (non chiffrée).
+    pub(crate) fn tab_is_telnet(&self, id: TabId) -> bool {
+        self.tabs
+            .iter()
+            .any(|t| t.id == id && t.connection.is_telnet())
     }
 
     /// Valeurs que les dossiers transmettent à l'hôte ou au dossier du formulaire.
@@ -2199,6 +2242,10 @@ impl App {
                 .color(c.text),
             ui::caption(t, detail),
         ];
+        // Telnet : avertissement permanent, sans moyen de le masquer.
+        if tab.connection.is_telnet() {
+            header = header.push(ui::unencrypted_pill(t));
+        }
         // Journal en cours : pastille, chemin du fichier au survol.
         if let Some(path) = &tab.log {
             let pill = ui::pill(
@@ -2239,9 +2286,11 @@ impl App {
                     Some(Message::StopLogon(tab.id)),
                 ));
         }
-        let header = header
-            .push(iced::widget::Space::new().width(Length::Fill))
-            .push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
+        let mut header = header.push(iced::widget::Space::new().width(Length::Fill));
+        // SFTP : SSH seulement.
+        if !tab.connection.is_telnet() {
+            header = header.push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
+        }
         container(header.spacing(t.spacing.x(1.25)).align_y(Alignment::Center))
             .height(t.layout.session_header_height)
             .width(Length::Fill)
@@ -2381,6 +2430,11 @@ impl App {
                         .spacing(t.spacing.x(1.0))
                         .align_y(iced::Alignment::Center);
                     let mut parts = Vec::new();
+                    if tab.connection.is_telnet() {
+                        left = left.push(ui::caption(t, "Telnet".to_owned()));
+                        left = left.push(ui::unencrypted_pill(t));
+                        parts.push(String::new());
+                    }
                     if let Some(algorithms) = &tab.algorithms {
                         // Échange de clés puis repère : post-quantique ou non (enregistrer
                         // maintenant, déchiffrer plus tard).
@@ -2582,6 +2636,18 @@ fn short_cipher(name: &str) -> &str {
 
 /// Nom court d'un échange de clés : sans le domaine ni le hachage
 /// (`mlkem768x25519-sha256` → `mlkem768x25519`).
+/// Connexion Telnet de `host` : aucune clé d'hôte ni authentification (champs inutilisés).
+fn telnet_connection(host: &Host) -> Connection {
+    Connection {
+        host_id: host.id,
+        target: host.target(sshrust_core::HostKeyPolicy::Fingerprint(String::new())),
+        auth: HostAuth::Password,
+        jumps: Vec::new(),
+        log: None,
+        protocol: Protocol::Telnet,
+    }
+}
+
 fn short_kex(name: &str) -> &str {
     let name = short_cipher(name);
     name.rsplit_once("-sha").map_or(name, |(base, _)| base)

@@ -240,6 +240,7 @@ mod tests {
             log: false,
             color: None,
             actions: Vec::new(),
+            protocol: Default::default(),
         }
     }
 
