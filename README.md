@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logs, split panes, nested folders, logon actions, Telnet and serial port, server passwords on demand (done, unreleased).
+> Status: **v0.3.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9), v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) and v0.3 (steps 17 to 25: English and French interface, keyword highlighting, button bar, session logs, split panes, nested folders with inherited settings, logon actions, Telnet and serial port, server passwords on demand, post-quantum key exchange) are done.
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
