@@ -76,6 +76,7 @@ shortcut-split-right = Split right
 shortcut-split-down = Split down
 shortcut-close-pane = Close pane
 shortcut-broadcast = Type in all panes
+shortcut-snippets = Snippets window
 settings-lock-never = Never
 settings-auto-lock = Automatic lock
 settings-auto-lock-hint = After this long without keyboard, click or scroll, the keychain locks itself.
@@ -243,6 +244,10 @@ palette-run-in = Run in { $title }
 palette-open = Open
 palette-search = Search a host, an action, a snippet…
 palette-help = ↑ ↓ navigate      ↵ open      Tab switch filter      { key-escape } close
+palette-snippets-to = to { $title }
+palette-snippets-no-session = no connected session: Enter opens the snippet in its page
+palette-snippets-help = ↑ ↓ choose      ↵ send      { key-escape } close
+palette-snippets-manage = Manage snippets
 common-save = Save
 
 ## Host form
@@ -664,6 +669,7 @@ form-highlighting-hint = Rules for this host only, before personal rules and pre
 form-section-buttons = Buttons
 form-buttons-hint = Snippets shown as buttons below this host’s terminal; a click sends the command to the displayed session. Saved with the host.
 buttons-edit = Edit
+buttons-more = More buttons from the bar
 buttons-none = No buttons: the bar is not shown for this host.
 buttons-no-snippets = No saved snippets: create them first on the Snippets page.
 buttons-full = { $max } buttons at most.

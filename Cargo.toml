@@ -12,7 +12,7 @@ publish = false
 [workspace.dependencies]
 sshrust-core = { path = "crates/core" }
 sshrust-terminal = { path = "crates/terminal" }
-iced = { version = "=0.14.0", features = ["canvas", "tokio"] }
+iced = { version = "=0.14.0", features = ["advanced", "canvas", "tokio"] }
 # `kex-sntrup` : échange hybride sntrup761x25519 (post-quantique), absent des features par
 # défaut ; ML-KEM (`kex-mlkem`) y est déjà.
 russh = { version = "0.66", features = ["kex-sntrup"] }

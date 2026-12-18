@@ -237,6 +237,8 @@ pub enum Message {
     Frame,
     /// Barre de boutons : snippet envoyé à cette session (celle affichée).
     ButtonPressed(TabId, u64),
+    /// « ⋯ » de la barre : fenêtre des snippets sur les boutons de cette session.
+    ButtonsMore(TabId),
     /// Afficher ou masquer la barre de boutons (Ctrl+Maj+B).
     ToggleButtonBar,
     /// Ouvrir le formulaire de l'hôte sur la section Boutons.
@@ -1227,6 +1229,19 @@ impl App {
                 }
             }
             Message::ButtonPressed(id, snippet) => self.press_button(id, snippet),
+            Message::ButtonsMore(id) => {
+                let buttons = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|tab| self.bar_snippets(tab.connection.host_id))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|s| s.id)
+                    .collect();
+                self.set_active(Some(id));
+                return self.open_snippets(Some(id), Some(buttons));
+            }
             Message::ToggleButtonBar => self.toggle_button_bar(),
             Message::SplitPane(axis) => self.split_pane(axis),
             Message::ClosePane => self.close_pane(),
@@ -1844,6 +1859,10 @@ impl App {
             self.toggle_button_bar();
             return Task::none();
         }
+        // Fenêtre des snippets (étape 26), vers la session affichée.
+        if ctrl_shift && is("s") && self.form.is_none() {
+            return self.open_snippets(self.active, None);
+        }
         // Mot de passe à la demande (Ctrl+P seul reste au shell : historique).
         if ctrl_shift && is("p") && self.current_page() == Page::Terminal && self.form.is_none() {
             return self.password_shortcut();
@@ -2233,6 +2252,7 @@ impl App {
                 &snippets,
                 tab.is_connected(),
                 move |snippet| Message::ButtonPressed(id, snippet),
+                Message::ButtonsMore(id),
                 Message::EditButtons(tab.connection.host_id),
             ));
         }

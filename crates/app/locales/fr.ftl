@@ -76,6 +76,7 @@ shortcut-split-right = Diviser à droite
 shortcut-split-down = Diviser en bas
 shortcut-close-pane = Fermer le volet
 shortcut-broadcast = Saisie dans tous les volets
+shortcut-snippets = Fenêtre des snippets
 settings-lock-never = Jamais
 settings-auto-lock = Verrouillage automatique
 settings-auto-lock-hint = Après cette durée sans clavier, clic ni molette, le trousseau se verrouille.
@@ -243,6 +244,10 @@ palette-run-in = Exécuter dans { $title }
 palette-open = Ouvrir
 palette-search = Rechercher un hôte, une action, un snippet…
 palette-help = ↑ ↓ naviguer      ↵ ouvrir      Tab changer de filtre      { key-escape } fermer
+palette-snippets-to = vers { $title }
+palette-snippets-no-session = aucune session connectée : Entrée ouvre le snippet dans sa page
+palette-snippets-help = ↑ ↓ choisir      ↵ envoyer      { key-escape } fermer
+palette-snippets-manage = Gérer les snippets
 common-save = Enregistrer
 
 ## Formulaire d'hôte
@@ -675,6 +680,7 @@ form-highlighting-hint = Règles propres à cet hôte, prioritaires sur les règ
 form-section-buttons = Boutons
 form-buttons-hint = Snippets affichés en boutons sous le terminal de cet hôte ; un clic envoie la commande dans la session affichée. Enregistrés avec l’hôte.
 buttons-edit = Modifier
+buttons-more = Autres boutons de la barre
 buttons-none = Aucun bouton : la barre n’est pas affichée pour cet hôte.
 buttons-no-snippets = Aucun snippet enregistré : crée-les d’abord dans la page Snippets.
 buttons-full = { $max } boutons au plus.

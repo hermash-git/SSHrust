@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use iced::widget::{Space, button, column, container, pick_list, row, scrollable, text, tooltip};
+use iced::widget::{Space, button, column, container, pick_list, row, text, tooltip};
 use iced::{Alignment, Background, Border, Element, Length};
 use sshrust_core::{HostStore, MAX_BUTTONS, Snippet};
 
@@ -70,18 +70,20 @@ impl ButtonEdit {
     }
 }
 
-/// Barre affichée sous le terminal : boutons (désactivés hors connexion), puis « + » qui
-/// ouvre la section Boutons de l'hôte. Trop de boutons = défilement horizontal.
+/// Barre affichée sous le terminal : boutons (désactivés hors connexion), puis « Modifier »
+/// qui ouvre la section Boutons de l'hôte. Trop de boutons : ceux qui tiennent ENTIERS,
+/// puis « ⋯ » (`on_more`) qui ouvre la fenêtre des snippets sur les boutons de la barre.
 pub fn bar<'a, M: Clone + 'a>(
     t: &Theme,
     snippets: &[&'a Snippet],
     connected: bool,
     on_press: impl Fn(u64) -> M,
+    on_more: M,
     on_edit: M,
 ) -> Element<'a, M> {
     let c = t.colors;
     let radius = t.radius.sm;
-    let mut buttons = row![].spacing(t.spacing.x(0.75));
+    let mut buttons: Vec<Element<'a, M>> = Vec::with_capacity(snippets.len());
     for snippet in snippets {
         let label = button(
             text(snippet.name.as_str())
@@ -124,13 +126,17 @@ pub fn bar<'a, M: Clone + 'a>(
         )
         .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
         .style(move |_| ui::surface(c.surface_2, Some(c.border_strong)));
-        buttons = buttons.push(tooltip(label, tip, tooltip::Position::Top).gap(6));
+        buttons.push(tooltip(label, tip, tooltip::Position::Top).gap(6).into());
     }
-    let list = scrollable(buttons)
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(4).scroller_width(4),
-        ))
-        .width(Length::Fill);
+    let more = tooltip(
+        ui::ghost_button(t, "⋯", Some(on_more)),
+        container(text(t!("buttons-more")).size(t.text.sm).color(c.text))
+            .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(c.surface_2, Some(c.border_strong))),
+        tooltip::Position::Top,
+    )
+    .gap(6);
+    let list = crate::overflow::Overflow::new(buttons, more, t.spacing.x(0.75));
     container(
         row![list, ui::ghost_button(t, t!("buttons-edit"), Some(on_edit)),]
             .spacing(t.spacing.x(1.0))

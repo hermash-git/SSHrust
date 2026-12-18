@@ -15,6 +15,7 @@ pub mod keychain;
 pub mod locking;
 pub mod logon;
 pub mod nav;
+pub mod overflow;
 pub mod palette;
 pub mod panes;
 pub mod passwords;
