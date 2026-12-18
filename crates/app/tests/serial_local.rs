@@ -4,7 +4,10 @@
 //! le journal sans séquence ANSI, se ferme proprement, et signale la perte du câble.
 //!
 //! Tourne aussi en CI (pas de serveur nécessaire) : `cargo test -p sshrust-app --test serial_local`
-#![cfg(unix)]
+//!
+//! Linux seulement : sous macOS, `serialport` règle le débit par l'ioctl `IOSSIOSPEED`, qui
+//! échoue sur un pseudo-terminal (`ENOTTY`) ; un vrai adaptateur n'est pas concerné.
+#![cfg(target_os = "linux")]
 
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};

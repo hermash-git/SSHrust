@@ -502,7 +502,9 @@ sens), `chain::tests::a_serial_host_opens_directly_with_its_line_settings`,
 `errors::tests::serial_errors_say_what_to_do` et `crates/app/tests/serial_local.rs` (la vraie
 tâche de session sur une paire de pseudo-terminaux : deux sens, journal sans séquence
 d’échappement, fin normale avec port rendu, port absent, câble débranché ; tourne en CI sous
-Linux et macOS).
+Linux seulement : sous macOS, `serialport` règle le débit par l’ioctl `IOSSIOSPEED`, qui échoue
+sur un pseudo-terminal, donc ces tests ne peuvent pas y tourner ; un vrai adaptateur n’est pas
+concerné, mais le série sous macOS reste non testé).
 
 ## Mots de passe de serveur à la demande (25) — 2026-12-18, à relire
 
