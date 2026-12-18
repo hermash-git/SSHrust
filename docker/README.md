@@ -81,3 +81,14 @@ cargo test -p sshrust-app --test telnet_local -- --ignored --nocapture
 
 `vim` doit être installé (le test lance `vim.basic`, nom du paquet Debian ; ailleurs, un
 lien `vim.basic` vers `vim` suffit).
+
+## `sudo` pour les mots de passe à la demande (étape 25)
+
+Le conteneur de référence a un vrai `sudo` (`SUDO_ACCESS=true`, mot de passe jetable
+`sshrust-test`). Sur une machine de test sans root ni Docker, `sudo/fake-sudo` l'imite
+(invite `[sudo] password for test: ` sans écho, 3 essais, `sudo -k`) puis lance la
+commande SANS aucun privilège : le placer sous le nom `sudo` en tête du `PATH` des sessions.
+
+```sh
+SSHRUST_TEST_FP=SHA256:… cargo test -p sshrust-app --test passwords_docker -- --ignored --nocapture
+```

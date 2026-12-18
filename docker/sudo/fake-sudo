@@ -1,0 +1,30 @@
+#!/bin/bash
+# Faux `sudo` du serveur de test du conteneur Pi (étape 25), qui n'a ni root ni vrai sudo.
+# Outil de TEST seulement, mot de passe jetable `sshrust-test` : il imite l'invite et le
+# comportement visibles de sudo (invite `[sudo] password for <user>: ` sans écho, 3 essais,
+# « Sorry, try again. », mot de passe retenu jusqu'à `sudo -k`) puis lance la commande
+# SANS aucun privilège. L'image Docker de référence a un vrai sudo (`SUDO_ACCESS=true`).
+stamp="${TMPDIR:-/tmp}/fake-sudo-$(id -u)"
+if [ "$1" = -k ]; then
+  rm -f "$stamp"
+  shift
+  [ $# -eq 0 ] && exit 0
+fi
+[ $# -eq 0 ] && { echo 'usage: sudo -k | sudo command' >&2; exit 1; }
+if [ ! -e "$stamp" ]; then
+  ok=
+  for _ in 1 2 3; do
+    stty -echo 2>/dev/null
+    printf '[sudo] password for %s: ' "$(id -un)" >&2
+    IFS= read -r pass
+    stty echo 2>/dev/null
+    printf '\n' >&2
+    if [ "$pass" = sshrust-test ]; then ok=1; break; fi
+    sleep 1
+    echo 'Sorry, try again.' >&2
+  done
+  unset pass
+  [ -n "$ok" ] || { echo 'sudo: 3 incorrect password attempts' >&2; exit 1; }
+  : > "$stamp"
+fi
+exec "$@"
