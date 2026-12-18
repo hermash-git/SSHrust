@@ -34,8 +34,8 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Formulaire d’hôte Telnet](docs/captures/25-formulaire-telnet.png) | ![Session série](docs/captures/26-serie.png) |
 | **Formulaire d’hôte série** | **Mots de passe de serveur (formulaire d’hôte)** |
 | ![Formulaire d’hôte série](docs/captures/27-formulaire-serie.png) | ![Section Mots de passe du formulaire d’hôte](docs/captures/28-mots-de-passe.png) |
-| **Proposition de mot de passe sur une invite sudo** | |
-| ![Barre de proposition de mot de passe](docs/captures/29-proposition-mot-de-passe.png) | |
+| **Proposition de mot de passe sur une invite sudo** | **Fenêtre des snippets (Ctrl+Maj+S)** |
+| ![Barre de proposition de mot de passe](docs/captures/29-proposition-mot-de-passe.png) | ![Fenêtre des snippets](docs/captures/30-fenetre-snippets.png) |
 
 ## Fonctionnalités
 

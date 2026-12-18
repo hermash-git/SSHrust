@@ -36,8 +36,8 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Telnet host form](docs/captures/en/25-formulaire-telnet.png) | ![Serial session](docs/captures/en/26-serie.png) |
 | **Serial host form** | **Server passwords (host form)** |
 | ![Serial host form](docs/captures/en/27-formulaire-serie.png) | ![Passwords section of the host form](docs/captures/en/28-mots-de-passe.png) |
-| **Password proposal on a sudo prompt** | |
-| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | |
+| **Password proposal on a sudo prompt** | **Snippets window (Ctrl+Shift+S)** |
+| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | ![Snippets window](docs/captures/en/30-fenetre-snippets.png) |
 
 ## Features
 
