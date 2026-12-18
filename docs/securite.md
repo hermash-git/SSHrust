@@ -24,6 +24,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
 | Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
 | Console série utilisée en même temps par un autre programme | Port ouvert en exclusif, rendu seulement quand les deux fils sont arrêtés ; aucun changement des droits du périphérique |
+| Mot de passe de session (sudo, enable) envoyé à l’insu de l’utilisateur ou à un autre serveur | Seulement dans le trousseau, envoyé seulement après un geste (raccourci, bouton, palette, clic sur la proposition), à la session où il a été fait, sans caractère de contrôle ; Telnet le demande à chaque fois |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -502,6 +503,54 @@ sens), `chain::tests::a_serial_host_opens_directly_with_its_line_settings`,
 tâche de session sur une paire de pseudo-terminaux : deux sens, journal sans séquence
 d’échappement, fin normale avec port rendu, port absent, câble débranché ; tourne en CI sous
 Linux et macOS).
+
+## Mots de passe de serveur à la demande (25) — 2026-12-18, à relire
+
+Code : `crates/app/src/passwords.rs` (repérage de l’invite, encodage, envoi),
+`crates/core/src/hosts.rs` (`SessionPassword`), `crates/vault/src/lib.rs` (`action_secrets`).
+
+Menace : un mot de passe tapé dans une session (`sudo`, `su`, `enable`) envoyé à la mauvaise
+session, envoyé à l’insu de l’utilisateur, affiché à l’écran ou écrit en clair sur le disque.
+
+- **Stockage** : `hosts.toml` ne garde que le nom, le texte d’invite éventuel et « appuyer sur
+  Entrée » (`[[hosts.password]]` / `[[folder.password]]`). Le secret va dans le trousseau
+  chiffré, dans la même liste que les secrets d’action (une seule suite d’identifiants pour les
+  deux). Trousseau verrouillé : rien n’est enregistré, le mot de passe est demandé au premier
+  envoi. Un hôte sans mot de passe prend ceux de son dossier le plus proche.
+- **Jamais sans geste** : rien ne part tout seul. L’envoi demande Ctrl+Maj+P, le bouton « Mot
+  de passe » de l’en-tête, une entrée de la palette ou un clic sur la barre de proposition. La
+  barre ne fait que *proposer* (désactivable dans Réglages › Terminal).
+- **Sa session seulement** : les octets vont à l’onglet où le geste a été fait, connecté, et
+  seulement si le mot de passe appartient à l’hôte de cet onglet (ou à son dossier). Jamais aux
+  autres volets, même avec la saisie partagée : `Tab::send_password` écrit directement, hors de
+  `broadcast_key`.
+- **Repérage de l’invite** (pour la barre et le raccourci) : la ligne du curseur, jusqu’au
+  curseur, seulement quand la vue est en bas ; elle doit finir par `:` et contenir *password*,
+  *passphrase*, *mot de passe* ou *passcode* (200 caractères au plus), ou contenir le texte
+  d’invite propre à l’entrée. La proposition est écartée après un envoi ou « Ignorer », et
+  revient à la ligne suivante (nouvelle invite après « Sorry, try again. »).
+- **Octets envoyés** : le mot de passe sans aucun caractère de contrôle (donc ni `ESC` ni saut
+  de ligne caché), puis `\r` si demandé, dans un tampon effacé après usage
+  (`Command::WriteSecret`, `Zeroizing`).
+- **Telnet** : le mot de passe passe en clair sur le réseau ; il est demandé à **chaque** envoi,
+  jamais pris dans le trousseau ni mémorisé, et l’invite affiche l’avertissement « en clair ».
+- **Limites** : SSHRUST ne peut pas savoir si le serveur affiche ce qui est tapé ; si c’est le
+  cas (une fausse invite affichée par un programme), le mot de passe apparaît à l’écran. Un
+  serveur peut afficher une invite exprès : il obtient alors une *proposition*, jamais le mot
+  de passe sans clic. Le repérage ignore une invite dessinée par des déplacements du curseur
+  qui le laissent ailleurs. Une copie du mot de passe vit dans les tampons de russh jusqu’à
+  l’envoi (voir « Limites connues »).
+
+Tests : `passwords::tests` (invites reconnues sans fausse alerte, choix de la proposition,
+encodage, édition dans le formulaire ; dans l’app : envoi seulement après un geste et à sa
+session, ni à la session d’un autre hôte ni à une session déconnectée, Telnet demande toujours
+et ne garde jamais, raccourci = proposition / seul / palette / formulaire, barre désactivée),
+`hosts::tests::session_passwords_share_secret_ids_and_are_inherited`, et
+`crates/app/tests/passwords_docker.rs` (vraie session : `sudo -k; sudo true` avec un mauvais
+puis le mot de passe enregistré, `code=0`, mot de passe ni à l’écran, ni dans le journal de
+session, ni dans `hosts.toml`). Le conteneur de test n’a pas de vrai `sudo` :
+`docker/sudo/fake-sudo` imite son invite et lance la commande sans privilège ; l’image Docker
+de référence en a un vrai (`SUDO_ACCESS=true`), non lancée ici.
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 

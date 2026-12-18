@@ -26,6 +26,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - **Serial port** (Protocol "Serial" in the host form): the port name replaces the address (picked from the ports detected on the computer, or typed: `/dev/ttyUSB0`, `COM3`), with speed, data bits, parity, stop bits and flow control (none, XON/XOFF, RTS/CTS). A neutral "Serial · 9600 8N1" pill shows the line settings in the session header, the status bar and on the host card. The port is opened in exclusive mode and released when the tab closes; clear errors for a missing, busy or refused port (Linux: `dialout` group). No SFTP, tunnels, jump host or automatic reconnection; logon action secrets can come from the keychain. New dependency: `serialport` 4.10 (MPL-2.0), built without libudev.
 
+- **Server passwords on demand** (Passwords section of the host form and of folder settings): passwords used inside a session (`sudo`, `su`, `enable`…) are kept in the keychain and typed when needed, never without an action from you: Ctrl+Shift+P, the "Password" button of the session header, the command palette, or a click on the bar that offers the host's password when a prompt shows up (`[sudo] password for…`, `Password:`, or the entry's own prompt text; the bar can be turned off in Settings › Terminal). A password goes only to the session it was asked in, never to other panes, without control characters; with the keychain locked it is asked at first use. Telnet: asked every time, never kept. A host without passwords takes its folder's.
+
 ## [0.2.1] — 2026-12-14
 
 ### Added

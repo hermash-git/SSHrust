@@ -26,6 +26,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 - **Port série** (protocole « Série » dans le formulaire d’hôte) : le nom du port remplace l’adresse (choisi parmi les ports détectés sur l’ordinateur, ou tapé : `/dev/ttyUSB0`, `COM3`), avec débit, bits de données, parité, bits d’arrêt et contrôle de flux (aucun, XON/XOFF, RTS/CTS). Une pastille neutre « Série · 9600 8N1 » montre les réglages de la ligne dans l’en-tête de session, la barre d’état et sur la carte de l’hôte. Le port est ouvert en exclusif et rendu à la fermeture de l’onglet ; erreurs claires pour un port absent, occupé ou refusé (Linux : groupe `dialout`). Ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique ; les secrets d’action peuvent venir du trousseau. Nouvelle dépendance : `serialport` 4.10 (MPL-2.0), compilée sans libudev.
 
+- **Mots de passe de serveur à la demande** (section Mots de passe du formulaire d’hôte et des réglages de dossier) : les mots de passe utilisés dans une session (`sudo`, `su`, `enable`…) sont gardés dans le trousseau et tapés au besoin, jamais sans un geste de ta part : Ctrl+Maj+P, le bouton « Mot de passe » de l’en-tête de session, la palette de commandes, ou un clic sur la barre qui propose le mot de passe de l’hôte quand une invite apparaît (`[sudo] password for…`, `Password:`, ou le texte d’invite propre à l’entrée ; barre désactivable dans Réglages › Terminal). Un mot de passe ne part que vers la session où il a été demandé, jamais vers les autres volets, sans caractère de contrôle ; trousseau verrouillé : demandé au premier envoi. Telnet : demandé à chaque fois, jamais gardé. Un hôte sans mot de passe prend ceux de son dossier.
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté

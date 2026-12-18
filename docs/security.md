@@ -24,6 +24,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Command typed once, run on every server by mistake (shared typing) | Off at start, only with 2 panes or more, red banner and frames that cannot be hidden, stops by itself below two panes |
 | Telnet session read or changed on the network | Red "unencrypted" pill that cannot be hidden, no stored secret (action secrets asked every time), no SFTP, tunnels, jump host or automatic reconnection |
 | Serial console used by another program at the same time | Port opened in exclusive mode, released only once both threads have stopped; no change to device rights |
+| Session password (sudo, enable) sent without the user knowing or to another server | Only in the keychain, sent after a gesture only (shortcut, button, palette, click on the proposal), to the session it was made in, without control characters; Telnet asks every time |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -497,6 +498,50 @@ Tests: `serial::tests` (settings, file format, missing port, virtual port both w
 `errors::tests::serial_errors_say_what_to_do`, and `crates/app/tests/serial_local.rs` (the
 real session task on a pseudo-terminal pair: both ways, log without escape sequence, normal end
 with the port released, missing port, cable unplugged; runs in CI on Linux and macOS).
+
+## Server passwords on demand (25) — 2026-12-18, to be reviewed
+
+Code: `crates/app/src/passwords.rs` (prompt detection, encoding, sending),
+`crates/core/src/hosts.rs` (`SessionPassword`), `crates/vault/src/lib.rs` (`action_secrets`).
+
+Threat: a password typed inside a session (`sudo`, `su`, `enable`) sent to the wrong session,
+sent without the user knowing, shown on screen, or written in clear text on disk.
+
+- **Storage**: `hosts.toml` keeps only the name, the optional prompt text and "press Enter"
+  (`[[hosts.password]]` / `[[folder.password]]`). The secret goes to the encrypted keychain, in
+  the same list as logon action secrets (one id sequence for both). With the keychain locked,
+  nothing is saved: the password is asked at first use. A host without passwords takes its
+  nearest folder's.
+- **Never without a gesture**: nothing is sent automatically. Sending needs Ctrl+Shift+P, the
+  header's "Password" button, a palette entry, or a click on the proposal bar. The bar only
+  *offers* (it can be turned off in Settings › Terminal).
+- **Its own session only**: the bytes go to the tab the gesture was made in, connected, and
+  only if the password belongs to that tab's host (or its folder). Never to other panes, even
+  with shared typing on: `Tab::send_password` writes directly, outside `broadcast_key`.
+- **Prompt detection** (for the bar and the shortcut): the line of the cursor, up to the cursor,
+  only when the view is at the bottom; it must end with `:` and contain *password*,
+  *passphrase*, *mot de passe* or *passcode* (200 characters at most), or contain the entry's
+  own prompt text. The proposal is dismissed after a send or "Ignore", and comes back on the
+  next line (a new prompt after "Sorry, try again.").
+- **Bytes sent**: the password without any control character (so no `ESC` or hidden newline),
+  then `\r` if asked, in a buffer wiped after use (`Command::WriteSecret`, `Zeroizing`).
+- **Telnet**: the password crosses the network in clear text; it is asked at **every** use,
+  never taken from the keychain nor remembered, and the prompt shows the "clear text" warning.
+- **Limits**: SSHRUST cannot know whether the server echoes what is typed; if it does (a prompt
+  look-alike printed by a program), the password appears on screen. A server can print a
+  password prompt on purpose: it then gets a *proposal*, never the password without a click.
+  The detection ignores prompts drawn with cursor movements that leave the cursor elsewhere.
+  A copy of the password lives in russh's buffers until it is sent (see "Known limits").
+
+Tests: `passwords::tests` (prompts recognized without false alarms, proposal choice, encoding,
+form editing; in the app: sent only after a gesture and to its own session, not to another
+host's session nor to a disconnected one, Telnet always asks and never keeps, shortcut =
+proposal / only one / palette / form, bar turned off), `hosts::tests::session_passwords_share_
+secret_ids_and_are_inherited`, and `crates/app/tests/passwords_docker.rs` (real session:
+`sudo -k; sudo true` with a wrong then the saved password, `code=0`, password neither on screen,
+nor in the session log, nor in `hosts.toml`). The test container has no real `sudo`:
+`docker/sudo/fake-sudo` imitates its prompt and runs the command without privileges; the
+reference Docker image has a real one (`SUDO_ACCESS=true`), not run here.
 
 ## Folders and inherited settings (22) — 2026-12-15
 

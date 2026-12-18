@@ -35,6 +35,7 @@ Objectif : voir et lancer ses connexions.
 - Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
 - Boutons [v0.3] : snippets affichés en boutons sous le terminal de cet hôte (ordre, suppression, 20 au plus), enregistrés avec l’hôte.
 - Journal [v0.3] : interrupteur pour journaliser les sessions terminal de cet hôte, avec l’avertissement sur les secrets écrits en clair.
+- Mots de passe [v0.3] : mots de passe tapés dans la session (sudo, su, enable…) : nom, texte d’invite facultatif (vide = invites habituelles), « Appuyer sur Entrée après », champ masqué (enregistré dans le trousseau ; vide = demandé au premier envoi), ordre et suppression, 8 au plus. Un hôte sans mot de passe prend ceux de son dossier. Telnet : encadré rouge, demandé à chaque fois.
 - Boutons : « Tester la connexion », « Enregistrer », « Annuler ».
 - Validation : erreurs affichées sous le champ concerné, bouton « Enregistrer » désactivé tant que le formulaire est invalide.
 - Le test de connexion affiche un état en cours, puis un succès ou un échec lisible.
@@ -52,6 +53,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - Journal [v0.3] : pastille « Journal » dans l’en-tête de session quand la session est journalisée (chemin du fichier au survol) ; si le fichier ne peut pas être écrit, une ligne du terminal le dit et la session continue sans journal.
 - Telnet [v0.3] : pastille rouge « Telnet · non chiffré » dans l’en-tête de session et dans la barre d’état (aussi sur la carte de l’hôte), impossible à masquer ; pas de lien SFTP, pas de reconnexion automatique. Le secret d’une action à la connexion est demandé à chaque fois, avec un avertissement rouge et sans option « Mémoriser » ni trousseau.
 - Série [v0.3] : pastille neutre « Série · 9600 8N1 » (réglages de la ligne) dans l’en-tête de session, la barre d’état et sur la carte de l’hôte ; pas de lien SFTP, pas de reconnexion automatique (câble débranché : le rebrancher puis « Reconnecter »).
+- Mots de passe de serveur [v0.3] : lien « Mot de passe » dans l’en-tête de session quand l’hôte en a ; quand une invite de mot de passe est sur la ligne du curseur, une barre en haut à droite du terminal propose « Taper « sudo » (Ctrl+Maj+P) », « Autre… » (plusieurs mots de passe : palette) et « Ignorer » ; la grille ne change pas de taille et rien ne part sans clic.
 - Volets côte à côte [v0.3] : 2 à 4 volets (Ctrl+Maj+D, Ctrl+Maj+E ; « Diviser » et « Fermer le volet » dans la barre d’onglets), chacun avec son en-tête de session, son terminal et sa barre de boutons ; le volet actif a un cadre de couleur primaire, un volet vide indique « Cliquez sur un onglet ou glissez-le ici ». Glisser un onglet met en valeur le volet sous le pointeur. Saisie partagée (Ctrl+Maj+I, bouton « Saisie partagée ») : bandeau rouge à droite de la barre d’onglets (« Saisie envoyée aux N volets », « Arrêter ») et cadres rouges sur tous les volets tant qu’elle est active.
 
 ## 4. Invites modales [v1]

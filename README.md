@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logs, split panes, nested folders, logon actions, Telnet and serial port (done, unreleased).
+> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logs, split panes, nested folders, logon actions, Telnet and serial port, server passwords on demand (done, unreleased).
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
@@ -34,8 +34,10 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Logon actions](docs/captures/en/23-actions.png) | ![Telnet session](docs/captures/en/24-telnet.png) |
 | **Telnet host form** | **Serial console** |
 | ![Telnet host form](docs/captures/en/25-formulaire-telnet.png) | ![Serial session](docs/captures/en/26-serie.png) |
-| **Serial host form** | |
-| ![Serial host form](docs/captures/en/27-formulaire-serie.png) | |
+| **Serial host form** | **Server passwords (host form)** |
+| ![Serial host form](docs/captures/en/27-formulaire-serie.png) | ![Passwords section of the host form](docs/captures/en/28-mots-de-passe.png) |
+| **Password proposal on a sudo prompt** | |
+| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | |
 
 ## Features
 
@@ -52,6 +54,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Logon actions**: per host or folder, wait for a text shown by the server (word or regex) then send a command or a keychain secret, in order (`terminal length 0`, `enable`…); secrets never in `hosts.toml`; a text not seen in time stops the chain with a clear message.
 - **Telnet** for devices without SSH: red "Telnet · unencrypted" pill that cannot be hidden, minimal negotiation (window size, terminal type), no stored secret, no SFTP, tunnels, jump host or automatic reconnection.
 - **Serial port** (USB adapters, `COM`, console cables): port picked from the detected ones or typed, speed, data bits, parity, stop bits and flow control; neutral "Serial · 9600 8N1" pill, exclusive access to the port, no SFTP, tunnels or automatic reconnection.
+- **Server passwords on demand**: `sudo`, `su`, `enable`… passwords kept in the keychain per host or folder and typed in the session with Ctrl+Shift+P, the header button, the palette, or a click when a password prompt shows up; never sent without a gesture nor to another session.
 - **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar).
 - **Session logs** (off by default): terminal output saved as plain text, without ANSI sequences, for every session or for chosen hosts; optional timestamps, file name template, size-based rotation (nothing is ever deleted), files readable by you only (`0600`). Full-screen applications (vim, htop) are not logged.
 - **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X to close a pane; the session stays open in its tab). Each session gets the size of its pane; drag the separators, click a tab or drag it onto a pane. **Shared typing** (Ctrl+Shift+I) sends what you type to every pane, with a red banner and red frames that cannot be hidden while it is on; it is always off at start.

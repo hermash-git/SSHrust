@@ -35,6 +35,7 @@ Goal: see and start your connections.
 - Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
 - Buttons [v0.3]: snippets shown as buttons below this host's terminal (order, removal, at most 20), saved with the host.
 - Session log [v0.3]: switch to log this host's terminal sessions, with the warning about secrets shown in clear text.
+- Passwords [v0.3]: passwords typed inside the session (sudo, su, enable…): name, optional prompt text (empty = usual prompts), "Press Enter after", masked password field (saved to the keychain; empty = asked at first use), order and removal, at most 8. A host without passwords takes its folder's. Telnet: red box, asked every time.
 - Buttons: "Test connection", "Save", "Cancel".
 - Validation: errors shown under the field concerned; "Save" is disabled while the form is invalid.
 - The connection test shows an in-progress state, then a readable success or failure.
@@ -52,6 +53,7 @@ Goal: the main screen, the one used most.
 - Session log [v0.3]: a "Log" badge in the session header when the session is logged (file path on hover); if the file cannot be written, a line in the terminal says so and the session goes on without a log.
 - Telnet [v0.3]: a red "Telnet · unencrypted" pill in the session header and in the status bar (also on the host card), which cannot be hidden; no SFTP link, no automatic reconnection. A logon action secret is asked every time, with a red warning and no "Remember" or keychain option.
 - Serial [v0.3]: a neutral "Serial · 9600 8N1" pill (line settings) in the session header, the status bar and on the host card; no SFTP link, no automatic reconnection (unplugged cable: plug it back, then "Reconnect").
+- Server passwords [v0.3]: a "Password" link in the session header when the host has passwords; when a password prompt is on the cursor line, a bar at the top right of the terminal offers "Type “sudo” (Ctrl+Shift+P)", "Other…" (several passwords: palette) and "Ignore"; the grid does not change size and nothing is sent without a click.
 - Split panes [v0.3]: 2 to 4 panes (Ctrl+Shift+D, Ctrl+Shift+E; "Split" and "Close pane" in the tab bar), each with its own session header, terminal and button bar; the active pane has a primary-colour frame, an empty pane says "Click a tab or drag it here". Dragging a tab highlights the pane under the pointer. Shared typing (Ctrl+Shift+I, "Shared typing" button): red banner on the right of the tab bar ("Typing goes to all N panes", "Stop") and red frames on every pane while it is on.
 
 ## 4. Modal prompts [v1]
