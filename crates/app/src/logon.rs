@@ -713,8 +713,10 @@ mod tests {
         fn written(receiver: &mut UnboundedReceiver<Command>) -> Vec<Vec<u8>> {
             let mut out = Vec::new();
             while let Ok(command) = receiver.try_recv() {
-                if let Command::Write(bytes) = command {
-                    out.push(bytes);
+                match command {
+                    Command::Write(bytes) => out.push(bytes),
+                    Command::WriteSecret(bytes) => out.push(bytes.to_vec()),
+                    _ => {}
                 }
             }
             out

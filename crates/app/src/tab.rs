@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
+use sshrust_core::Zeroizing;
 use sshrust_terminal::{
     Engine, MouseAction, Palette, Screen, SearchStatus, TerminalEvent, encode_key, encode_mouse,
     encode_paste, key_for_terminal,
@@ -93,6 +94,10 @@ pub struct Tab {
     pub logon: Option<LogonRun>,
     /// Action dont le texte est apparu et qui attend son secret (lu par l'application).
     secret_request: Option<u64>,
+    /// Ligne du curseur au dernier rafraîchissement, et ligne dont la proposition de mot de
+    /// passe a été écartée (étape 25).
+    prompt_line: Option<String>,
+    prompt_dismissed: Option<String>,
 }
 
 /// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
@@ -127,6 +132,8 @@ impl Tab {
             log: None,
             logon: None,
             secret_request: None,
+            prompt_line: None,
+            prompt_dismissed: None,
             retry: None,
             attempts: 0,
             reconnecting: false,
@@ -194,6 +201,11 @@ impl Tab {
         self.screen = self.engine.snapshot();
         self.stale = false;
         self.last_refresh = Instant::now();
+        // Ligne où le serveur attend la saisie (invite de mot de passe éventuelle).
+        self.prompt_line = crate::passwords::cursor_line(&self.screen);
+        if self.prompt_line.is_none() {
+            self.prompt_dismissed = None;
+        }
     }
 
     /// Sortie du serveur : copie de l'écran tout de suite (écho d'une frappe), sauf si la
@@ -245,6 +257,11 @@ impl Tab {
             }
             SessionEvent::Output(bytes) => {
                 self.engine.feed(&bytes);
+                // Une nouvelle ligne : une invite qui suit (même texte, après « Sorry, try
+                // again. ») sera proposée de nouveau.
+                if bytes.contains(&b'\n') {
+                    self.prompt_dismissed = None;
+                }
                 let replies = self.engine.take_replies();
                 if !replies.is_empty() {
                     self.send(Command::Write(replies));
@@ -405,10 +422,35 @@ impl Tab {
             return;
         };
         let (bytes, last) = run.secret(secret, Instant::now());
-        self.send(Command::Write(bytes.to_vec()));
+        self.send(Command::WriteSecret(Zeroizing::new(bytes.to_vec())));
         if last {
             self.logon = None;
         }
+    }
+
+    /// Tape un mot de passe à la demande (étape 25) dans CETTE session seulement : jamais par
+    /// la saisie partagée des volets. La proposition de la ligne en cours est close.
+    pub fn send_password(&mut self, secret: &str, enter: bool) {
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.prompt_dismissed = self.prompt_line.clone();
+        self.send(Command::WriteSecret(crate::passwords::encode(
+            secret, enter,
+        )));
+    }
+
+    /// Ligne d'invite à proposer : celle du curseur, sauf si l'utilisateur l'a écartée (ou
+    /// y a déjà envoyé un mot de passe). Seulement pour une session connectée.
+    pub fn password_prompt(&self) -> Option<&str> {
+        self.prompt_line
+            .as_deref()
+            .filter(|line| self.prompt_dismissed.as_deref() != Some(*line))
+            .filter(|_| self.is_connected())
+    }
+
+    /// Écarte la proposition pour la ligne en cours.
+    pub fn dismiss_password_prompt(&mut self) {
+        self.prompt_dismissed = self.prompt_line.clone();
     }
 
     /// Demande la fermeture propre de la connexion (avant de retirer l'onglet).

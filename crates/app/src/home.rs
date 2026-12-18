@@ -657,10 +657,26 @@ impl App {
                             t!("secret-action"),
                         )
                     }
+                    SecretKind::SessionPassword { tab, password } => {
+                        let name = self
+                            .tab_passwords(tab)
+                            .into_iter()
+                            .find(|p| p.id == password)
+                            .map(|p| p.name)
+                            .unwrap_or_default();
+                        (
+                            t!("secret-session-password-title", name = name.as_str()),
+                            t!("secret-session-password"),
+                        )
+                    }
                 };
                 // Telnet : ni mémorisation ni trousseau, et l'avertissement « en clair ».
-                let telnet = matches!(prompt.kind, SecretKind::Action { tab, .. }
-                    if self.tab_is_telnet(tab));
+                let telnet = match prompt.kind {
+                    SecretKind::Action { tab, .. } | SecretKind::SessionPassword { tab, .. } => {
+                        self.tab_is_telnet(tab)
+                    }
+                    _ => false,
+                };
                 column![
                     text(title).size(t.text.h4).color(c.text),
                     ui::caption(t, host.map(Host::label).unwrap_or_default()),

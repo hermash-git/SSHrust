@@ -14,6 +14,7 @@ use sshrust_core::{
 use crate::buttons::{self, ButtonEdit, SnippetChoice};
 use crate::highlights::{self, RuleDraft, RuleEdit};
 use crate::logon::{self, ActionDraft, ActionEdit};
+use crate::passwords::{self, PasswordDraft, PasswordEdit};
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
 use crate::{fonts, t, ui};
@@ -36,6 +37,7 @@ pub enum FormSection {
     Highlighting,
     Buttons,
     Actions,
+    Passwords,
     Logging,
 }
 
@@ -84,6 +86,8 @@ pub enum FormMessage {
     Buttons(ButtonEdit),
     /// Actions à la connexion.
     Action(ActionEdit),
+    /// Mots de passe à la demande.
+    Password(PasswordEdit),
     /// Journal de session pour cet hôte.
     Log(bool),
     /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
@@ -174,6 +178,9 @@ pub struct HostForm {
     /// dans `password_secrets`, alignés sur cette liste.
     pub passwords: Vec<sshrust_core::SessionPassword>,
     pub password_secrets: Vec<Option<Zeroizing<String>>>,
+    pub password_draft: PasswordDraft,
+    /// Identifiants dont le secret est dans le trousseau (affichage), remplis par l'app.
+    pub stored_secrets: std::collections::HashSet<u64>,
     pub action_draft: ActionDraft,
     /// Journal de session pour cet hôte.
     pub log: bool,
@@ -224,6 +231,8 @@ impl HostForm {
             actions: Vec::new(),
             passwords: Vec::new(),
             password_secrets: Vec::new(),
+            password_draft: PasswordDraft::default(),
+            stored_secrets: Default::default(),
             action_draft: ActionDraft::default(),
             log: false,
             log_all: false,
@@ -271,6 +280,8 @@ impl HostForm {
             actions: host.actions.clone(),
             passwords: host.passwords.clone(),
             password_secrets: vec![None; host.passwords.len()],
+            password_draft: PasswordDraft::default(),
+            stored_secrets: Default::default(),
             action_draft: ActionDraft::default(),
             log: host.log,
             log_all: false,
@@ -585,6 +596,10 @@ impl HostForm {
             FormMessage::Action(edit) => {
                 self.action_draft.apply(edit, &mut self.actions);
             }
+            FormMessage::Password(edit) => {
+                self.password_draft
+                    .apply(edit, &mut self.passwords, &mut self.password_secrets);
+            }
             FormMessage::Log(on) => self.log = on,
             FormMessage::Color(color) => self.color = color,
             FormMessage::Protocol(protocol) => {
@@ -759,6 +774,13 @@ impl HostForm {
                 ),
                 ui::nav_item(
                     t,
+                    t!("form-section-passwords"),
+                    None,
+                    self.section == FormSection::Passwords,
+                    FormMessage::Section(FormSection::Passwords),
+                ),
+                ui::nav_item(
+                    t,
                     t!("form-section-logging"),
                     None,
                     self.section == FormSection::Logging,
@@ -868,6 +890,45 @@ impl HostForm {
                 ]
                 .spacing(t.spacing.x(0.5)),
                 logon::editor(t, &self.actions, &self.action_draft, FormMessage::Action),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Passwords => column![
+                column![
+                    text(t!("form-section-passwords"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-passwords-hint")
+                        } else {
+                            t!("form-passwords-hint")
+                        }
+                    ),
+                    (self.passwords.is_empty() && !self.inherited.passwords.is_empty()).then(
+                        || {
+                            ui::caption(
+                                t,
+                                t!(
+                                    "form-passwords-inherited",
+                                    count = self.inherited.passwords.len()
+                                ),
+                            )
+                        }
+                    ),
+                    self.is_telnet()
+                        .then(|| ui::danger_box(t, t!("form-passwords-telnet"))),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                passwords::editor(
+                    t,
+                    &self.passwords,
+                    &self.password_secrets,
+                    &self.stored_secrets,
+                    &self.password_draft,
+                    FormMessage::Password
+                ),
             ]
             .spacing(t.spacing.x(2.0))
             .into(),

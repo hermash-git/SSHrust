@@ -17,6 +17,7 @@ pub mod logon;
 pub mod nav;
 pub mod palette;
 pub mod panes;
+pub mod passwords;
 pub mod session;
 pub mod session_log;
 pub mod settings;

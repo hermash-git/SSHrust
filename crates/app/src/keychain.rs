@@ -157,8 +157,21 @@ impl App {
             .map(|v| v.action_ids())
             .unwrap_or_default();
         for id in actions {
-            let Some((owner, action)) = self.store.as_ref().ok().and_then(|s| s.find_action(id))
-            else {
+            // Même suite d'identifiants pour les actions et les mots de passe (étape 25).
+            let store = self.store.as_ref().ok();
+            let found = store.and_then(|s| {
+                s.find_action(id)
+                    .map(|(o, a)| (o, t!("keychain-kind-action", expect = a.expect.as_str())))
+                    .or_else(|| {
+                        s.find_password(id).map(|(o, p)| {
+                            (
+                                o,
+                                t!("keychain-kind-session-password", name = p.name.as_str()),
+                            )
+                        })
+                    })
+            });
+            let Some((owner, kind)) = found else {
                 continue;
             };
             any = true;
@@ -172,7 +185,7 @@ impl App {
                         .size(t.text.base)
                         .color(c.text)
                         .width(Length::FillPortion(2)),
-                    text(t!("keychain-kind-action", expect = action.expect.as_str()))
+                    text(kind)
                         .size(t.text.md)
                         .color(c.text_muted)
                         .width(Length::FillPortion(2)),

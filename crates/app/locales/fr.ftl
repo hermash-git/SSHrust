@@ -814,3 +814,44 @@ telnet-unencrypted = Telnet · non chiffré
 transport-ssh-only = « { $name } » n’est pas un hôte SSH : SFTP et tunnels demandent SSH.
 serial-pill = Série · { $line }
 secret-telnet-cleartext = Telnet : ce secret partira EN CLAIR sur le réseau. Il n’est ni mémorisé ni enregistré dans le trousseau, il sera redemandé à chaque connexion.
+# Mots de passe de serveur à la demande (étape 25)
+form-section-passwords = Mots de passe
+form-passwords-hint = Mots de passe tapés DANS la session au besoin (sudo, su, enable…), jamais sans un geste de ta part : Ctrl+Maj+P, bouton « Mot de passe » de l’en-tête, palette, ou clic sur la proposition quand une invite apparaît. Ils sont gardés dans le trousseau.
+form-folder-passwords-hint = Mots de passe des hôtes du dossier qui n’en ont pas.
+form-passwords-inherited =
+    { $count ->
+        [0] Aucun mot de passe propre.
+        [one] Aucun mot de passe propre : celui du dossier est proposé ({ $count } mot de passe).
+       *[other] Aucun mot de passe propre : ceux du dossier sont proposés ({ $count } mots de passe).
+    }
+form-passwords-telnet = Telnet : un mot de passe tapé ici part EN CLAIR sur le réseau. Il n’est jamais pris dans le trousseau : il est demandé à chaque envoi.
+passwords-error-too-many = { $max } mots de passe au plus.
+passwords-error-name = Donne un nom au mot de passe (par exemple « sudo »).
+passwords-secret-pending = sera enregistré dans le trousseau
+passwords-secret-stored = dans le trousseau
+passwords-secret-asked = demandé au premier envoi
+passwords-usual-prompts = invites habituelles
+passwords-own-prompt = invite « { $prompt } »
+passwords-none = Aucun mot de passe.
+passwords-name-placeholder = sudo
+passwords-prompt-placeholder = vide = invites habituelles ([sudo] password for…, Password:)
+passwords-secret-placeholder = vide = demandé au premier envoi
+passwords-name = Nom
+passwords-prompt = Invite
+passwords-secret = Mot de passe
+passwords-enter = Appuyer sur Entrée après
+passwords-add = Ajouter
+passwords-hint = Le mot de passe n’est jamais affiché ni écrit en clair : il va dans le trousseau (s’il est verrouillé, il sera demandé au premier envoi).
+passwords-vault-closed = Trousseau verrouillé : les mots de passe saisis n’ont pas été enregistrés, ils seront demandés au premier envoi.
+passwords-type = Mot de passe
+passwords-bar = Le serveur demande un mot de passe.
+passwords-bar-type = Taper « { $name } » (Ctrl+Maj+P)
+passwords-bar-other = Autre…
+passwords-bar-dismiss = Ignorer
+palette-filter-passwords = Mots de passe
+palette-type-password = Taper le mot de passe « { $name } »
+secret-session-password-title = Mot de passe « { $name } »
+secret-session-password = Mot de passe à taper dans la session
+keychain-kind-session-password = mot de passe « { $name } »
+settings-password-prompts = Proposer les mots de passe enregistrés
+settings-password-prompts-hint = Quand une invite de mot de passe apparaît, une barre propose de taper celui de l’hôte. Rien n’est jamais envoyé sans un clic.

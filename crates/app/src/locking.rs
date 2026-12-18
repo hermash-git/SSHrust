@@ -246,6 +246,34 @@ impl App {
         }
     }
 
+    /// Secrets saisis dans le formulaire pour les mots de passe à la demande (alignés sur
+    /// `ids`) : dans le trousseau s'il est ouvert, sinon ils seront demandés au premier envoi.
+    pub(crate) fn store_password_secrets(
+        &mut self,
+        ids: &[u64],
+        pending: Vec<Option<Zeroizing<String>>>,
+    ) -> Task<Message> {
+        let secrets: Vec<(u64, Zeroizing<String>)> = ids
+            .iter()
+            .zip(pending)
+            .filter_map(|(&id, secret)| secret.map(|s| (id, s)))
+            .collect();
+        if secrets.is_empty() {
+            return Task::none();
+        }
+        let VaultState::Unlocked(vault) = &mut self.vault else {
+            self.notice = Some((t!("passwords-vault-closed"), false));
+            return Task::none();
+        };
+        for (id, secret) in secrets {
+            if let Err(e) = vault.set_action(id, secret) {
+                self.notice = Some((crate::errors::vault(&e), true));
+                return Task::none();
+            }
+        }
+        self.request_vault_save()
+    }
+
     /// Oublie les secrets des actions qui n'existent plus (action, hôte ou dossier
     /// supprimés). Un coffre verrouillé garde les siens jusqu'à la prochaine fois.
     pub(crate) fn prune_action_secrets(&mut self) -> Task<Message> {

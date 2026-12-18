@@ -255,6 +255,23 @@ pub fn search_input<'a, M: Clone + 'a>(
 }
 
 /// Champ de formulaire ; `invalid` colore la bordure en rouge.
+/// Champ masqué (secret) sans identifiant de focus.
+pub fn masked_field<'a, M: Clone + 'a>(
+    t: &Theme,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> M + 'a,
+) -> Element<'a, M> {
+    styled_input(
+        t,
+        text_input(placeholder, value)
+            .on_input(on_input)
+            .secure(true),
+        false,
+    )
+    .into()
+}
+
 pub fn text_field<'a, M: Clone + 'a>(
     t: &Theme,
     placeholder: &str,

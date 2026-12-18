@@ -25,10 +25,18 @@ pub enum Filter {
     Hosts,
     Actions,
     Snippets,
+    /// Étape 25 : mots de passe de l'hôte de la session affichée.
+    Passwords,
 }
 
 impl Filter {
-    const ORDER: [Filter; 4] = [Self::All, Self::Hosts, Self::Actions, Self::Snippets];
+    const ORDER: [Filter; 5] = [
+        Self::All,
+        Self::Hosts,
+        Self::Actions,
+        Self::Snippets,
+        Self::Passwords,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -36,6 +44,7 @@ impl Filter {
             Self::Hosts => t!("page-hosts"),
             Self::Actions => t!("palette-filter-actions"),
             Self::Snippets => t!("page-snippets"),
+            Self::Passwords => t!("palette-filter-passwords"),
         }
     }
 
@@ -68,6 +77,8 @@ pub enum Action {
     Tab(TabId),
     Page(Page),
     Snippet(u64),
+    /// Taper le mot de passe `u64` dans la session affichée à l'ouverture.
+    Password(TabId, u64),
     NewHost,
     NewSnippet,
     NewTunnel,
@@ -102,12 +113,17 @@ pub struct PaletteState {
 impl App {
     /// Ouvre la palette (champ focalisé) ; la session affichée devient la cible des snippets.
     pub(crate) fn open_palette(&mut self) -> Task<Message> {
+        self.open_palette_with(Filter::All)
+    }
+
+    /// Ouvre la palette sur un filtre (« Mots de passe » pour Ctrl+Maj+P avec plusieurs choix).
+    pub(crate) fn open_palette_with(&mut self, filter: Filter) -> Task<Message> {
         let origin = self
             .active
             .filter(|id| matches!(self.kind_of(*id), Some(TabKind::Terminal)));
         self.palette = Some(PaletteState {
             query: String::new(),
-            filter: Filter::All,
+            filter,
             selected: 0,
             origin,
         });
@@ -278,6 +294,19 @@ impl App {
                 action: Action::Snippet(snippet.id),
             });
         }
+        // Mots de passe : seulement ceux de l'hôte de la session affichée (et connectée).
+        if let Some(tab) = target {
+            for password in self.tab_passwords(tab.id) {
+                items.push(Item {
+                    group: Filter::Passwords,
+                    title: t!("palette-type-password", name = password.name.as_str()),
+                    detail: tab.title.clone(),
+                    hint: format!("{}  ↵", t!("palette-run-in", title = tab.title.as_str())),
+                    status: None,
+                    action: Action::Password(tab.id, password.id),
+                });
+            }
+        }
         items
     }
 
@@ -388,6 +417,10 @@ impl App {
             Action::NewHost => self.update(Message::NewHost),
             Action::Import => self.update(Message::ImportSshConfig),
             Action::Lock => self.lock(),
+            Action::Password(tab, id) => {
+                self.set_active(Some(tab));
+                self.type_password(tab, id)
+            }
             Action::ToggleButtonBar => {
                 self.toggle_button_bar();
                 Task::none()

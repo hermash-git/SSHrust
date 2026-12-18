@@ -799,3 +799,44 @@ telnet-unencrypted = Telnet · unencrypted
 transport-ssh-only = “{ $name }” is not an SSH host: SFTP and tunnels need SSH.
 serial-pill = Serial · { $line }
 secret-telnet-cleartext = Telnet: this secret will cross the network IN CLEAR TEXT. It is neither remembered nor saved in the keychain; it will be asked again at each connection.
+# Server passwords on demand (step 25)
+form-section-passwords = Passwords
+form-passwords-hint = Passwords typed INSIDE the session when needed (sudo, su, enable…), never without an action from you: Ctrl+Shift+P, the header's "Password" button, the palette, or a click on the proposal when a prompt shows up. They are kept in the keychain.
+form-folder-passwords-hint = Passwords for the folder's hosts that have none.
+form-passwords-inherited =
+    { $count ->
+        [0] No password of its own.
+        [one] No password of its own: the folder's is offered ({ $count } password).
+       *[other] No password of its own: the folder's are offered ({ $count } passwords).
+    }
+form-passwords-telnet = Telnet: a password typed here crosses the network IN CLEAR TEXT. It is never taken from the keychain: it is asked at each use.
+passwords-error-too-many = { $max } passwords at most.
+passwords-error-name = Give the password a name (for example "sudo").
+passwords-secret-pending = will be saved in the keychain
+passwords-secret-stored = in the keychain
+passwords-secret-asked = asked at first use
+passwords-usual-prompts = usual prompts
+passwords-own-prompt = prompt "{ $prompt }"
+passwords-none = No password.
+passwords-name-placeholder = sudo
+passwords-prompt-placeholder = empty = usual prompts ([sudo] password for…, Password:)
+passwords-secret-placeholder = empty = asked at first use
+passwords-name = Name
+passwords-prompt = Prompt
+passwords-secret = Password
+passwords-enter = Press Enter after
+passwords-add = Add
+passwords-hint = The password is never shown nor written in clear text: it goes to the keychain (if it is locked, it will be asked at first use).
+passwords-vault-closed = Keychain locked: the passwords you entered were not saved; they will be asked at first use.
+passwords-type = Password
+passwords-bar = The server asks for a password.
+passwords-bar-type = Type "{ $name }" (Ctrl+Shift+P)
+passwords-bar-other = Other…
+passwords-bar-dismiss = Ignore
+palette-filter-passwords = Passwords
+palette-type-password = Type the password "{ $name }"
+secret-session-password-title = Password "{ $name }"
+secret-session-password = Password to type in the session
+keychain-kind-session-password = password "{ $name }"
+settings-password-prompts = Offer saved passwords
+settings-password-prompts-hint = When a password prompt shows up, a bar offers to type the host's one. Nothing is ever sent without a click.

@@ -84,6 +84,8 @@ pub struct Settings {
     pub highlight_presets: Vec<Preset>,
     /// Barre de boutons sous le terminal (masquable : Ctrl+Maj+B).
     pub show_button_bar: bool,
+    /// Proposer un mot de passe enregistré quand une invite apparaît (rien ne part sans geste).
+    pub password_prompts: bool,
     /// Journaliser toutes les sessions terminal (sinon : seulement les hôtes qui le demandent).
     pub log_all: bool,
     /// Dossier des journaux (absent = `Documents/SSHRUST/logs`).
@@ -113,6 +115,7 @@ impl Default for Settings {
             check_updates: true,
             last_update_check: 0,
             show_button_bar: true,
+            password_prompts: true,
             log_all: false,
             log_dir: None,
             log_name: crate::session_log::DEFAULT_TEMPLATE.into(),
@@ -225,6 +228,7 @@ mod tests {
             check_updates: false,
             last_update_check: 1_765_600_000,
             show_button_bar: false,
+            password_prompts: false,
             log_all: true,
             log_dir: Some(PathBuf::from("/tmp/journaux")),
             log_name: "{user}@{host}.log".into(),
@@ -266,6 +270,10 @@ mod tests {
         assert!(partial.highlight_presets.is_empty() && partial.highlights.is_empty());
         // Fichier d'avant l'étape 19 : barre de boutons affichée.
         assert!(partial.show_button_bar);
+        assert!(
+            partial.password_prompts,
+            "proposition active dans un ancien fichier"
+        );
         // Fichier d'avant l'étape 20 : aucun journal.
         assert!(!partial.log_all && partial.log_dir.is_none());
         assert_eq!(partial.log_max_mb, 50);

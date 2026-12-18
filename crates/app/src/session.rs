@@ -139,6 +139,9 @@ impl Connection {
 #[derive(Debug)]
 pub enum Command {
     Write(Vec<u8>),
+    /// Comme `Write`, pour un secret (mot de passe à la demande, secret d'action) : le
+    /// tampon est effacé une fois envoyé.
+    WriteSecret(Zeroizing<Vec<u8>>),
     Resize(u32, u32),
     /// Ferme proprement la connexion (onglet fermé).
     Close,
@@ -292,6 +295,7 @@ async fn run(
             },
             order = orders.recv() => match order {
                 Some(Command::Write(bytes)) => shell.write(&bytes).await?,
+                Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await?,
                 Some(Command::Resize(cols, rows)) => shell.resize(cols, rows).await?,
                 Some(Command::Close) | None => {
                     // Fermeture demandée : déconnexion SSH propre, PUIS accusé de réception
@@ -378,8 +382,9 @@ async fn run_telnet(
                 Err(e) => break lost(e),
             },
             order = orders.recv() => {
-                let bytes = match order {
+                let bytes = Zeroizing::new(match order {
                     Some(Command::Write(bytes)) => codec.send(&bytes),
+                    Some(Command::WriteSecret(bytes)) => codec.send(&bytes),
                     Some(Command::Resize(cols, rows)) => codec.resize(
                         u16::try_from(cols).unwrap_or(u16::MAX),
                         u16::try_from(rows).unwrap_or(u16::MAX),
@@ -392,7 +397,7 @@ async fn run_telnet(
                             .await;
                         return Ok(());
                     }
-                };
+                });
                 if !bytes.is_empty() && let Err(e) = writer.write_all(&bytes).await {
                     break lost(e);
                 }
@@ -443,6 +448,7 @@ async fn run_serial(
             },
             order = orders.recv() => match order {
                 Some(Command::Write(bytes)) => link.write(&bytes),
+                Some(Command::WriteSecret(bytes)) => link.write(&bytes),
                 Some(Command::Resize(..)) => {}
                 Some(Command::Close) | None => {
                     // Port rendu AVANT d'annoncer la fin : « Reconnecter » peut le rouvrir.

@@ -49,6 +49,7 @@ pub enum SettingsMsg {
     MasterConfirm(String),
     ChangeMaster,
     ButtonBar(bool),
+    PasswordPrompts(bool),
     LogAll(bool),
     LogTimestamps(bool),
     LogMaxMb(u32),
@@ -255,6 +256,10 @@ impl App {
                 if on != self.settings.show_button_bar {
                     self.toggle_button_bar();
                 }
+            }
+            SettingsMsg::PasswordPrompts(on) => {
+                self.settings.password_prompts = on;
+                self.save_settings();
             }
             SettingsMsg::Preset(preset, on) => {
                 self.settings.highlight_presets.retain(|p| *p != preset);
@@ -611,6 +616,18 @@ impl App {
             font,
             cursor,
             button_bar,
+            column![
+                self.label(t!("settings-password-prompts")),
+                row![
+                    ui::switch(t, self.settings.password_prompts, |on| Message::Settings(
+                        SettingsMsg::PasswordPrompts(on)
+                    )),
+                    ui::caption(t, t!("settings-password-prompts-hint")),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            ]
+            .spacing(t.spacing.x(1.0)),
         ]
         .spacing(t.spacing.x(3.0))
         .into()

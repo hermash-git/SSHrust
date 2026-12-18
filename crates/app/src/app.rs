@@ -44,6 +44,11 @@ pub enum SecretKind {
         tab: TabId,
         action: u64,
     },
+    /// Mot de passe à la demande (étape 25), tapé dans la session `tab` seulement.
+    SessionPassword {
+        tab: TabId,
+        password: u64,
+    },
 }
 
 pub struct SecretPrompt {
@@ -294,6 +299,17 @@ pub enum Message {
     LogonTick(Instant),
     /// Arrêter les actions à la connexion d'une session.
     StopLogon(TabId),
+    /// Étape 25 : taper le mot de passe à la demande `u64` dans la session (geste de
+    /// l'utilisateur : bouton, proposition, palette, Ctrl+Maj+P).
+    TypePassword(TabId, u64),
+    /// Écarter la proposition de mot de passe de la ligne en cours.
+    DismissPasswordPrompt(TabId),
+    /// Bouton « Mot de passe » de l'en-tête : comme Ctrl+Maj+P pour cette session.
+    PasswordButton(TabId),
+    /// « Autre… » : la palette sur les mots de passe de cette session.
+    ChoosePassword(TabId),
+    /// Ouvre le formulaire de l'hôte sur la section Mots de passe.
+    EditPasswords(u64),
     /// Mode capture : la scène `0` a été capturée (ou la fenêtre est introuvable).
     Captured(usize, Option<window::Screenshot>),
 }
@@ -1220,6 +1236,21 @@ impl App {
             Message::TabPressed(id) => self.tab_pressed(id),
             Message::TabDragMoved(at) => self.drag_moved(at),
             Message::TabDragEnd => self.drag_ended(),
+            Message::EditPasswords(host_id) => {
+                let task = self.update(Message::EditHost(host_id));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Passwords;
+                }
+                return task;
+            }
+            Message::PasswordButton(id) => {
+                self.set_active(Some(id));
+                return self.password_shortcut();
+            }
+            Message::ChoosePassword(id) => {
+                self.set_active(Some(id));
+                return self.open_palette_with(crate::palette::Filter::Passwords);
+            }
             Message::EditButtons(host_id) => {
                 let task = self.update(Message::EditHost(host_id));
                 if let Some(form) = &mut self.form {
@@ -1289,6 +1320,11 @@ impl App {
                     form.jump_choices = self.jump_choices(0);
                     form.snippet_choices = self.snippet_choices();
                     form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
                     self.form = Some(form);
                     self.refresh_form_inherited();
                 }
@@ -1302,6 +1338,11 @@ impl App {
                     form.jump_choices = self.jump_choices(id);
                     form.snippet_choices = self.snippet_choices();
                     form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
                     self.form = Some(form);
                     self.refresh_form_inherited();
                 }
@@ -1323,6 +1364,11 @@ impl App {
                     form.jump_choices = self.jump_choices(0);
                     form.snippet_choices = self.snippet_choices();
                     form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
                     self.form = Some(form);
                     self.refresh_form_inherited();
                 }
@@ -1390,6 +1436,15 @@ impl App {
                         save_to_vault,
                         reconnect_tab,
                     } = prompt;
+                    if let SecretKind::SessionPassword { tab, password } = kind {
+                        return self.password_submitted(
+                            tab,
+                            password,
+                            value,
+                            remember,
+                            save_to_vault,
+                        );
+                    }
                     if let SecretKind::Action { tab, action } = kind {
                         // Telnet : jamais mémorisé ni enregistré, même si demandé.
                         let telnet = self.tab_is_telnet(tab);
@@ -1446,6 +1501,12 @@ impl App {
             Message::StopLogon(id) => {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.stop_logon(&t!("logon-stopped"));
+                }
+            }
+            Message::TypePassword(tab, password) => return self.type_password(tab, password),
+            Message::DismissPasswordPrompt(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.dismiss_password_prompt();
                 }
             }
             Message::HostKeyProbed(host_id, result) => return self.on_host_key(host_id, result),
@@ -1523,16 +1584,30 @@ impl App {
                     return Task::none();
                 }
                 let name = host.name.clone();
+                // Telnet : jamais de secret dans le trousseau (étape 24).
+                let telnet = host.protocol == sshrust_core::Protocol::Telnet;
                 let id = store.upsert(*host);
                 match self.save_store() {
                     Ok(()) => {
-                        self.form = None;
+                        let ids = self
+                            .store
+                            .as_ref()
+                            .ok()
+                            .and_then(|s| s.raw(id))
+                            .map(|h| h.passwords.iter().map(|p| p.id).collect::<Vec<_>>());
+                        let pending = self.form.take().map(|f| f.password_secrets);
                         self.selected = Some(id);
                         self.info(t!("app-host-saved", name = name.as_str()));
                         // Règles propres à l'hôte peut-être changées : sessions ouvertes à jour.
                         self.refresh_highlights();
                         self.resize_tabs();
-                        return self.prune_action_secrets();
+                        let stored = match (ids, pending) {
+                            (Some(ids), Some(pending)) if !telnet => {
+                                self.store_password_secrets(&ids, pending)
+                            }
+                            _ => Task::none(),
+                        };
+                        return Task::batch([stored, self.prune_action_secrets()]);
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
@@ -1612,6 +1687,7 @@ impl App {
                 ..Default::default()
             });
         let label = crate::form::folder_label(&folder.path);
+        let path = folder.path.clone();
         store.set_folder(folder);
         if store.first_jump_error().is_some() {
             store.set_folder(before);
@@ -1622,12 +1698,22 @@ impl App {
         }
         match self.save_store() {
             Ok(()) => {
-                self.form = None;
+                let ids = self
+                    .store
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.folder(&path))
+                    .map(|f| f.passwords.iter().map(|p| p.id).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let pending = self.form.take().map(|f| f.password_secrets);
                 self.info(t!("app-folder-saved", name = label.as_str()));
                 // Surlignage, boutons, journal hérités : sessions ouvertes à jour.
                 self.refresh_highlights();
                 self.resize_tabs();
-                return self.prune_action_secrets();
+                let stored = pending.map_or_else(Task::none, |pending| {
+                    self.store_password_secrets(&ids, pending)
+                });
+                return Task::batch([stored, self.prune_action_secrets()]);
             }
             Err(e) => {
                 if let Some(form) = &mut self.form {
@@ -1757,6 +1843,10 @@ impl App {
         if ctrl_shift && is("b") {
             self.toggle_button_bar();
             return Task::none();
+        }
+        // Mot de passe à la demande (Ctrl+P seul reste au shell : historique).
+        if ctrl_shift && is("p") && self.current_page() == Page::Terminal && self.form.is_none() {
+            return self.password_shortcut();
         }
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
@@ -2128,6 +2218,9 @@ impl App {
         if let Some(bar) = self.search_bar(tab) {
             layers = layers.push(bar);
         }
+        if let Some(bar) = self.password_bar(tab) {
+            layers = layers.push(bar);
+        }
         if let Some(banner) = self.connection_banner(tab) {
             layers = layers.push(banner);
         }
@@ -2288,6 +2381,9 @@ impl App {
                 ));
         }
         let mut header = header.push(iced::widget::Space::new().width(Length::Fill));
+        if let Some(button) = self.password_header_button(tab) {
+            header = header.push(button);
+        }
         // SFTP : SSH seulement.
         if tab.connection.is_ssh() {
             header = header.push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
