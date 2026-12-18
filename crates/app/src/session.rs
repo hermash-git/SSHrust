@@ -3,6 +3,7 @@
 //! La tâche envoie d'abord `Ready(sender)` pour que l'interface puisse lui donner des ordres,
 //! puis alterne entre ces ordres et les événements du shell.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -147,6 +148,55 @@ pub enum Command {
     Close,
 }
 
+/// Taille d'un morceau d'envoi (étape 26).
+pub const WRITE_CHUNK: usize = 64 * 1024;
+
+/// Découpe un envoi en morceaux d'au plus `chunk` octets (+1), jamais entre `\r` et `\n` :
+/// Telnet code un `\r` seul autrement que `\r\n`.
+pub fn split_write(bytes: Vec<u8>, chunk: usize) -> Vec<Vec<u8>> {
+    if bytes.len() <= chunk {
+        return vec![bytes];
+    }
+    let mut parts = Vec::with_capacity(bytes.len() / chunk + 1);
+    let mut start = 0;
+    while start < bytes.len() {
+        let mut end = (start + chunk).min(bytes.len());
+        if end < bytes.len() && bytes[end - 1] == b'\r' && bytes[end] == b'\n' {
+            end += 1;
+        }
+        parts.push(bytes[start..end].to_vec());
+        start = end;
+    }
+    parts
+}
+
+/// Envois en attente, dans l'ordre (étape 26) : un gros collage part par morceaux, entre
+/// lesquels la session lit la sortie et traite redimensionnement et fermeture. Les frappes
+/// suivantes passent derrière le collage, jamais au milieu.
+#[derive(Default)]
+struct Outbox(VecDeque<Command>);
+
+impl Outbox {
+    fn push(&mut self, command: Command) {
+        match command {
+            Command::Write(bytes) => self.0.extend(
+                split_write(bytes, WRITE_CHUNK)
+                    .into_iter()
+                    .map(Command::Write),
+            ),
+            other => self.0.push_back(other),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Command> {
+        self.0.pop_front()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// Événements de la tâche de session vers l'interface.
 #[derive(Debug, Clone)]
 pub enum SessionEvent {
@@ -276,9 +326,18 @@ async fn run(
         .await;
     let log = start_log(id, connection, output).await;
 
+    let mut outbox = Outbox::default();
     loop {
         tokio::select! {
-            event = shell.next_event() => match event {
+            // Un morceau d'envoi par tour : la sortie et les ordres passent entre deux.
+            _ = std::future::ready(()), if !outbox.is_empty() => match outbox.pop() {
+                Some(Command::Write(bytes)) => shell.write(&bytes).await?,
+                Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await?,
+                _ => {}
+            },
+            // Étape 26 : une sortie emporte ce qui est déjà arrivé (moins de messages vers
+            // l'interface pendant un flot, sans attente ajoutée).
+            event = shell.next_batch(sshrust_core::OUTPUT_BATCH) => match event {
                 Some(ShellEvent::Output(bytes)) => {
                     if let Some(log) = &log {
                         log.write(&bytes);
@@ -294,8 +353,7 @@ async fn run(
                 None => break,
             },
             order = orders.recv() => match order {
-                Some(Command::Write(bytes)) => shell.write(&bytes).await?,
-                Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await?,
+                Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => outbox.push(write),
                 Some(Command::Resize(cols, rows)) => shell.resize(cols, rows).await?,
                 Some(Command::Close) | None => {
                     // Fermeture demandée : déconnexion SSH propre, PUIS accusé de réception
@@ -359,9 +417,21 @@ async fn run_telnet(
     let log = start_log(id, connection, output).await;
 
     let lost = |e: std::io::Error| CloseReason::ConnectionLost(LostReason::Network(e.to_string()));
-    let mut buffer = vec![0u8; 16 * 1024];
+    // Une lecture prend tout ce qui attend dans le tampon du système (regroupement, étape 26).
+    let mut buffer = vec![0u8; sshrust_core::OUTPUT_BATCH];
+    let mut outbox = Outbox::default();
     let reason = loop {
         tokio::select! {
+            _ = std::future::ready(()), if !outbox.is_empty() => {
+                let bytes = Zeroizing::new(match outbox.pop() {
+                    Some(Command::Write(bytes)) => codec.send(&bytes),
+                    Some(Command::WriteSecret(bytes)) => codec.send(&bytes),
+                    _ => Vec::new(),
+                });
+                if !bytes.is_empty() && let Err(e) = writer.write_all(&bytes).await {
+                    break lost(e);
+                }
+            }
             read = reader.read(&mut buffer) => match read {
                 // Fin normale : le serveur ferme après `exit` (ou un échec de connexion).
                 Ok(0) => break CloseReason::Exited,
@@ -383,8 +453,10 @@ async fn run_telnet(
             },
             order = orders.recv() => {
                 let bytes = Zeroizing::new(match order {
-                    Some(Command::Write(bytes)) => codec.send(&bytes),
-                    Some(Command::WriteSecret(bytes)) => codec.send(&bytes),
+                    Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => {
+                        outbox.push(write);
+                        Vec::new()
+                    }
                     Some(Command::Resize(cols, rows)) => codec.resize(
                         u16::try_from(cols).unwrap_or(u16::MAX),
                         u16::try_from(rows).unwrap_or(u16::MAX),
@@ -434,11 +506,26 @@ async fn run_serial(
     let reason = loop {
         tokio::select! {
             event = link.next() => match event {
-                Some(SerialEvent::Data(bytes)) => {
+                Some(SerialEvent::Data(mut bytes)) => {
+                    // Regroupement (étape 26) : ce qui est déjà arrivé part avec.
+                    let mut lost = None;
+                    while bytes.len() < sshrust_core::OUTPUT_BATCH {
+                        match link.try_next() {
+                            Some(SerialEvent::Data(more)) => bytes.extend_from_slice(&more),
+                            Some(SerialEvent::Lost(why)) => {
+                                lost = Some(why);
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
                     if let Some(log) = &log {
                         log.write(&bytes);
                     }
                     let _ = output.send((id, SessionEvent::Output(bytes))).await;
+                    if let Some(why) = lost {
+                        break CloseReason::ConnectionLost(LostReason::Device(why));
+                    }
                 }
                 // Câble débranché, adaptateur retiré…
                 Some(SerialEvent::Lost(why)) => {
@@ -479,6 +566,40 @@ async fn close_log(log: Option<crate::session_log::SessionLog>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_big_write_is_split_in_order_but_never_between_cr_and_lf() {
+        assert_eq!(split_write(b"abc".to_vec(), 4), vec![b"abc".to_vec()]);
+        assert_eq!(
+            split_write(b"abcdefghij".to_vec(), 4),
+            vec![b"abcd".to_vec(), b"efgh".to_vec(), b"ij".to_vec()]
+        );
+        // Coupure prévue entre « \r » et « \n » : le « \n » reste avec son « \r ».
+        assert_eq!(
+            split_write(b"abc\r\ndef".to_vec(), 4),
+            vec![b"abc\r\n".to_vec(), b"def".to_vec()]
+        );
+        let big: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+        let parts = split_write(big.clone(), WRITE_CHUNK);
+        assert!(parts.iter().all(|p| p.len() <= WRITE_CHUNK + 1));
+        assert_eq!(parts.concat(), big);
+    }
+
+    #[test]
+    fn typing_waits_behind_a_paste_in_order() {
+        let mut outbox = Outbox::default();
+        outbox.push(Command::Write(vec![b'x'; WRITE_CHUNK * 3]));
+        outbox.push(Command::Write(b"tape".to_vec()));
+        let mut sent = Vec::new();
+        while let Some(command) = outbox.pop() {
+            let Command::Write(bytes) = command else {
+                panic!("seuls les envois passent par la file");
+            };
+            sent.push(bytes);
+        }
+        assert_eq!(sent.len(), 4, "3 morceaux de collage, puis la frappe");
+        assert_eq!(sent[3], b"tape");
+    }
 
     #[test]
     fn secret_slot_is_emptied_when_read() {
