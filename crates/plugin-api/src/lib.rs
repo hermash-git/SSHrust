@@ -1,0 +1,363 @@
+//! Protocole des plugins SSHRUST, version 0.1 (INSTABLE : peut changer jusqu'à la 1.0).
+//!
+//! Un plugin est un module WebAssembly SANS aucun import : il ne peut rien faire seul. C'est
+//! une machine à messages : SSHRUST lui envoie un [`Event`], il répond par une [`Response`]
+//! (la page à afficher, décrite par une [`View`], et des [`Request`] que SSHRUST vérifie
+//! contre les permissions accordées puis exécute lui-même). Les messages sont en JSON.
+//!
+//! # Exports attendus du module
+//!
+//! | Export | Signature | Rôle |
+//! |---|---|---|
+//! | `memory` | mémoire | mémoire linéaire du plugin |
+//! | `sshrust_api` | `() -> i32` | version du protocole : [`API_NUMBER`] |
+//! | `sshrust_alloc` | `(len: i32) -> i32` | réserve `len` octets, renvoie leur adresse |
+//! | `sshrust_handle` | `(ptr: i32, len: i32) -> i64` | traite l'événement JSON écrit à `ptr` |
+//!
+//! `sshrust_handle` devient propriétaire du tampon de l'événement (il le libère). Il renvoie
+//! l'adresse de la réponse JSON dans les 32 bits de poids fort et sa longueur dans ceux de
+//! poids faible ; ce tampon reste valable jusqu'à l'appel suivant.
+
+use serde::{Deserialize, Serialize};
+
+/// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.1"`).
+pub const API: &str = "0.1";
+/// Version du protocole renvoyée par l'export `sshrust_api`.
+pub const API_NUMBER: i32 = 1;
+
+/// Permission qu'un plugin demande dans son manifeste et que l'utilisateur accorde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum Permission {
+    /// Lire la liste des hôtes (sans aucun secret).
+    #[serde(rename = "hosts.read")]
+    HostsRead,
+    /// Garder de petites données propres au plugin (1 Mio au plus).
+    #[serde(rename = "storage")]
+    Storage,
+}
+
+impl Permission {
+    pub const ALL: [Permission; 2] = [Self::HostsRead, Self::Storage];
+
+    /// Nom écrit dans le manifeste.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HostsRead => "hosts.read",
+            Self::Storage => "storage",
+        }
+    }
+}
+
+/// Message de SSHRUST vers le plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    /// Premier message : version du protocole, langue de l'interface (`fr`, `en`) et
+    /// permissions accordées.
+    Init {
+        api: String,
+        lang: String,
+        granted: Vec<Permission>,
+    },
+    /// Une section du plugin est affichée (identifiant donné dans le manifeste).
+    Open { section: String },
+    /// Geste de l'utilisateur dans la page du plugin.
+    Ui(UiEvent),
+    /// Réponse à [`Request::Hosts`].
+    Hosts { hosts: Vec<HostInfo> },
+    /// Réponse à [`Request::StorageGet`].
+    Stored { key: String, value: Option<String> },
+    /// Une demande a été refusée (permission absente, limite dépassée).
+    Refused { request: String, reason: String },
+}
+
+/// Geste dans la page : `id` est celui donné à l'élément dans la [`View`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UiEvent {
+    Click {
+        id: String,
+    },
+    Input {
+        id: String,
+        value: String,
+    },
+    Submit {
+        id: String,
+    },
+    Toggle {
+        id: String,
+        value: bool,
+    },
+    Select {
+        id: String,
+        value: String,
+    },
+    /// Ligne choisie dans un tableau (`row` = identifiant de la ligne).
+    Row {
+        id: String,
+        row: String,
+    },
+}
+
+/// Hôte tel qu'un plugin le voit : jamais de secret, ni méthode d'authentification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostInfo {
+    pub id: u64,
+    pub name: String,
+    pub address: String,
+    pub port: u16,
+    pub user: String,
+    pub folder: Option<String>,
+    /// `ssh`, `telnet` ou `serial`.
+    pub protocol: String,
+}
+
+/// Réponse du plugin à un événement.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Response {
+    /// Nouvelle page ; absente = la page affichée ne change pas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<View>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests: Vec<Request>,
+}
+
+/// Demande à SSHRUST, exécutée seulement si la permission est accordée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Request {
+    /// Liste des hôtes ([`Permission::HostsRead`]) : réponse [`Event::Hosts`].
+    Hosts,
+    /// Lire une valeur ([`Permission::Storage`]) : réponse [`Event::Stored`].
+    StorageGet { key: String },
+    /// Écrire (ou effacer avec `None`) une valeur ([`Permission::Storage`]).
+    StorageSet { key: String, value: Option<String> },
+}
+
+impl Request {
+    /// Permission nécessaire.
+    pub fn permission(&self) -> Permission {
+        match self {
+            Self::Hosts => Permission::HostsRead,
+            Self::StorageGet { .. } | Self::StorageSet { .. } => Permission::Storage,
+        }
+    }
+
+    /// Nom court (messages de refus).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Hosts => "hosts",
+            Self::StorageGet { .. } => "storage_get",
+            Self::StorageSet { .. } => "storage_set",
+        }
+    }
+}
+
+/// Style d'un texte, pris dans le thème de SSHRUST (le plugin ne choisit aucune couleur).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextStyle {
+    Title,
+    #[default]
+    Body,
+    Muted,
+    Mono,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Style d'un bouton.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonStyle {
+    Primary,
+    #[default]
+    Secondary,
+    Danger,
+}
+
+/// État d'une pastille.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Neutral,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Ligne d'un tableau.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableRow {
+    pub id: String,
+    pub cells: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Page d'un plugin, dessinée par SSHRUST. Pas de champ secret en 0.1 : une page de plugin
+/// ne peut pas imiter une invite de mot de passe de SSHRUST.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum View {
+    Column {
+        children: Vec<View>,
+    },
+    Row {
+        children: Vec<View>,
+    },
+    Card {
+        children: Vec<View>,
+    },
+    Text {
+        text: String,
+        #[serde(default)]
+        style: TextStyle,
+    },
+    Button {
+        id: String,
+        label: String,
+        #[serde(default)]
+        style: ButtonStyle,
+        #[serde(default = "yes")]
+        enabled: bool,
+    },
+    Input {
+        id: String,
+        value: String,
+        #[serde(default)]
+        placeholder: String,
+    },
+    Toggle {
+        id: String,
+        label: String,
+        value: bool,
+    },
+    Select {
+        id: String,
+        options: Vec<String>,
+        #[serde(default)]
+        selected: Option<String>,
+    },
+    Table {
+        id: String,
+        columns: Vec<String>,
+        rows: Vec<TableRow>,
+    },
+    /// Lignes en police mono, défilées vers le bas (journal).
+    Log {
+        lines: Vec<String>,
+    },
+    Badge {
+        text: String,
+        #[serde(default)]
+        tone: Tone,
+    },
+    Divider,
+    Space,
+}
+
+impl View {
+    /// Nombre d'éléments et profondeur (limites vérifiées par SSHRUST).
+    pub fn size(&self) -> (usize, usize) {
+        match self {
+            Self::Column { children } | Self::Row { children } | Self::Card { children } => {
+                children.iter().fold((1, 1), |(count, depth), child| {
+                    let (c, d) = child.size();
+                    (count + c, depth.max(d + 1))
+                })
+            }
+            Self::Table { rows, .. } => (1 + rows.len(), 1),
+            Self::Log { lines } => (1 + lines.len(), 1),
+            _ => (1, 1),
+        }
+    }
+
+    /// Plus long texte porté par la page (limite par texte).
+    pub fn longest_text(&self) -> usize {
+        let many =
+            |texts: &mut dyn Iterator<Item = &String>| texts.map(String::len).max().unwrap_or(0);
+        match self {
+            Self::Column { children } | Self::Row { children } | Self::Card { children } => {
+                children.iter().map(View::longest_text).max().unwrap_or(0)
+            }
+            Self::Text { text, .. } | Self::Badge { text, .. } => text.len(),
+            Self::Button { id, label, .. } | Self::Toggle { id, label, .. } => {
+                id.len().max(label.len())
+            }
+            Self::Input {
+                id,
+                value,
+                placeholder,
+            } => id.len().max(value.len()).max(placeholder.len()),
+            Self::Select { id, options, .. } => id.len().max(many(&mut options.iter())),
+            Self::Table { id, columns, rows } => id.len().max(many(&mut columns.iter())).max(many(
+                &mut rows
+                    .iter()
+                    .flat_map(|r| std::iter::once(&r.id).chain(&r.cells)),
+            )),
+            Self::Log { lines } => many(&mut lines.iter()),
+            Self::Divider | Self::Space => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_are_plain_json() {
+        let event = Event::Ui(UiEvent::Click { id: "plus".into() });
+        assert_eq!(
+            serde_json::to_string(&event).unwrap(),
+            r#"{"type":"ui","kind":"click","id":"plus"}"#
+        );
+        let response: Response = serde_json::from_str(
+            r#"{"view":{"type":"column","children":[{"type":"text","text":"Bonjour"},
+                {"type":"button","id":"plus","label":"+1"}]},
+                "requests":[{"type":"storage_set","key":"n","value":"1"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(response.requests[0].permission(), Permission::Storage);
+        assert_eq!(response.view.unwrap().size(), (3, 2));
+        assert_eq!(
+            serde_json::from_str::<Response>("{}").unwrap(),
+            Response::default()
+        );
+    }
+
+    #[test]
+    fn permissions_have_their_manifest_names() {
+        for permission in Permission::ALL {
+            let json = serde_json::to_string(&permission).unwrap();
+            assert_eq!(json, format!("\"{}\"", permission.name()));
+        }
+        assert!(serde_json::from_str::<Permission>("\"secrets.read\"").is_err());
+    }
+
+    #[test]
+    fn size_counts_nested_elements() {
+        let deep = (0..10).fold(View::Space, |inner, _| View::Column {
+            children: vec![inner],
+        });
+        assert_eq!(deep.size(), (11, 11));
+        let table = View::Table {
+            id: "t".into(),
+            columns: vec!["Nom".into()],
+            rows: (0..50)
+                .map(|i| TableRow {
+                    id: i.to_string(),
+                    cells: vec!["x".repeat(i)],
+                })
+                .collect(),
+        };
+        assert_eq!(table.size(), (51, 1));
+        assert_eq!(table.longest_text(), 49);
+    }
+}

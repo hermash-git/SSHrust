@@ -1,0 +1,25 @@
+//! Moteur des plugins SSHRUST (étape 27a), sans aucune dépendance à l'interface.
+//!
+//! - [`manifest`] : `plugin.toml` lu et vérifié (noms réservés, sections, permissions).
+//! - [`runtime`] : module WebAssembly sans import, exécuté par `wasmi` avec des limites de
+//!   mémoire et de calcul.
+//! - [`approvals`] : accords de l'utilisateur, liés à l'empreinte du `.wasm`.
+//! - [`storage`] : petites données propres à chaque plugin (permission `storage`).
+//! - [`discovery`] : plugins installés dans `<données>/sshrust/plugins/<id>/`.
+//! - [`worker`] : un fil par plugin, qui vérifie et exécute ses demandes.
+
+pub mod approvals;
+pub mod discovery;
+mod files;
+pub mod manifest;
+pub mod runtime;
+pub mod storage;
+pub mod worker;
+
+pub use approvals::{Approval, Approvals, Status};
+pub use discovery::{FindError, Found, scan};
+pub use manifest::{Manifest, ManifestError};
+pub use runtime::{LoadError, Plugin, RunError};
+pub use sshrust_plugin_api as api;
+pub use storage::{Storage, StorageError};
+pub use worker::{Output, SharedHosts, Start, Stop, Worker};

@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/vault", "crates/terminal", "crates/app"]
+members = [
+    "crates/core",
+    "crates/vault",
+    "crates/terminal",
+    "crates/app",
+    "crates/plugin-api",
+    "crates/plugin",
+]
 
 [workspace.package]
 version = "0.3.0"
@@ -12,6 +19,7 @@ publish = false
 [workspace.dependencies]
 sshrust-core = { path = "crates/core" }
 sshrust-terminal = { path = "crates/terminal" }
+sshrust-plugin-api = { path = "crates/plugin-api" }
 iced = { version = "=0.14.0", features = ["advanced", "canvas", "tokio"] }
 # `kex-sntrup` : échange hybride sntrup761x25519 (post-quantique), absent des features par
 # défaut ; ML-KEM (`kex-mlkem`) y est déjà.
@@ -50,7 +58,34 @@ serde = { version = "1.0", features = ["derive"] }
 toml = "1.2"
 zeroize = "1.9"
 tokio = "1.48"
+# Étape 27a : moteur des plugins. wasmi = interpréteur WebAssembly (MIT OR Apache-2.0),
+# léger à compiler sur le Pi, avec compteur de calcul ; sans `wat`, `simd` ni `memory64`.
+wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }
+# Empreinte du `.wasm` accordé (déjà dans l’arbre via russh).
+sha2 = "0.11"
+# Tests des plugins : modules écrits en texte WebAssembly.
+wat = "1"
 crossterm = "0.29"
+
+# Les plugins tournent dans l’interpréteur wasmi : en débogage, une boucle sans fin n’était
+# arrêtée qu’après 250 s (3,5 s optimisé mais avec les contrôles de débogage) au lieu de
+# 0,77 s sur le Pi. Optimisé et sans contrôles même en débogage : même vitesse partout.
+[profile.dev.package.wasmi]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmi_core]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
