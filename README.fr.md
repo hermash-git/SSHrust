@@ -5,7 +5,7 @@
 Client SSH desktop **100 % Rust**, inspiré de Termius : simple, moderne, thème sombre ou clair.
 Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. Pas de webview, pas de JavaScript, pas de libssh2.
 
-> Statut : **v0.2.1** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9) et v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) terminées. Depuis la v0.2.1, l’interface existe en **français et en anglais** (Réglages › Apparence › Langue). Prévu pour la v0.3 : surlignage de mots-clés, barre de boutons, journal de session, volets côte à côte, dossiers imbriqués, actions à la connexion, port série et Telnet. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
+> Statut : **v0.3.0** publiée (https://github.com/hermash-git/SSHrust/releases). v1 (étapes 0 à 9), v0.2 (étapes 10 à 16 : terminal avancé, tunnels, rebonds / ProxyJump, snippets et palette de commandes, sélection limitée au texte, SFTP multiple avec dossiers, mises à jour signées) et v0.3 (étapes 17 à 25 : interface en français et en anglais, surlignage de mots-clés, barre de boutons, journaux de session, volets côte à côte, dossiers imbriqués et réglages hérités, actions à la connexion, Telnet et port série, mots de passe de serveur à la demande, échange de clés post-quantique) terminées. Sécurité détaillée dans [docs/securite.md](docs/securite.md), écrans dans [docs/ecrans.md](docs/ecrans.md).
 
 ![Accueil](docs/captures/01-accueil.png)
 
@@ -20,19 +20,42 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 | ![Verrouillage](docs/captures/07-verrouillage.png) | ![Trousseau](docs/captures/11-trousseau.png) |
 | **Thème clair** | |
 | ![Accueil clair](docs/captures/09-accueil-clair.png) | |
-| **Tunnels** | |
-| ![Tunnels](docs/captures/12-tunnels.png) | |
+| **Tunnels** | **Surlignage de mots-clés** |
+| ![Tunnels](docs/captures/12-tunnels.png) | ![Surlignage de mots-clés](docs/captures/16-surlignage.png) |
+| **Réglages du surlignage** | **Barre de boutons** |
+| ![Réglages du surlignage](docs/captures/17-reglages-surlignage.png) | ![Barre de boutons](docs/captures/18-barre-boutons.png) |
+| **Journaux de session** | **Volets côte à côte** |
+| ![Journaux de session](docs/captures/19-reglages-journaux.png) | ![Volets côte à côte](docs/captures/20-volets.png) |
+| **Dossiers imbriqués** | **Réglages d’un dossier** |
+| ![Dossiers imbriqués](docs/captures/21-dossiers.png) | ![Réglages d’un dossier](docs/captures/22-reglages-dossier.png) |
+| **Actions à la connexion** | **Telnet (non chiffré)** |
+| ![Actions à la connexion](docs/captures/23-actions.png) | ![Session Telnet](docs/captures/24-telnet.png) |
+| **Formulaire d’hôte Telnet** | **Console série** |
+| ![Formulaire d’hôte Telnet](docs/captures/25-formulaire-telnet.png) | ![Session série](docs/captures/26-serie.png) |
+| **Formulaire d’hôte série** | **Mots de passe de serveur (formulaire d’hôte)** |
+| ![Formulaire d’hôte série](docs/captures/27-formulaire-serie.png) | ![Section Mots de passe du formulaire d’hôte](docs/captures/28-mots-de-passe.png) |
+| **Proposition de mot de passe sur une invite sudo** | |
+| ![Barre de proposition de mot de passe](docs/captures/29-proposition-mot-de-passe.png) | |
 
 ## Fonctionnalités
 
-- **Hôtes** : cartes groupées avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Hôtes** : cartes rangées dans des dossiers imbriqués (`Client/Site`) avec étiquettes colorées (prod, dev…), recherche instantanée, filtre « En ligne », menu contextuel (se connecter, SFTP, modifier, dupliquer, supprimer), import de `~/.ssh/config` (bandeau quand de nouveaux hôtes y sont détectés).
+- **Dossiers et réglages hérités** : un dossier donne à ses hôtes et sous-dossiers un utilisateur, une méthode d’authentification, un rebond, une couleur, des boutons, du surlignage et un journal par défaut ; une valeur fixée sur l’hôte l’emporte. Une couleur par hôte ou dossier marque sa carte et son onglet (la production en rouge, par exemple).
 - **Terminal** : onglets multiples, barre d'état (algorithmes négociés, taille), vim / htop / tmux avec la souris (Maj+clic pour sélectionner localement), couleurs 256 et vraies couleurs, historique à la molette, recherche dans l'historique (Ctrl+Maj+F, surlignage, compteur), liens cliquables (Ctrl+clic, seulement `http(s)://` et `mailto:`), sélection à la souris (double clic : mot, triple : ligne), copier-coller sûr (*bracketed paste* nettoyé).
+- **Surlignage de mots-clés** : préréglages réseau, désactivés par défaut (états up / down, erreurs, avertissements, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème), pour toutes les sessions ou pour un hôte. Seul l'affichage change, jamais les octets reçus.
 - **Authentification** : mot de passe, clé privée (avec passphrase), agent SSH (`SSH_AUTH_SOCK` ; sous Windows aussi le service « OpenSSH Authentication Agent » et Pageant).
-- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique.
+- **Sécurité** : clé du serveur vérifiée à chaque connexion (confirmation la première fois, **blocage** si elle change, avec empreintes enregistrée et reçue côte à côte, `~/.ssh/known_hosts` lu sans jamais être modifié) ; trousseau chiffré facultatif (age) derrière un mot de passe maître ; verrouillage automatique. Échange de clés post-quantique en tête (hybride ML-KEM `mlkem768x25519-sha256`, puis `sntrup761x25519-sha512`) contre « enregistrer maintenant, déchiffrer plus tard », affiché dans la barre d’état avec un repère « Post-quantique ».
 - **Fiabilité** : coupure détectée en ~45 s (keepalive), bandeau « Reconnecter », reconnexion automatique (3 essais) quand aucun mot de passe n'est à redemander.
 - **Tunnels** : redirections locales (-L) et distantes (-R) enregistrées par hôte, interrupteur marche / arrêt, état, débit et connexions en direct, aperçu du trajet ; écoute sur 127.0.0.1 par défaut (0.0.0.0 seulement sur choix explicite, signalé en rouge) ; une connexion SSH dédiée par hôte, ouverte avec les mêmes vérifications (clé d'hôte, trousseau).
 - **Rebonds (ProxyJump)** : un hôte peut passer par un ou plusieurs rebonds (champ « Rebond » du formulaire, import de `ProxyJump` depuis `~/.ssh/config`) ; la clé de chaque saut est vérifiée comme en direct (confirmation, blocage si elle change), chaque saut a son propre secret ; terminal, SFTP et tunnels passent par les rebonds.
 - **Snippets et palette** : commandes enregistrées envoyées dans une ou plusieurs sessions (confirmation avant un envoi multiple) ; palette de commandes (Ctrl+Maj+K partout, Ctrl+K hors terminal) pour ouvrir hôtes, onglets, pages, snippets et actions au clavier, avec recherche approximative.
+- **Actions à la connexion** : par hôte ou par dossier, attendre un texte affiché par le serveur (mot ou regex) puis envoyer une commande ou un secret du trousseau, dans l’ordre (`terminal length 0`, `enable`…) ; jamais de secret dans `hosts.toml` ; un texte jamais vu à temps arrête la chaîne avec un message clair.
+- **Telnet** pour les équipements sans SSH : pastille rouge « Telnet · non chiffré » impossible à masquer, négociation minimale (taille de fenêtre, type de terminal), aucun secret enregistré, ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique.
+- **Port série** (adaptateurs USB, `COM`, câbles console) : port choisi parmi ceux détectés ou tapé, débit, bits de données, parité, bits d’arrêt et contrôle de flux ; pastille neutre « Série · 9600 8N1 », accès exclusif au port, ni SFTP, ni tunnels, ni reconnexion automatique.
+- **Mots de passe de serveur à la demande** : mots de passe `sudo`, `su`, `enable`… gardés dans le trousseau par hôte ou par dossier et tapés dans la session avec Ctrl+Maj+P, le bouton de l’en-tête, la palette, ou un clic quand une invite de mot de passe apparaît ; jamais envoyés sans geste ni vers une autre session.
+- **Barre de boutons** : des snippets en boutons sous le terminal, une barre différente par hôte ; un clic envoie la commande dans la session affichée (Ctrl+Maj+B masque la barre).
+- **Journaux de session** (désactivés par défaut) : sortie du terminal enregistrée en texte brut, sans séquences ANSI, pour toutes les sessions ou pour les hôtes choisis ; horodatage optionnel, modèle de nom, rotation par taille (rien n’est jamais supprimé), fichiers lisibles par toi seul (`0600`). Les applications plein écran (vim, htop) ne sont pas journalisées.
+- **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X pour fermer un volet ; la session reste ouverte dans son onglet). Chaque session prend la taille de son volet ; séparateurs à déplacer, clic sur un onglet ou onglet glissé sur un volet. **Saisie partagée** (Ctrl+Maj+I) : ce qui est tapé part dans tous les volets, avec un bandeau rouge et des cadres rouges impossibles à masquer tant qu’elle est active ; toujours désactivée au lancement.
 - **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
 - **Réglages** : langue de l’interface (français, anglais, ou celle du système), thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.

@@ -8,6 +8,7 @@ use sshrust_vault::check_master;
 use sshrust_vault::secrecy::SecretString;
 
 use crate::app::{App, Message, Page};
+use crate::highlights::{self, Preset, RuleDraft, RuleEdit};
 use crate::i18n::{self, Lang};
 use crate::locking::VaultState;
 use crate::settings::{
@@ -22,6 +23,8 @@ pub enum Section {
     #[default]
     Appearance,
     Terminal,
+    Highlighting,
+    Logging,
     Security,
     Updates,
 }
@@ -45,6 +48,18 @@ pub enum SettingsMsg {
     MasterNew(String),
     MasterConfirm(String),
     ChangeMaster,
+    ButtonBar(bool),
+    PasswordPrompts(bool),
+    LogAll(bool),
+    LogTimestamps(bool),
+    LogMaxMb(u32),
+    LogName(String),
+    LogBrowse,
+    LogBrowsed(Option<std::path::PathBuf>),
+    /// Retour au dossier par défaut.
+    LogDefaultDir,
+    Preset(Preset, bool),
+    Rule(RuleEdit),
 }
 
 /// État de l'écran (champs du changement de mot de passe maître effacés à la fermeture).
@@ -57,10 +72,12 @@ pub struct SettingsPage {
     pub master_new: Zeroizing<String>,
     pub master_confirm: Zeroizing<String>,
     pub master_message: Option<(String, bool)>,
+    /// Règle de surlignage en cours de saisie.
+    pub rule_draft: RuleDraft,
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
-fn shortcuts() -> [(String, String); 6] {
+fn shortcuts() -> [(String, String); 11] {
     let shift = t!("key-shift");
     [
         (t!("shortcut-new-tab"), format!("Ctrl {shift} T")),
@@ -69,6 +86,11 @@ fn shortcuts() -> [(String, String); 6] {
         (t!("shortcut-copy"), format!("Ctrl {shift} C")),
         (t!("shortcut-paste"), format!("Ctrl {shift} V")),
         (t!("shortcut-lock"), format!("Ctrl {shift} L")),
+        (t!("shortcut-button-bar"), format!("Ctrl {shift} B")),
+        (t!("shortcut-split-right"), format!("Ctrl {shift} D")),
+        (t!("shortcut-split-down"), format!("Ctrl {shift} E")),
+        (t!("shortcut-close-pane"), format!("Ctrl {shift} X")),
+        (t!("shortcut-broadcast"), format!("Ctrl {shift} I")),
     ]
 }
 
@@ -189,6 +211,73 @@ impl App {
                 }
             }
             SettingsMsg::ChangeMaster => return self.change_master(),
+            SettingsMsg::LogAll(on) => {
+                self.settings.log_all = on;
+                self.save_settings();
+            }
+            SettingsMsg::LogTimestamps(on) => {
+                self.settings.log_timestamps = on;
+                self.save_settings();
+            }
+            SettingsMsg::LogMaxMb(mb) => {
+                self.settings.log_max_mb = mb;
+                self.save_settings();
+            }
+            SettingsMsg::LogName(name) => {
+                // Champ vide gardé pendant la saisie ; le modèle par défaut s'applique alors.
+                self.settings.log_name = name;
+                self.save_settings();
+            }
+            SettingsMsg::LogBrowse => {
+                let start = self.log_dir();
+                let title = t!("settings-log-choose");
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(title)
+                            .set_directory(start)
+                            .pick_folder()
+                            .await
+                            .map(|dir| dir.path().to_owned())
+                    },
+                    |dir| Message::Settings(SettingsMsg::LogBrowsed(dir)),
+                );
+            }
+            SettingsMsg::LogBrowsed(Some(dir)) => {
+                self.settings.log_dir = Some(dir);
+                self.save_settings();
+            }
+            SettingsMsg::LogBrowsed(None) => {}
+            SettingsMsg::LogDefaultDir => {
+                self.settings.log_dir = None;
+                self.save_settings();
+            }
+            SettingsMsg::ButtonBar(on) => {
+                if on != self.settings.show_button_bar {
+                    self.toggle_button_bar();
+                }
+            }
+            SettingsMsg::PasswordPrompts(on) => {
+                self.settings.password_prompts = on;
+                self.save_settings();
+            }
+            SettingsMsg::Preset(preset, on) => {
+                self.settings.highlight_presets.retain(|p| *p != preset);
+                if on {
+                    self.settings.highlight_presets.push(preset);
+                }
+                self.refresh_highlights();
+                self.save_settings();
+            }
+            SettingsMsg::Rule(edit) => {
+                let Some(page) = &mut self.settings_page else {
+                    return Task::none();
+                };
+                if page.rule_draft.apply(edit, &mut self.settings.highlights) {
+                    self.refresh_highlights();
+                    self.save_settings();
+                }
+            }
         }
         Task::none()
     }
@@ -243,6 +332,8 @@ impl App {
         let sections = column![
             item(t!("settings-section-appearance"), Section::Appearance),
             item(t!("settings-section-terminal"), Section::Terminal),
+            item(t!("settings-section-highlighting"), Section::Highlighting),
+            item(t!("settings-section-logging"), Section::Logging),
             item(t!("settings-section-security"), Section::Security),
             item(t!("settings-section-updates"), Section::Updates),
         ]
@@ -252,6 +343,8 @@ impl App {
         let content: Element<'_, Message> = match page.section {
             Section::Appearance => self.appearance_section(),
             Section::Terminal => self.terminal_section(page),
+            Section::Highlighting => self.highlighting_section(page),
+            Section::Logging => self.logging_section(),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
         };
@@ -503,6 +596,18 @@ impl App {
             ui::caption(t, t!("settings-cursor-hint")),
         ]
         .spacing(t.spacing.x(1.0));
+        let button_bar = column![
+            self.label(t!("settings-button-bar")),
+            row![
+                ui::switch(t, self.settings.show_button_bar, |on| Message::Settings(
+                    SettingsMsg::ButtonBar(on)
+                )),
+                ui::caption(t, t!("settings-button-bar-hint", shift = t!("key-shift"))),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
         column![
             self.heading(
                 t!("settings-section-terminal"),
@@ -510,6 +615,19 @@ impl App {
             ),
             font,
             cursor,
+            button_bar,
+            column![
+                self.label(t!("settings-password-prompts")),
+                row![
+                    ui::switch(t, self.settings.password_prompts, |on| Message::Settings(
+                        SettingsMsg::PasswordPrompts(on)
+                    )),
+                    ui::caption(t, t!("settings-password-prompts-hint")),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            ]
+            .spacing(t.spacing.x(1.0)),
         ]
         .spacing(t.spacing.x(3.0))
         .into()
@@ -613,6 +731,59 @@ impl App {
             .into()
     }
 
+    /// Surlignage : préréglages réseau (interrupteurs, exemple dans la couleur du préréglage
+    /// sur le fond du terminal), puis règles globales.
+    fn highlighting_section<'a>(&'a self, page: &'a SettingsPage) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let palette = t.terminal_palette();
+        let terminal_bg = palette.background;
+        let terminal_bg = Color::from_rgb8(terminal_bg.r, terminal_bg.g, terminal_bg.b);
+        let mut presets = column![].spacing(t.spacing.x(1.0));
+        for preset in Preset::ALL {
+            let on = self.settings.highlight_presets.contains(&preset);
+            let color = palette.ansi[preset.color().ansi_index()];
+            let sample = container(
+                text(preset.sample())
+                    .font(fonts::MONO)
+                    .size(t.text.sm)
+                    .color(Color::from_rgb8(color.r, color.g, color.b)),
+            )
+            .padding([t.spacing.x(0.25), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(terminal_bg, None));
+            presets = presets.push(
+                row![
+                    ui::switch(t, on, move |on| Message::Settings(SettingsMsg::Preset(
+                        preset, on
+                    ))),
+                    text(preset.label())
+                        .size(t.text.md)
+                        .color(c.text)
+                        .width(200),
+                    sample,
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            );
+        }
+        column![
+            self.heading(t!("settings-hl-presets"), t!("settings-hl-presets-hint")),
+            presets,
+            Space::new().height(t.spacing.x(1.0)),
+            self.heading(t!("settings-hl-rules"), t!("settings-hl-rules-hint")),
+            highlights::editor(
+                t,
+                &self.settings.highlights,
+                &page.rule_draft,
+                "settings-hl-pattern",
+                |edit| Message::Settings(SettingsMsg::Rule(edit)),
+            ),
+        ]
+        .spacing(t.spacing.x(1.5))
+        .max_width(720)
+        .into()
+    }
+
     fn security_section<'a>(&'a self, page: &'a SettingsPage) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
@@ -679,6 +850,114 @@ impl App {
             master,
         ]
         .spacing(t.spacing.x(1.5))
+        .into()
+    }
+}
+
+impl App {
+    /// Dossier des journaux (réglé, ou celui par défaut).
+    pub(crate) fn log_dir(&self) -> std::path::PathBuf {
+        self.settings.log_dir.clone().unwrap_or_else(|| {
+            let home = self
+                .paths
+                .as_ref()
+                .map(|p| p.home.clone())
+                .unwrap_or_default();
+            crate::session_log::default_dir(&home)
+        })
+    }
+
+    /// Réglages › Journaux : activation globale, dossier, nom, horodatage, rotation.
+    fn logging_section(&self) -> Element<'_, Message> {
+        use crate::session_log::{SIZE_CHOICES_MB, VARIABLES, file_name};
+        let t = &self.theme;
+        let c = t.colors;
+        let s = &self.settings;
+        let switch_row = |on: bool, label: String, msg: fn(bool) -> SettingsMsg| {
+            row![
+                ui::switch(t, on, move |on| Message::Settings(msg(on))),
+                text(label).size(t.text.base).color(c.text),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center)
+        };
+        let folder = column![
+            self.label(t!("settings-log-folder")),
+            row![
+                container(
+                    text(self.log_dir().display().to_string())
+                        .font(fonts::MONO)
+                        .size(t.text.md)
+                        .color(c.text),
+                )
+                .padding([t.spacing.x(1.0), t.spacing.x(1.5)])
+                .width(Length::Fill)
+                .style(move |_| ui::surface(c.background, Some(c.border))),
+                ui::secondary_button(
+                    t,
+                    t!("settings-log-choose"),
+                    Some(Message::Settings(SettingsMsg::LogBrowse))
+                ),
+                ui::ghost_button(
+                    t,
+                    t!("settings-log-default"),
+                    s.log_dir
+                        .is_some()
+                        .then_some(Message::Settings(SettingsMsg::LogDefaultDir)),
+                ),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let example = file_name(&s.log_name, "web-01", "deploy", &jiff::ZonedDateTime::now());
+        let name = column![
+            self.label(t!("settings-log-name")),
+            ui::text_field(
+                t,
+                crate::session_log::DEFAULT_TEMPLATE,
+                &s.log_name,
+                false,
+                |v| { Message::Settings(SettingsMsg::LogName(v)) }
+            ),
+            ui::caption(
+                t,
+                t!(
+                    "settings-log-name-hint",
+                    variables = VARIABLES.join(" "),
+                    example = example
+                )
+            ),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let sizes: Vec<(u32, String)> = SIZE_CHOICES_MB
+            .iter()
+            .map(|&mb| (mb, t!("settings-log-size", size = mb)))
+            .collect();
+        let size = column![
+            self.label(t!("settings-log-rotation")),
+            container(ui::segmented(t, &sizes, s.log_max_mb, |mb| {
+                Message::Settings(SettingsMsg::LogMaxMb(mb))
+            }))
+            .width(360),
+            ui::caption(t, t!("settings-log-rotation-hint")),
+        ]
+        .spacing(t.spacing.x(1.0));
+        column![
+            self.heading(t!("settings-section-logging"), t!("settings-log-hint")),
+            ui::warning_box(t, t!("log-warning")),
+            switch_row(s.log_all, t!("settings-log-all"), SettingsMsg::LogAll),
+            ui::caption(t, t!("settings-log-per-host")),
+            folder,
+            name,
+            switch_row(
+                s.log_timestamps,
+                t!("settings-log-timestamps"),
+                SettingsMsg::LogTimestamps
+            ),
+            size,
+        ]
+        .spacing(t.spacing.x(2.5))
         .into()
     }
 }

@@ -1,0 +1,11 @@
+GigabitEthernet0/1 is up, line protocol is up (connected)
+  Hardware is Gigabit Ethernet, address is aabb.cc00.0110 (bia aabb.cc00.0110)
+  Internet address is 192.168.1.1/24
+  MTU 1500 bytes, BW 1000000 Kbit/sec, DLY 10 usec,
+  Full-duplex, 1000Mb/s, media type is 10/100/1000BaseTX
+  Last input 00:00:09, output 00:00:01, output hang never
+     0 input errors, 12 CRC, 0 frame, 0 overrun, 0 ignored
+     3 output errors, 0 collisions, 1 interface resets
+Gi0/2 is administratively down, line protocol is down (disabled)
+  Hardware is Gigabit Ethernet, address is aabb.cc00.0120 (bia aabb.cc00.0120)
+Port-channel1 is up, line protocol is up (connected)

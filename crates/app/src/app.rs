@@ -9,7 +9,7 @@ use iced::widget::canvas::Canvas;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Size, Subscription, Task, clipboard, time, window};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, HostStore, PublicKey, Zeroizing};
+use sshrust_core::{Host, HostAuth, HostStore, Protocol, PublicKey, Zeroizing};
 use sshrust_terminal::{CellMetrics, TerminalEvent, TerminalView};
 
 use crate::chain::{Chain, Step};
@@ -39,6 +39,16 @@ const SEARCH_INPUT: &str = "terminal-search";
 pub enum SecretKind {
     Password,
     Passphrase,
+    /// Secret d'une action à la connexion, pour la session `tab` seulement.
+    Action {
+        tab: TabId,
+        action: u64,
+    },
+    /// Mot de passe à la demande (étape 25), tapé dans la session `tab` seulement.
+    SessionPassword {
+        tab: TabId,
+        password: u64,
+    },
 }
 
 pub struct SecretPrompt {
@@ -132,11 +142,11 @@ pub struct App {
     /// Page affichée (barre latérale). Terminal / SFTP : l'onglet actif de ce type, ou un
     /// état vide s'il n'y en a aucun.
     pub(crate) page: Page,
-    window: Size,
+    pub(crate) window: Size,
     pub(crate) tabs: Vec<Tab>,
     pub(crate) sftp_tabs: Vec<SftpTab>,
     /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
-    opening: HashMap<u64, TabKind>,
+    pub(crate) opening: HashMap<u64, TabKind>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
     pub(crate) next_id: TabId,
@@ -161,6 +171,8 @@ pub struct App {
     pub(crate) update: crate::update_view::UpdateState,
     /// Secrets mémorisés « pour cette session » (en mémoire seulement, effacés à la sortie).
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
+    /// Secrets d'actions « mémorisés pour cette session », par identifiant d'action.
+    pub(crate) remembered_actions: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
     pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
@@ -184,9 +196,11 @@ pub struct App {
     /// Palette de commandes ouverte (Ctrl+K / Ctrl+Maj+K).
     pub(crate) palette: Option<crate::palette::PaletteState>,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
-    tunnel_opening: HashSet<u64>,
+    pub(crate) tunnel_opening: HashSet<u64>,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
     pub(crate) chain: Option<Chain>,
+    /// Page Terminal divisée en volets (`None` = une seule session affichée).
+    pub(crate) panes: Option<crate::panes::Panes>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,6 +233,25 @@ pub enum Message {
     /// Clic hors de la palette.
     ClosePalette,
     Tick,
+    /// Nouvelle image pendant un flot de sortie : écrans en retard recopiés.
+    Frame,
+    /// Barre de boutons : snippet envoyé à cette session (celle affichée).
+    ButtonPressed(TabId, u64),
+    /// Afficher ou masquer la barre de boutons (Ctrl+Maj+B).
+    ToggleButtonBar,
+    /// Ouvrir le formulaire de l'hôte sur la section Boutons.
+    EditButtons(u64),
+    // Volets (étape 21)
+    SplitPane(iced::widget::pane_grid::Axis),
+    ClosePane,
+    PaneFocus(iced::widget::pane_grid::Pane),
+    PaneResized(iced::widget::pane_grid::ResizeEvent),
+    /// Saisie envoyée à tous les volets (Ctrl+Maj+I).
+    ToggleBroadcast,
+    /// Bouton enfoncé sur un onglet (début possible d'un glisser vers un volet).
+    TabPressed(TabId),
+    TabDragMoved(iced::Point),
+    TabDragEnd,
     // Accueil
     Search(String),
     SelectHost(u64),
@@ -227,6 +260,8 @@ pub enum Message {
     CloseMenu,
     NewHost,
     EditHost(u64),
+    /// Réglages hérités d'un dossier (chemin normalisé).
+    EditFolder(String),
     DuplicateHost(u64),
     AskDelete(u64),
     ConfirmDelete,
@@ -260,6 +295,21 @@ pub enum Message {
     Sftp(TabId, SftpMsg),
     ConfirmOverwrite,
     RetryTick(Instant),
+    /// Délais des actions à la connexion.
+    LogonTick(Instant),
+    /// Arrêter les actions à la connexion d'une session.
+    StopLogon(TabId),
+    /// Étape 25 : taper le mot de passe à la demande `u64` dans la session (geste de
+    /// l'utilisateur : bouton, proposition, palette, Ctrl+Maj+P).
+    TypePassword(TabId, u64),
+    /// Écarter la proposition de mot de passe de la ligne en cours.
+    DismissPasswordPrompt(TabId),
+    /// Bouton « Mot de passe » de l'en-tête : comme Ctrl+Maj+P pour cette session.
+    PasswordButton(TabId),
+    /// « Autre… » : la palette sur les mots de passe de cette session.
+    ChoosePassword(TabId),
+    /// Ouvre le formulaire de l'hôte sur la section Mots de passe.
+    EditPasswords(u64),
     /// Mode capture : la scène `0` a été capturée (ou la fenêtre est introuvable).
     Captured(usize, Option<window::Screenshot>),
 }
@@ -324,6 +374,7 @@ impl App {
             notice: None,
             update: Default::default(),
             remembered: HashMap::new(),
+            remembered_actions: HashMap::new(),
             probing: HashSet::new(),
             vault,
             lock_screen,
@@ -342,6 +393,7 @@ impl App {
             palette: None,
             tunnel_opening: HashSet::new(),
             chain: None,
+            panes: None,
         }
     }
 
@@ -375,7 +427,7 @@ impl App {
         self.connect(host_id)
     }
 
-    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+    pub(crate) fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.id == id)
     }
 
@@ -398,6 +450,13 @@ impl App {
             Some(TabKind::Sftp) => Page::Sftp,
             None => Page::Hosts,
         };
+        // Volets : la session va dans le volet actif (ou son volet devient actif).
+        if self.page == Page::Terminal
+            && let (Some(id), Some(panes)) = (active, self.panes.as_mut())
+        {
+            panes.show(id);
+            self.resize_tabs();
+        }
     }
 
     /// Page affichée par une entrée de la barre latérale.
@@ -420,9 +479,13 @@ impl App {
             Page::Terminal => self.tabs.last().map(|t| t.id),
             Page::Sftp => self.sftp_tabs.last().map(|t| t.id),
         };
-        // L'onglet déjà affiché reste affiché ; sinon le dernier ouvert de ce type.
+        // L'onglet déjà affiché reste affiché ; sinon le dernier ouvert de ce type (volets :
+        // la session du volet actif).
         if self.page != page {
-            self.active = last;
+            self.active = match (&self.panes, page) {
+                (Some(panes), Page::Terminal) => panes.focused_tab(),
+                _ => last,
+            };
         }
         self.page = page;
         Task::none()
@@ -433,12 +496,104 @@ impl App {
             .and_then(|id| self.tabs.iter().find(|t| t.id == id))
     }
 
-    fn grid(&self) -> (usize, usize) {
-        terminal_grid(self.window, &self.theme, &self.metrics)
+    /// Grille d'une session de cet hôte : la barre de boutons, quand elle est affichée,
+    /// prend de la hauteur au terminal ; une session affichée dans un volet prend la taille
+    /// de ce volet.
+    fn grid_for(&self, tab: Option<TabId>, host_id: u64) -> (usize, usize) {
+        let bar = self.bar_shown(host_id);
+        let page = page_area(self.window, &self.theme);
+        match (tab, &self.panes) {
+            (Some(tab), Some(panes)) => match panes.session_area(page, tab) {
+                Some(area) => session_grid(area, &self.theme, &self.metrics, bar),
+                None => session_grid(page, &self.theme, &self.metrics, bar),
+            },
+            _ => session_grid(page, &self.theme, &self.metrics, bar),
+        }
+    }
+
+    /// Snippets de la barre de cet hôte (vide si la barre est masquée).
+    fn bar_snippets(&self, host_id: u64) -> Vec<&sshrust_core::Snippet> {
+        match (&self.store, self.host(host_id)) {
+            (Ok(store), Some(host)) if self.settings.show_button_bar => {
+                crate::buttons::bar_snippets(store, &host.buttons)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn bar_shown(&self, host_id: u64) -> bool {
+        !self.bar_snippets(host_id).is_empty()
+    }
+
+    /// Snippets proposés dans la section Boutons du formulaire d'hôte.
+    fn snippet_choices(&self) -> Vec<crate::buttons::SnippetChoice> {
+        self.store
+            .as_ref()
+            .map(crate::buttons::choices)
+            .unwrap_or_default()
+    }
+
+    /// Clic sur un bouton : la commande part dans CETTE session seulement, et seulement si
+    /// le snippet fait bien partie de la barre affichée pour son hôte.
+    fn press_button(&mut self, id: TabId, snippet: u64) {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(snippet) = self
+            .bar_snippets(tab.connection.host_id)
+            .into_iter()
+            .find(|s| s.id == snippet)
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(tab) = self.tab_mut(id)
+            && tab.is_connected()
+        {
+            tab.send_snippet(&snippet.command, snippet.run);
+        }
+    }
+
+    /// Affiche ou masque la barre de boutons partout (réglage enregistré).
+    pub(crate) fn toggle_button_bar(&mut self) {
+        self.settings.show_button_bar = !self.settings.show_button_bar;
+        self.resize_tabs();
+        self.save_settings();
+    }
+
+    /// Chaque session reprend la taille de sa grille (fenêtre, police, barre de boutons) ;
+    /// une taille changée part au serveur.
+    pub(crate) fn resize_tabs(&mut self) {
+        let grids: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| self.grid_for(Some(tab.id), tab.connection.host_id))
+            .collect();
+        for (tab, grid) in self.tabs.iter_mut().zip(grids) {
+            tab.resize(grid);
+        }
     }
 
     pub(crate) fn host(&self, id: u64) -> Option<&Host> {
         self.store.as_ref().ok()?.get(id)
+    }
+
+    /// Règles de surlignage d'une session de cet hôte (hôte, puis globales, puis préréglages).
+    fn highlights_for(&self, host_id: u64) -> Vec<sshrust_terminal::Highlight> {
+        let host_rules = self.host(host_id).map_or(&[][..], |h| &h.highlights[..]);
+        crate::highlights::engine_rules(host_rules, &self.settings, &self.theme.terminal_palette())
+    }
+
+    /// Réapplique le surlignage à tous les terminaux (règles, préréglages ou thème changés).
+    pub(crate) fn refresh_highlights(&mut self) {
+        let rules: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| self.highlights_for(tab.connection.host_id))
+            .collect();
+        for (tab, rules) in self.tabs.iter_mut().zip(rules) {
+            tab.set_highlights(&rules);
+        }
     }
 
     /// Vrai si une session connectée existe pour cet hôte (pastille verte).
@@ -470,6 +625,17 @@ impl App {
     pub(crate) fn connect(&mut self, host_id: u64) -> Task<Message> {
         if self.host(host_id).is_none() || self.probing.contains(&host_id) {
             return Task::none();
+        }
+        // Telnet et série : ni clé d'hôte, ni secret, ni rebond ; ni SFTP ni tunnels (SSH
+        // seulement).
+        if let Some(host) = self.host(host_id).filter(|h| !h.protocol.is_ssh()).cloned() {
+            let tunnels = self.tunnel_opening.remove(&host_id);
+            if tunnels || self.opening.get(&host_id) == Some(&TabKind::Sftp) {
+                self.opening.remove(&host_id);
+                self.error(t!("transport-ssh-only", name = host.name.as_str()));
+                return Task::none();
+            }
+            return self.open_tab(&host, None);
         }
         // Un parcours par rebonds en cours garde la main : un nouveau départ effacerait ses
         // étapes et une clé lue en retard ouvrirait une session vers le rebond lui-même.
@@ -621,15 +787,12 @@ impl App {
 
     /// L'ancienne empreinte (`hosts.toml`) est désormais dans `known_hosts` : on l'efface.
     fn clear_legacy_fingerprint(&mut self, host_id: u64) {
-        let updated = self.host(host_id).cloned().map(|mut host| {
-            host.fingerprint = None;
-            host
-        });
-        if let (Some(host), Ok(store)) = (updated, &mut self.store) {
-            store.upsert(host);
-            if let Err(e) = self.save_store() {
-                self.error(e);
-            }
+        // Sur l'hôte enregistré : une copie résolue figerait les valeurs héritées.
+        if let Ok(store) = &mut self.store
+            && store.update(host_id, |host| host.fingerprint = None)
+            && let Err(e) = self.save_store()
+        {
+            self.error(e);
         }
     }
 
@@ -640,7 +803,8 @@ impl App {
         };
         self.notice = None;
         let kind = match &host.auth {
-            HostAuth::Password => Some(SecretKind::Password),
+            // `Inherit` n'existe que dans l'hôte enregistré : résolu, il vaut le mot de passe.
+            HostAuth::Password | HostAuth::Inherit => Some(SecretKind::Password),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
                 Ok(true) => Some(SecretKind::Passphrase),
                 Ok(false) => None,
@@ -679,7 +843,12 @@ impl App {
     /// Fin du parcours d'un hôte (clé reconnue, secret obtenu) : saut suivant d'un rebond,
     /// ou ouverture de l'onglet (ou de la connexion des tunnels).
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
-        let (connection, secret) = match self.chain_step(host, secret) {
+        let step = if !host.protocol.is_ssh() {
+            Step::Open(direct_connection(host), SecretSlot::default())
+        } else {
+            self.chain_step(host, secret)
+        };
+        let (connection, secret) = match step {
             Step::Next(task) => return task,
             Step::Open(connection, secret) => (connection, secret),
             Step::Blocked(message) => {
@@ -709,16 +878,26 @@ impl App {
             self.set_active(Some(id));
             return Task::none();
         }
+        let rules = self.highlights_for(host.id);
+        let mut connection = connection;
+        connection.log = crate::session_log::spec(
+            &self.settings,
+            host,
+            &paths.home,
+            &jiff::ZonedDateTime::now(),
+        )
+        .map(Box::new);
         self.tabs.push(Tab::new(
             id,
             host.name.clone(),
             connection,
             secret,
-            self.grid(),
+            self.grid_for(Some(id), host.id),
             self.theme.terminal_palette(),
         ));
         if let Some(tab) = self.tabs.last_mut() {
             tab.set_cursor(self.settings.cursor.shape());
+            tab.set_highlights(&rules);
         }
         self.set_active(Some(id));
         Task::none()
@@ -756,6 +935,31 @@ impl App {
                 });
             }
         }
+        if let Some(panes) = self.panes.as_mut()
+            && let Some(pane) = panes.pane_of(id)
+        {
+            // Volet libéré : il reprend la dernière session ouverte qui n'est affichée nulle part.
+            panes.forget(id);
+            let shown = panes.displayed();
+            let next = self
+                .tabs
+                .iter()
+                .map(|t| t.id)
+                .filter(|t| *t != id && !shown.contains(t))
+                .last();
+            if let Some(next) = next {
+                panes.put(pane, next);
+            }
+            if self.active == Some(id) {
+                self.active = panes.focused_tab();
+            }
+            self.tabs.retain(|t| t.id != id);
+            if self.tabs.is_empty() {
+                self.panes = None;
+            }
+            self.resize_tabs();
+            return;
+        }
         if self.active == Some(id) {
             self.active = neighbour_after_close(&ids, id);
         }
@@ -771,7 +975,7 @@ impl App {
                 .or_else(|| self.remembered.get(&host_id).cloned())
         };
         match &host.auth {
-            HostAuth::Password => stored().map(Some),
+            HostAuth::Password | HostAuth::Inherit => stored().map(Some),
             HostAuth::Key { path } => match sshrust_core::key_needs_passphrase(path) {
                 Ok(false) => Some(None),
                 Ok(true) => stored().map(Some),
@@ -798,6 +1002,15 @@ impl App {
         else {
             return Task::none();
         };
+        // Telnet et série : aucun secret de connexion, relance directe.
+        if let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == id && !t.connection.is_ssh())
+        {
+            tab.restart(SecretSlot::default(), false);
+            return Task::none();
+        }
         if let Some(secret) = self.secret_without_prompt(host_id) {
             self.restart_tab(id, secret);
             return Task::none();
@@ -897,14 +1110,27 @@ impl App {
         let host_id = tab.connection.host_id;
         let auto = tab.wants_auto_reconnect(&event);
         let can_auto = auto && self.secret_without_prompt(host_id).is_some();
+        // Actions à la connexion : celles de l'hôte (ou de son dossier), à chaque session
+        // ouverte, reconnexion comprise.
+        let actions = ready
+            .then(|| self.host(host_id).map(|h| h.actions.clone()))
+            .flatten()
+            .unwrap_or_default();
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
         tab.on_session(event);
+        if ready {
+            tab.start_logon(actions);
+        }
+        let secret_request = tab.take_secret_request();
         if can_auto {
             tab.schedule_retry(Instant::now());
         } else if auto {
             tab.retry = None;
+        }
+        if let Some(action) = secret_request {
+            self.action_secret(id, host_id, action);
         }
         if ready {
             if let Ok(store) = &mut self.store {
@@ -972,14 +1198,12 @@ impl App {
                 if let Some(tab) = self.tab_mut(id) {
                     tab.paste(&text);
                 }
+                self.broadcast_paste(id, &text);
             }
             Message::Paste(_, None) => {}
             Message::Resized(size) => {
                 self.window = size;
-                let grid = self.grid();
-                for tab in &mut self.tabs {
-                    tab.resize(grid);
-                }
+                self.resize_tabs();
             }
             Message::ShowHome => self.set_active(None),
             Message::ShowPage(page) => return self.show_page(page),
@@ -997,6 +1221,43 @@ impl App {
             Message::Close(id) => self.close(id),
             // Seul effet : redessiner (durée de session dans la barre de statut).
             Message::Tick => {}
+            Message::Frame => {
+                for tab in &mut self.tabs {
+                    tab.refresh_if_stale();
+                }
+            }
+            Message::ButtonPressed(id, snippet) => self.press_button(id, snippet),
+            Message::ToggleButtonBar => self.toggle_button_bar(),
+            Message::SplitPane(axis) => self.split_pane(axis),
+            Message::ClosePane => self.close_pane(),
+            Message::PaneFocus(pane) => self.focus_pane(pane),
+            Message::PaneResized(event) => self.resize_pane(event),
+            Message::ToggleBroadcast => self.toggle_broadcast(),
+            Message::TabPressed(id) => self.tab_pressed(id),
+            Message::TabDragMoved(at) => self.drag_moved(at),
+            Message::TabDragEnd => self.drag_ended(),
+            Message::EditPasswords(host_id) => {
+                let task = self.update(Message::EditHost(host_id));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Passwords;
+                }
+                return task;
+            }
+            Message::PasswordButton(id) => {
+                self.set_active(Some(id));
+                return self.password_shortcut();
+            }
+            Message::ChoosePassword(id) => {
+                self.set_active(Some(id));
+                return self.open_palette_with(crate::palette::Filter::Passwords);
+            }
+            Message::EditButtons(host_id) => {
+                let task = self.update(Message::EditHost(host_id));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Buttons;
+                }
+                return task;
+            }
             Message::Search(value) => self.search = value,
             Message::SelectHost(id) => {
                 self.selected = Some(id);
@@ -1057,15 +1318,59 @@ impl App {
                         paths.known_hosts(),
                     );
                     form.jump_choices = self.jump_choices(0);
+                    form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
                     self.form = Some(form);
+                    self.refresh_form_inherited();
                 }
                 self.menu = None;
             }
             Message::EditHost(id) => {
-                if let (Some(host), Some(paths)) = (self.host(id), &self.paths) {
+                // Valeurs PROPRES de l'hôte : les champs hérités restent vides.
+                let raw = self.store.as_ref().ok().and_then(|s| s.raw(id));
+                if let (Some(host), Some(paths)) = (raw, &self.paths) {
                     let mut form = HostForm::edit(host, paths.home.clone(), paths.known_hosts());
                     form.jump_choices = self.jump_choices(id);
+                    form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
                     self.form = Some(form);
+                    self.refresh_form_inherited();
+                }
+                self.menu = None;
+            }
+            Message::EditFolder(path) => {
+                let folder = self
+                    .store
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.folder(&path).cloned())
+                    .unwrap_or(sshrust_core::Folder {
+                        path,
+                        ..Default::default()
+                    });
+                if let Some(paths) = &self.paths {
+                    let mut form =
+                        HostForm::folder(&folder, paths.home.clone(), paths.known_hosts());
+                    form.jump_choices = self.jump_choices(0);
+                    form.snippet_choices = self.snippet_choices();
+                    form.log_all = self.settings.log_all;
+                    form.stored_secrets = self
+                        .vault
+                        .vault()
+                        .map(|v| v.action_ids().into_iter().collect())
+                        .unwrap_or_default();
+                    self.form = Some(form);
+                    self.refresh_form_inherited();
                 }
                 self.menu = None;
             }
@@ -1093,7 +1398,8 @@ impl App {
                             Ok(()) => self.info(format!("« {} » supprimé.", host.name)),
                             Err(e) => self.error(e),
                         }
-                        return self.forget_secret(id);
+                        let pruned = self.prune_action_secrets();
+                        return Task::batch([self.forget_secret(id), pruned]);
                     }
                 }
             }
@@ -1124,12 +1430,38 @@ impl App {
                 if let Some(Modal::Secret(prompt)) = self.modal.take() {
                     let SecretPrompt {
                         host_id,
+                        kind,
                         value,
                         remember,
                         save_to_vault,
                         reconnect_tab,
-                        ..
                     } = prompt;
+                    if let SecretKind::SessionPassword { tab, password } = kind {
+                        return self.password_submitted(
+                            tab,
+                            password,
+                            value,
+                            remember,
+                            save_to_vault,
+                        );
+                    }
+                    if let SecretKind::Action { tab, action } = kind {
+                        // Telnet : jamais mémorisé ni enregistré, même si demandé.
+                        let telnet = self.tab_is_telnet(tab);
+                        let (remember, save_to_vault) =
+                            (remember && !telnet, save_to_vault && !telnet);
+                        if remember {
+                            self.remembered_actions.insert(action, value.clone());
+                        }
+                        if let Some(tab) = self.tab_mut(tab) {
+                            tab.logon_secret(&value);
+                        }
+                        return if save_to_vault {
+                            self.store_action_secret(action, value)
+                        } else {
+                            Task::none()
+                        };
+                    }
                     if remember {
                         self.remembered.insert(host_id, value.clone());
                     }
@@ -1150,7 +1482,33 @@ impl App {
                     return saved;
                 }
             }
-            Message::CancelModal => self.modal = None,
+            Message::CancelModal => {
+                if let Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::Action { tab, .. },
+                    ..
+                })) = self.modal.take()
+                    && let Some(tab) = self.tab_mut(tab)
+                {
+                    let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+                    tab.stop_logon(&t!("logon-no-secret", index = index));
+                }
+            }
+            Message::LogonTick(now) => {
+                for tab in &mut self.tabs {
+                    tab.logon_tick(now);
+                }
+            }
+            Message::StopLogon(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.stop_logon(&t!("logon-stopped"));
+                }
+            }
+            Message::TypePassword(tab, password) => return self.type_password(tab, password),
+            Message::DismissPasswordPrompt(id) => {
+                if let Some(tab) = self.tab_mut(id) {
+                    tab.dismiss_password_prompt();
+                }
+            }
             Message::HostKeyProbed(host_id, result) => return self.on_host_key(host_id, result),
             Message::ReplaceConfirm(value) => {
                 if let Some(Modal::HostKeyChanged { confirm, .. }) = &mut self.modal {
@@ -1203,10 +1561,14 @@ impl App {
         let Some(form) = &mut self.form else {
             return Task::none();
         };
-        match form.update(message) {
+        let action = form.update(message);
+        // Dossier peut-être changé : indications « hérité : … » à jour.
+        self.refresh_form_inherited();
+        match action {
             FormAction::None => {}
             FormAction::Run(task) => return task.map(Message::Form),
             FormAction::Cancel => self.form = None,
+            FormAction::SaveFolder(folder) => return self.save_folder(*folder),
             FormAction::Save(host) => {
                 let Ok(store) = &mut self.store else {
                     return Task::none();
@@ -1222,18 +1584,140 @@ impl App {
                     return Task::none();
                 }
                 let name = host.name.clone();
+                // Telnet : jamais de secret dans le trousseau (étape 24).
+                let telnet = host.protocol == sshrust_core::Protocol::Telnet;
                 let id = store.upsert(*host);
                 match self.save_store() {
                     Ok(()) => {
-                        self.form = None;
+                        let ids = self
+                            .store
+                            .as_ref()
+                            .ok()
+                            .and_then(|s| s.raw(id))
+                            .map(|h| h.passwords.iter().map(|p| p.id).collect::<Vec<_>>());
+                        let pending = self.form.take().map(|f| f.password_secrets);
                         self.selected = Some(id);
                         self.info(t!("app-host-saved", name = name.as_str()));
+                        // Règles propres à l'hôte peut-être changées : sessions ouvertes à jour.
+                        self.refresh_highlights();
+                        self.resize_tabs();
+                        let stored = match (ids, pending) {
+                            (Some(ids), Some(pending)) if !telnet => {
+                                self.store_password_secrets(&ids, pending)
+                            }
+                            _ => Task::none(),
+                        };
+                        return Task::batch([stored, self.prune_action_secrets()]);
                     }
                     Err(e) => {
                         if let Some(form) = &mut self.form {
                             form.save_error = Some(e);
                         }
                     }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    /// Le texte d'une action à secret est apparu : secret mémorisé ou du trousseau, sinon
+    /// invite masquée. Une autre invite déjà ouverte arrête la chaîne (pas de file d'invites).
+    fn action_secret(&mut self, tab_id: TabId, host_id: u64, action: u64) {
+        // Telnet : le secret part en clair sur le réseau ; il est demandé à CHAQUE fois,
+        // jamais pris dans le trousseau ni mémorisé (décision de l'étape 24).
+        let telnet = self.tab_is_telnet(tab_id);
+        let known = self
+            .remembered_actions
+            .get(&action)
+            .cloned()
+            .or_else(|| self.vault.vault().and_then(|v| v.action(action)))
+            .filter(|_| !telnet);
+        let busy = self.modal.is_some() || self.lock_screen.is_some();
+        let Some(tab) = self.tab_mut(tab_id) else {
+            return;
+        };
+        if let Some(secret) = known {
+            tab.logon_secret(&secret);
+            return;
+        }
+        if busy {
+            let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+            tab.stop_logon(&t!("logon-no-secret", index = index));
+            return;
+        }
+        self.modal = Some(Modal::Secret(SecretPrompt {
+            host_id,
+            kind: SecretKind::Action {
+                tab: tab_id,
+                action,
+            },
+            value: Zeroizing::new(String::new()),
+            remember: false,
+            save_to_vault: self.vault.vault().is_some() && !telnet,
+            reconnect_tab: None,
+        }));
+    }
+
+    /// Vrai si l'onglet `id` est une session Telnet (non chiffrée).
+    pub(crate) fn tab_is_telnet(&self, id: TabId) -> bool {
+        self.tabs
+            .iter()
+            .any(|t| t.id == id && t.connection.is_telnet())
+    }
+
+    /// Valeurs que les dossiers transmettent à l'hôte ou au dossier du formulaire.
+    fn refresh_form_inherited(&mut self) {
+        let (Some(form), Ok(store)) = (&mut self.form, &self.store) else {
+            return;
+        };
+        form.inherited = store.inherited(form.inherit_from().as_deref());
+    }
+
+    /// Enregistre les réglages d'un dossier. Refusé s'ils créent une boucle de rebonds
+    /// (un rebond hérité qui passe par un hôte du même dossier, par exemple).
+    fn save_folder(&mut self, folder: sshrust_core::Folder) -> Task<Message> {
+        let Ok(store) = &mut self.store else {
+            return Task::none();
+        };
+        let before = store
+            .folder(&folder.path)
+            .cloned()
+            .unwrap_or(sshrust_core::Folder {
+                path: folder.path.clone(),
+                ..Default::default()
+            });
+        let label = crate::form::folder_label(&folder.path);
+        let path = folder.path.clone();
+        store.set_folder(folder);
+        if store.first_jump_error().is_some() {
+            store.set_folder(before);
+            if let Some(form) = &mut self.form {
+                form.save_error = Some(t!("app-jump-loop"));
+            }
+            return Task::none();
+        }
+        match self.save_store() {
+            Ok(()) => {
+                let ids = self
+                    .store
+                    .as_ref()
+                    .ok()
+                    .and_then(|s| s.folder(&path))
+                    .map(|f| f.passwords.iter().map(|p| p.id).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                let pending = self.form.take().map(|f| f.password_secrets);
+                self.info(t!("app-folder-saved", name = label.as_str()));
+                // Surlignage, boutons, journal hérités : sessions ouvertes à jour.
+                self.refresh_highlights();
+                self.resize_tabs();
+                let stored = pending.map_or_else(Task::none, |pending| {
+                    self.store_password_secrets(&ids, pending)
+                });
+                return Task::batch([stored, self.prune_action_secrets()]);
+            }
+            Err(e) => {
+                if let Some(form) = &mut self.form {
+                    form.save_error = Some(e);
                 }
             }
         }
@@ -1355,6 +1839,15 @@ impl App {
             self.error(t!("app-lock-needs-vault"));
             return Task::none();
         }
+        // Barre de boutons (Ctrl+Maj+B : le préfixe Ctrl+B de tmux reste libre).
+        if ctrl_shift && is("b") {
+            self.toggle_button_bar();
+            return Task::none();
+        }
+        // Mot de passe à la demande (Ctrl+P seul reste au shell : historique).
+        if ctrl_shift && is("p") && self.current_page() == Page::Terminal && self.form.is_none() {
+            return self.password_shortcut();
+        }
         if ctrl_shift && is("t") {
             // Nouvel onglet = choisir un hôte sur l'accueil.
             self.set_active(None);
@@ -1369,6 +1862,25 @@ impl App {
         if modifiers.control() && *key == Key::Named(Named::Tab) {
             self.set_active(cycle(self.active, &self.ids(), !modifiers.shift()));
             return Task::none();
+        }
+        // Volets de la page Terminal (lettres libres dans bash, vim et tmux avec Ctrl+Maj).
+        if ctrl_shift && self.current_page() == Page::Terminal && self.form.is_none() {
+            if is("d") {
+                self.split_pane(iced::widget::pane_grid::Axis::Vertical);
+                return Task::none();
+            }
+            if is("e") {
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                return Task::none();
+            }
+            if is("x") {
+                self.close_pane();
+                return Task::none();
+            }
+            if is("i") {
+                self.toggle_broadcast();
+                return Task::none();
+            }
         }
 
         // Page Tunnels : Échap ferme le formulaire ; aucune autre touche n'agit sur la liste
@@ -1387,6 +1899,10 @@ impl App {
             return Task::none();
         }
         let Some(id) = self.active else {
+            // Volet vide de la page Terminal : la liste d'hôtes cachée ne reçoit rien.
+            if self.current_page() == Page::Terminal {
+                return Task::none();
+            }
             return self.home_key(key);
         };
         let Some(tab) = self.tab_mut(id) else {
@@ -1407,6 +1923,10 @@ impl App {
         }
         match tab.key(key, modified_key, location, modifiers, text) {
             KeyOutcome::Handled => Task::none(),
+            KeyOutcome::Typed => {
+                self.broadcast_key(id, key, modified_key, location, modifiers, text);
+                Task::none()
+            }
             KeyOutcome::Copy(text) => clipboard::write(text),
             KeyOutcome::Paste => clipboard::read().map(move |text| Message::Paste(id, text)),
         }
@@ -1462,10 +1982,7 @@ impl App {
         self.settings.terminal_font_size = size;
         self.terminal_font = fonts::font_for(family);
         self.metrics = metrics;
-        let grid = self.grid();
-        for tab in &mut self.tabs {
-            tab.resize(grid);
-        }
+        self.resize_tabs();
         self.save_settings();
     }
 
@@ -1486,6 +2003,8 @@ impl App {
         for tab in &mut self.tabs {
             tab.set_palette(palette);
         }
+        // Couleurs du surlignage prises dans la palette : à recalculer.
+        self.refresh_highlights();
         self.save_settings();
     }
 
@@ -1523,9 +2042,10 @@ impl App {
         let t = &self.theme;
         let body = match self.current_page() {
             Page::Terminal => {
-                let content = match self.active_tab() {
-                    Some(tab) => self.session_view(tab),
-                    None => self.no_tab_view(TabKind::Terminal),
+                let content = match (self.active_tab(), &self.panes) {
+                    (_, Some(panes)) if !self.tabs.is_empty() => self.panes_view(panes),
+                    (Some(tab), _) => self.session_view(tab),
+                    (None, _) => self.no_tab_view(TabKind::Terminal),
                 };
                 column![self.tab_bar(TabKind::Terminal), content].into()
             }
@@ -1592,19 +2112,31 @@ impl App {
     fn tab_bar(&self, kind: TabKind) -> Element<'_, Message> {
         let t = &self.theme;
         let mut tabs = row![].spacing(t.spacing.x(0.75)).align_y(Alignment::Center);
-        let items: Vec<(TabId, String, ui::Status)> = match kind {
+        // Couleur de repère de l'hôte (ou de son dossier) : cadre de l'onglet.
+        let mark = |host_id: u64| {
+            self.host(host_id)
+                .and_then(|h| h.color)
+                .map(|color| crate::highlights::mark_color(t, color))
+        };
+        let items: Vec<(TabId, String, ui::Status, Option<iced::Color>)> = match kind {
             TabKind::Terminal => self
                 .tabs
                 .iter()
-                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .map(|tab| {
+                    let mark = mark(tab.connection.host_id);
+                    (tab.id, tab.title.clone(), tab.status(), mark)
+                })
                 .collect(),
             TabKind::Sftp => self
                 .sftp_tabs
                 .iter()
-                .map(|tab| (tab.id, tab.title.clone(), tab.status()))
+                .map(|tab| {
+                    let mark = mark(tab.connection.host_id);
+                    (tab.id, tab.title.clone(), tab.status(), mark)
+                })
                 .collect(),
         };
-        for (id, title, status) in items {
+        for (id, title, status, mark) in items {
             tabs = tabs.push(ui::tab(
                 t,
                 title,
@@ -1612,9 +2144,35 @@ impl App {
                 self.active == Some(id),
                 Message::Select(id),
                 Some(Message::Close(id)),
+                // Volets : un onglet de terminal se glisse sur un volet.
+                (kind == TabKind::Terminal && self.panes.is_some())
+                    .then_some(Message::TabPressed(id)),
+                mark,
             ));
         }
         tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));
+        if kind == TabKind::Terminal && !self.tabs.is_empty() {
+            let full = self
+                .panes
+                .as_ref()
+                .is_some_and(|p| p.count() >= crate::panes::MAX_PANES);
+            tabs = tabs.push(iced::widget::Space::new().width(Length::Fill));
+            if let Some(controls) = self.panes_controls() {
+                tabs = tabs.push(controls);
+            }
+            tabs = tabs.push(ui::ghost_button(
+                t,
+                t!("panes-split"),
+                (!full).then_some(Message::SplitPane(iced::widget::pane_grid::Axis::Vertical)),
+            ));
+            if self.panes.is_some() {
+                tabs = tabs.push(ui::ghost_button(
+                    t,
+                    t!("panes-close"),
+                    Some(Message::ClosePane),
+                ));
+            }
+        }
         let c = t.colors;
         container(tabs)
             .height(t.layout.tab_bar_height)
@@ -1640,7 +2198,7 @@ impl App {
         )
     }
 
-    fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
+    pub(crate) fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
         let t = &self.theme;
         let id = tab.id;
         let terminal = TerminalView::new(&tab.screen, self.metrics)
@@ -1660,11 +2218,25 @@ impl App {
         if let Some(bar) = self.search_bar(tab) {
             layers = layers.push(bar);
         }
+        if let Some(bar) = self.password_bar(tab) {
+            layers = layers.push(bar);
+        }
         if let Some(banner) = self.connection_banner(tab) {
             layers = layers.push(banner);
         }
         let terminal: Element<'a, Message> = layers.into();
-        column![self.session_header(tab), terminal].into()
+        let mut page = column![self.session_header(tab), terminal];
+        let snippets = self.bar_snippets(tab.connection.host_id);
+        if !snippets.is_empty() {
+            page = page.push(crate::buttons::bar(
+                t,
+                &snippets,
+                tab.is_connected(),
+                move |snippet| Message::ButtonPressed(id, snippet),
+                Message::EditButtons(tab.connection.host_id),
+            ));
+        }
+        page.into()
     }
 
     /// Barre de recherche (Ctrl+Maj+F), en haut à droite du terminal : champ, compteur,
@@ -1752,34 +2324,85 @@ impl App {
             _ => tab.connection.label(),
         };
         let sftp = Message::OpenSftp(tab.connection.host_id);
-        container(
-            row![
-                ui::status_dot(t, tab.status()),
-                iced::widget::text(tab.title.as_str())
-                    .size(t.text.md)
-                    .font(ui::SEMIBOLD)
+        let mut header = row![
+            ui::status_dot(t, tab.status()),
+            iced::widget::text(tab.title.as_str())
+                .size(t.text.md)
+                .font(ui::SEMIBOLD)
+                .color(c.text),
+            ui::caption(t, detail),
+        ];
+        // Telnet : avertissement permanent, sans moyen de le masquer.
+        if tab.connection.is_telnet() {
+            header = header.push(ui::unencrypted_pill(t));
+        }
+        // Série : réglages de la ligne (`9600 8N1`).
+        if let Some(line) = &tab.connection.serial {
+            header = header.push(ui::serial_pill(t, line));
+        }
+        // Journal en cours : pastille, chemin du fichier au survol.
+        if let Some(path) = &tab.log {
+            let pill = ui::pill(
+                t,
+                iced::widget::text(t!("log-pill"))
+                    .size(t.text.xs)
+                    .color(c.warning),
+                c.warning_tint,
+            );
+            let tip = container(
+                iced::widget::text(path.display().to_string())
+                    .font(crate::fonts::MONO)
+                    .size(t.text.sm)
                     .color(c.text),
-                ui::caption(t, detail),
-                iced::widget::Space::new().width(Length::Fill),
-                ui::link_button(t, t!("menu-open-sftp"), Some(sftp)),
-            ]
-            .spacing(t.spacing.x(1.25))
-            .align_y(Alignment::Center),
-        )
-        .height(t.layout.session_header_height)
-        .width(Length::Fill)
-        .padding([0.0, t.layout.terminal_padding])
-        .align_y(Alignment::Center)
-        .style(move |_| container::Style {
-            background: Some(iced::Background::Color(c.terminal)),
-            border: iced::Border {
-                color: c.border,
-                width: 1.0,
-                radius: 0.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
+            )
+            .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(c.surface_2, Some(c.border_strong)));
+            header = header.push(iced::widget::tooltip(
+                pill,
+                tip,
+                iced::widget::tooltip::Position::Bottom,
+            ));
+        }
+        // Actions à la connexion en cours : progression et arrêt.
+        if let Some(run) = &tab.logon {
+            let (current, total) = run.progress();
+            header = header
+                .push(ui::pill(
+                    t,
+                    iced::widget::text(t!("logon-pill", current = current, total = total))
+                        .size(t.text.xs)
+                        .color(c.accent),
+                    c.accent_tint,
+                ))
+                .push(ui::link_button(
+                    t,
+                    t!("logon-stop"),
+                    Some(Message::StopLogon(tab.id)),
+                ));
+        }
+        let mut header = header.push(iced::widget::Space::new().width(Length::Fill));
+        if let Some(button) = self.password_header_button(tab) {
+            header = header.push(button);
+        }
+        // SFTP : SSH seulement.
+        if tab.connection.is_ssh() {
+            header = header.push(ui::link_button(t, t!("menu-open-sftp"), Some(sftp)));
+        }
+        container(header.spacing(t.spacing.x(1.25)).align_y(Alignment::Center))
+            .height(t.layout.session_header_height)
+            .width(Length::Fill)
+            .padding([0.0, t.layout.terminal_padding])
+            .align_y(Alignment::Center)
+            .style(move |_| container::Style {
+                background: Some(iced::Background::Color(c.terminal)),
+                border: iced::Border {
+                    color: c.border,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .into()
     }
 
     /// Onglet SFTP, avec un bandeau « Reconnecter » si la connexion a échoué.
@@ -1899,14 +2522,43 @@ impl App {
             Page::Terminal => match self.active_tab() {
                 Some(tab) => {
                     let (cols, rows) = tab.engine.size();
+                    let c = t.colors;
+                    let mut left = row![]
+                        .spacing(t.spacing.x(1.0))
+                        .align_y(iced::Alignment::Center);
                     let mut parts = Vec::new();
+                    if tab.connection.is_telnet() {
+                        left = left.push(ui::caption(t, "Telnet".to_owned()));
+                        left = left.push(ui::unencrypted_pill(t));
+                        parts.push(String::new());
+                    }
+                    if let Some(line) = &tab.connection.serial {
+                        left = left.push(ui::caption(t, tab.connection.label()));
+                        left = left.push(ui::serial_pill(t, line));
+                        parts.push(String::new());
+                    }
                     if let Some(algorithms) = &tab.algorithms {
+                        // Échange de clés puis repère : post-quantique ou non (enregistrer
+                        // maintenant, déchiffrer plus tard).
+                        let (label, fg, bg) = if algorithms.post_quantum() {
+                            (t!("status-post-quantum"), c.success, c.primary_tint)
+                        } else {
+                            (t!("status-not-post-quantum"), c.warning, c.warning_tint)
+                        };
+                        left = left.push(ui::caption(t, short_kex(&algorithms.kex).to_owned()));
+                        left = left.push(ui::pill(
+                            t,
+                            iced::widget::text(label).size(t.text.xs).color(fg),
+                            bg,
+                        ));
+                        parts.push(String::new());
                         parts.push(algorithms.host_key.clone());
                         parts.push(short_cipher(&algorithms.cipher).to_owned());
                     }
                     parts.extend(["UTF-8".into(), "xterm-256color".into()]);
                     parts.push(format!("{cols}×{rows}"));
-                    ui::caption(t, parts.join(" · "))
+                    left.push(ui::caption(t, parts.join(" · ").trim_start().to_owned()))
+                        .into()
                 }
                 None => ui::caption(t, ""),
             },
@@ -1954,6 +2606,10 @@ impl App {
             .collect();
         subscriptions.push(keyboard::listen().map(Message::Key));
         subscriptions.push(window::resize_events().map(|(_, size)| Message::Resized(size)));
+        // Glisser d'un onglet vers un volet : pointeur suivi seulement pendant le glisser.
+        if self.panes.as_ref().is_some_and(|p| p.drag.is_some()) {
+            subscriptions.push(iced::event::listen_with(crate::panes::drag_event));
+        }
         // Verrouillage automatique : seulement si un coffre existe et que l'écran n'est pas
         // déjà verrouillé.
         if self.can_lock()
@@ -1961,6 +2617,10 @@ impl App {
         {
             subscriptions.push(iced::event::listen_with(locking::activity));
             subscriptions.push(time::every(locking::check_interval(after)).map(Message::LockTick));
+        }
+        // Délais des actions à la connexion, tant qu'une chaîne attend un texte.
+        if self.tabs.iter().any(|tab| tab.logon.is_some()) {
+            subscriptions.push(time::every(Duration::from_millis(250)).map(Message::LogonTick));
         }
         // Horloge seulement quand une durée de session est affichée.
         if self.active_tab().is_some_and(|tab| tab.uptime().is_some()) {
@@ -2005,6 +2665,10 @@ impl App {
         if !self.closing.is_empty() || self.tabs.iter().any(|t| t.retry.is_some()) {
             subscriptions.push(time::every(Duration::from_secs(1)).map(Message::RetryTick));
         }
+        // Flot de sortie : l'écran est recopié une fois par image, pas à chaque paquet.
+        if self.tabs.iter().any(Tab::is_stale) {
+            subscriptions.push(window::frames().map(|_| Message::Frame));
+        }
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {
             subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));
@@ -2030,26 +2694,67 @@ impl Default for App {
     }
 }
 
-/// Grille du terminal pour une fenêtre donnée (barre d'onglets, barre de statut et marges ôtées).
-/// Grille du terminal pour une fenêtre donnée : barre latérale (+ sa bordure), barre
-/// d'onglets, en-tête de session, barre d'état et marges ôtées.
-pub(crate) fn terminal_grid(window: Size, theme: &Theme, metrics: &CellMetrics) -> (usize, usize) {
+/// Grille du terminal pour une fenêtre donnée, sans volets : voir [`page_area`] et
+/// [`session_grid`].
+pub(crate) fn terminal_grid(
+    window: Size,
+    theme: &Theme,
+    metrics: &CellMetrics,
+    button_bar: bool,
+) -> (usize, usize) {
+    session_grid(page_area(window, theme), theme, metrics, button_bar)
+}
+
+/// Page Terminal sous la barre d'onglets : fenêtre moins la barre latérale (+ sa bordure),
+/// la barre d'onglets et la barre d'état. Les volets se partagent cette zone.
+pub fn page_area(window: Size, theme: &Theme) -> Size {
     let l = &theme.layout;
-    let area = Size::new(
-        (window.width - l.sidebar_width - 1.0 - 2.0 * l.terminal_padding).max(0.0),
-        (window.height
-            - l.tab_bar_height
-            - l.session_header_height
-            - l.status_bar_height
-            - 2.0 * l.terminal_padding)
-            .max(0.0),
-    );
-    metrics.grid_size(area)
+    Size::new(
+        (window.width - l.sidebar_width - 1.0).max(0.0),
+        (window.height - l.tab_bar_height - l.status_bar_height).max(0.0),
+    )
+}
+
+/// Grille d'une session affichée dans `area` : en-tête de session, barre de boutons et
+/// marges ôtées.
+pub fn session_grid(
+    area: Size,
+    theme: &Theme,
+    metrics: &CellMetrics,
+    button_bar: bool,
+) -> (usize, usize) {
+    let l = &theme.layout;
+    let bar = if button_bar { l.button_bar_height } else { 0.0 };
+    metrics.grid_size(Size::new(
+        (area.width - 2.0 * l.terminal_padding).max(0.0),
+        (area.height - l.session_header_height - bar - 2.0 * l.terminal_padding).max(0.0),
+    ))
 }
 
 /// Nom court d'un chiffrement (`chacha20-poly1305@openssh.com` → `chacha20-poly1305`).
 fn short_cipher(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
+}
+
+/// Connexion Telnet ou série de `host` : aucune clé d'hôte ni authentification SSH (champs
+/// inutilisés), jamais de rebond.
+fn direct_connection(host: &Host) -> Connection {
+    Connection {
+        host_id: host.id,
+        target: host.target(sshrust_core::HostKeyPolicy::Fingerprint(String::new())),
+        auth: HostAuth::Password,
+        jumps: Vec::new(),
+        log: None,
+        protocol: host.protocol,
+        serial: (host.protocol == Protocol::Serial).then(|| host.serial_settings()),
+    }
+}
+
+/// Nom court d'un échange de clés : sans le domaine ni le hachage
+/// (`mlkem768x25519-sha256` → `mlkem768x25519`).
+fn short_kex(name: &str) -> &str {
+    let name = short_cipher(name);
+    name.rsplit_once("-sha").map_or(name, |(base, _)| base)
 }
 
 /// Onglet suivant (ou précédent) en incluant l'accueil (`None`) en tête de liste.
@@ -2129,8 +2834,10 @@ mod tests {
             font_size: 14.0,
         };
         // 1440 − 232 − 1 − 40 = 1167 → 138 colonnes ; 900 − 52 − 36 − 40 − 40 = 732 → 40 lignes.
-        assert_eq!(terminal_grid(WINDOW, &theme, &metrics), (138, 40));
-        assert_eq!(terminal_grid(Size::ZERO, &theme, &metrics), (1, 1));
+        assert_eq!(terminal_grid(WINDOW, &theme, &metrics, false), (138, 40));
+        assert_eq!(terminal_grid(Size::ZERO, &theme, &metrics, false), (1, 1));
+        // Barre de boutons affichée : 732 − 44 = 688 → 38 lignes, même largeur.
+        assert_eq!(terminal_grid(WINDOW, &theme, &metrics, true), (138, 38));
     }
 
     #[test]
@@ -2166,6 +2873,20 @@ mod tests {
             "chacha20-poly1305"
         );
         assert_eq!(short_cipher("aes256-ctr"), "aes256-ctr");
+    }
+
+    #[test]
+    fn kex_names_lose_their_domain_and_hash() {
+        assert_eq!(short_kex("mlkem768x25519-sha256"), "mlkem768x25519");
+        assert_eq!(
+            short_kex("sntrup761x25519-sha512@openssh.com"),
+            "sntrup761x25519"
+        );
+        assert_eq!(short_kex("curve25519-sha256@libssh.org"), "curve25519");
+        assert_eq!(
+            short_kex("diffie-hellman-group14-sha256"),
+            "diffie-hellman-group14"
+        );
     }
 
     #[test]

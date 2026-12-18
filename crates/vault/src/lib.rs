@@ -66,11 +66,20 @@ struct Contents {
     version: u32,
     #[serde(default)]
     secrets: Vec<Entry>,
+    /// Secrets des actions à la connexion (étape 23) ; absent d'un ancien coffre.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    action_secrets: Vec<ActionEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Entry {
     host_id: u64,
+    secret: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActionEntry {
+    action_id: u64,
     secret: String,
 }
 
@@ -91,6 +100,8 @@ pub struct Vault {
     path: PathBuf,
     master: SecretString,
     secrets: HashMap<u64, Zeroizing<String>>,
+    /// Secrets des actions à la connexion, par identifiant d'action.
+    action_secrets: HashMap<u64, Zeroizing<String>>,
     /// `None` : coût `scrypt` choisi par age (~1 s). `Some` : tests uniquement.
     work_factor: Option<u8>,
 }
@@ -100,6 +111,7 @@ impl fmt::Debug for Vault {
         f.debug_struct("Vault")
             .field("path", &self.path)
             .field("secrets", &self.secrets.len())
+            .field("action_secrets", &self.action_secrets.len())
             .finish_non_exhaustive()
     }
 }
@@ -122,6 +134,7 @@ impl Vault {
             path,
             master,
             secrets: HashMap::new(),
+            action_secrets: HashMap::new(),
             work_factor,
         };
         vault.save_job()?.write()?;
@@ -171,10 +184,16 @@ impl Vault {
             // Déplacer le `String` garde le même tampon : `Zeroizing` l'effacera.
             .map(|entry| (entry.host_id, Zeroizing::new(entry.secret)))
             .collect();
+        let action_secrets = contents
+            .action_secrets
+            .into_iter()
+            .map(|entry| (entry.action_id, Zeroizing::new(entry.secret)))
+            .collect();
         Ok(Self {
             path,
             master,
             secrets,
+            action_secrets,
             work_factor: None,
         })
     }
@@ -183,12 +202,37 @@ impl Vault {
         &self.path
     }
 
+    /// Nombre de secrets (hôtes et actions).
     pub fn len(&self) -> usize {
-        self.secrets.len()
+        self.secrets.len() + self.action_secrets.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.secrets.is_empty()
+        self.secrets.is_empty() && self.action_secrets.is_empty()
+    }
+
+    /// Secret d'une action à la connexion (copie qui s'efface à la destruction).
+    pub fn action(&self, action_id: u64) -> Option<Zeroizing<String>> {
+        self.action_secrets.get(&action_id).cloned()
+    }
+
+    /// Identifiants des actions qui ont un secret enregistré.
+    pub fn action_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<u64> = self.action_secrets.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Enregistre le secret d'une action ; renvoie l'écriture à exécuter (lente).
+    pub fn set_action(&mut self, action_id: u64, secret: Zeroizing<String>) -> Result<SaveJob> {
+        self.action_secrets.insert(action_id, secret);
+        self.save_job()
+    }
+
+    /// Oublie le secret d'une action ; renvoie l'écriture à exécuter (lente).
+    pub fn remove_action(&mut self, action_id: u64) -> Result<SaveJob> {
+        self.action_secrets.remove(&action_id);
+        self.save_job()
     }
 
     /// Secret enregistré pour un hôte (copie qui s'efface à la destruction).
@@ -238,13 +282,26 @@ impl Vault {
             })
             .collect();
         entries.sort_by_key(|e| e.host_id);
+        let mut action_entries: Vec<ActionEntry> = self
+            .action_secrets
+            .iter()
+            .map(|(&action_id, secret)| ActionEntry {
+                action_id,
+                secret: secret.as_str().to_owned(),
+            })
+            .collect();
+        action_entries.sort_by_key(|e| e.action_id);
         let contents = Contents {
             version: FORMAT_VERSION,
             secrets: entries,
+            action_secrets: action_entries,
         };
         let plaintext = toml::to_string(&contents).map(Zeroizing::new);
         // Copies temporaires des secrets : effacées avant de rendre la main.
         for mut entry in contents.secrets {
+            zeroize::Zeroize::zeroize(&mut entry.secret);
+        }
+        for mut entry in contents.action_secrets {
             zeroize::Zeroize::zeroize(&mut entry.secret);
         }
         Ok(SaveJob {
@@ -375,6 +432,61 @@ mod tests {
             Some("pass phrase é")
         );
         assert!(reopened.get(2).is_none());
+    }
+
+    #[test]
+    fn action_secrets_are_kept_apart_from_host_secrets() {
+        let path = temp_path();
+        let mut vault = create(&path);
+        vault.set(1, secret("hôte")).unwrap().write().unwrap();
+        vault
+            .set_action(1, secret("enable"))
+            .unwrap()
+            .write()
+            .unwrap();
+        let mut reopened = Vault::unlock(&path, master(MASTER)).unwrap();
+        assert_eq!(reopened.len(), 2);
+        assert_eq!(reopened.get(1).as_deref().map(String::as_str), Some("hôte"));
+        assert_eq!(
+            reopened.action(1).as_deref().map(String::as_str),
+            Some("enable")
+        );
+        assert_eq!(reopened.action_ids(), vec![1]);
+        reopened.remove_action(1).unwrap().write().unwrap();
+        let reopened = Vault::unlock(&path, master(MASTER)).unwrap();
+        assert!(reopened.action(1).is_none());
+        assert_eq!(reopened.len(), 1);
+    }
+
+    #[test]
+    fn an_old_vault_without_action_secrets_opens() {
+        let path = temp_path();
+        let old = Contents {
+            version: FORMAT_VERSION,
+            secrets: vec![Entry {
+                host_id: 3,
+                secret: "ancien".into(),
+            }],
+            action_secrets: Vec::new(),
+        };
+        let text = toml::to_string(&old).unwrap();
+        assert!(!text.contains("action"), "ancien format : {text}");
+        let vault = Vault {
+            path: path.clone(),
+            master: master(MASTER),
+            secrets: HashMap::new(),
+            action_secrets: HashMap::new(),
+            work_factor: Some(TEST_WORK_FACTOR),
+        };
+        let mut job = vault.save_job().unwrap();
+        job.plaintext = Zeroizing::new(text);
+        job.write().unwrap();
+        let reopened = Vault::unlock(&path, master(MASTER)).unwrap();
+        assert_eq!(
+            reopened.get(3).as_deref().map(String::as_str),
+            Some("ancien")
+        );
+        assert!(reopened.action_ids().is_empty());
     }
 
     #[test]

@@ -3,13 +3,18 @@
 use std::time::{Duration, Instant};
 
 use iced::keyboard::{Key, Location, Modifiers, key::Named};
+use sshrust_core::Zeroizing;
 use sshrust_terminal::{
     Engine, MouseAction, Palette, Screen, SearchStatus, TerminalEvent, encode_key, encode_mouse,
     encode_paste, key_for_terminal,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::logon::{self, LogonRun};
 use crate::session::{Command, Connection, SecretSlot, SessionEvent, TabId};
+
+/// Durée d'une image à 60 Hz.
+const FRAME: Duration = Duration::from_millis(16);
 use crate::t;
 use crate::ui::Status;
 
@@ -32,6 +37,9 @@ pub enum TabState {
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeyOutcome {
     Handled,
+    /// Touche tapée dans la session (octets envoyés) : à répéter dans les autres volets
+    /// quand la saisie partagée est active.
+    Typed,
     Copy(String),
     Paste,
 }
@@ -75,8 +83,21 @@ pub struct Tab {
     reconnecting: bool,
     /// Onglet de démonstration (mode capture) : aucune connexion n'est lancée.
     pub demo: bool,
+    /// Sortie reçue pas encore copiée dans `screen` (flot rapide : une copie par image).
+    stale: bool,
+    last_refresh: Instant,
     /// Barre de recherche ouverte (Ctrl+Maj+F) : texte cherché et compteur.
     pub search: Option<SearchBar>,
+    /// Fichier du journal de session, une fois ouvert.
+    pub log: Option<std::path::PathBuf>,
+    /// Actions à la connexion en cours (étape 23).
+    pub logon: Option<LogonRun>,
+    /// Action dont le texte est apparu et qui attend son secret (lu par l'application).
+    secret_request: Option<u64>,
+    /// Ligne du curseur au dernier rafraîchissement, et ligne dont la proposition de mot de
+    /// passe a été écartée (étape 25).
+    prompt_line: Option<String>,
+    prompt_dismissed: Option<String>,
 }
 
 /// Barre de recherche d'un onglet. Le compteur est mis à jour à chaque action de recherche
@@ -108,11 +129,18 @@ impl Tab {
             state: TabState::Connecting,
             commands: None,
             algorithms: None,
+            log: None,
+            logon: None,
+            secret_request: None,
+            prompt_line: None,
+            prompt_dismissed: None,
             retry: None,
             attempts: 0,
             reconnecting: false,
             demo: false,
             search: None,
+            stale: false,
+            last_refresh: Instant::now(),
         }
     }
 
@@ -157,6 +185,12 @@ impl Tab {
         self.refresh();
     }
 
+    /// Règles de surlignage (hôte, globales, préréglages), dans l'ordre de priorité.
+    pub fn set_highlights(&mut self, rules: &[sshrust_terminal::Highlight]) {
+        self.engine.set_highlights(rules);
+        self.refresh();
+    }
+
     /// Forme du curseur par défaut (réglages).
     pub fn set_cursor(&mut self, shape: sshrust_terminal::CursorShape) {
         self.engine.set_default_cursor(shape);
@@ -165,6 +199,36 @@ impl Tab {
 
     fn refresh(&mut self) {
         self.screen = self.engine.snapshot();
+        self.stale = false;
+        self.last_refresh = Instant::now();
+        // Ligne où le serveur attend la saisie (invite de mot de passe éventuelle).
+        self.prompt_line = crate::passwords::cursor_line(&self.screen);
+        if self.prompt_line.is_none() {
+            self.prompt_dismissed = None;
+        }
+    }
+
+    /// Sortie du serveur : copie de l'écran tout de suite (écho d'une frappe), sauf si la
+    /// précédente date de moins d'une image. Pendant un flot, l'app recopie alors l'écran
+    /// à chaque image (`refresh_if_stale`) : le surlignage, recalculé à chaque copie, n'est
+    /// pas payé pour chaque paquet reçu.
+    fn output_refresh(&mut self) {
+        if self.last_refresh.elapsed() >= FRAME {
+            self.refresh();
+        } else {
+            self.stale = true;
+        }
+    }
+
+    /// Des octets reçus attendent d'être affichés.
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    pub fn refresh_if_stale(&mut self) {
+        if self.stale {
+            self.refresh();
+        }
     }
 
     /// Message local affiché dans le terminal (fermeture, erreur).
@@ -193,14 +257,33 @@ impl Tab {
             }
             SessionEvent::Output(bytes) => {
                 self.engine.feed(&bytes);
+                // Une nouvelle ligne : une invite qui suit (même texte, après « Sorry, try
+                // again. ») sera proposée de nouveau.
+                if bytes.contains(&b'\n') {
+                    self.prompt_dismissed = None;
+                }
                 let replies = self.engine.take_replies();
                 if !replies.is_empty() {
                     self.send(Command::Write(replies));
                 }
-                self.refresh();
+                self.output_refresh();
+                let event = self
+                    .logon
+                    .as_mut()
+                    .and_then(|run| run.feed(&bytes, Instant::now()));
+                if let Some(event) = event {
+                    self.logon_event(event);
+                }
+            }
+            SessionEvent::Log(Ok(path)) => self.log = Some(path),
+            SessionEvent::Log(Err(why)) => {
+                self.log = None;
+                self.notice(&t!("log-failed", error = why.as_str()));
             }
             SessionEvent::Closed(code, reason) => {
                 self.commands = None;
+                self.logon = None;
+                self.secret_request = None;
                 if reason.is_unexpected() {
                     let why = crate::errors::close(&reason);
                     self.notice(&why);
@@ -211,6 +294,8 @@ impl Tab {
                 }
             }
             SessionEvent::Failed { message, .. } => {
+                self.logon = None;
+                self.secret_request = None;
                 self.notice(&t!("tab-error", error = message.as_str()));
                 self.state = TabState::Failed(message);
                 self.commands = None;
@@ -229,6 +314,10 @@ impl Tab {
     /// Vrai si une reconnexion automatique est pertinente après cet événement : connexion
     /// perdue, ou échec passager d'une reconnexion déjà en cours. Jamais après un `exit`.
     pub fn wants_auto_reconnect(&self, event: &SessionEvent) -> bool {
+        // Telnet et série : jamais (décision de l'étape 24 ; reconnexion manuelle seulement).
+        if !self.connection.is_ssh() {
+            return false;
+        }
         match event {
             SessionEvent::Closed(_, reason) => reason.is_unexpected(),
             SessionEvent::Failed { retryable, .. } => *retryable && self.reconnecting,
@@ -265,6 +354,8 @@ impl Tab {
         self.retry = None;
         self.reconnecting = true;
         self.commands = None;
+        self.logon = None;
+        self.secret_request = None;
         self.state = TabState::Connecting;
         // Nouvel emplacement de secret = nouvelle identité d'abonnement : iced lance une
         // nouvelle tâche de session.
@@ -272,6 +363,94 @@ impl Tab {
         self.engine
             .feed(format!("\r\n\x1b[0m── {} ──\r\n", t!("tab-reconnecting")).as_bytes());
         self.refresh();
+    }
+
+    /// Lance les actions à la connexion (session qui vient de s'ouvrir).
+    pub fn start_logon(&mut self, actions: Vec<sshrust_core::LogonAction>) {
+        self.secret_request = None;
+        self.logon = LogonRun::new(actions, Instant::now());
+    }
+
+    fn logon_event(&mut self, event: logon::Event) {
+        match event {
+            logon::Event::Send { bytes, last } => {
+                self.send(Command::Write(bytes));
+                if last {
+                    self.logon = None;
+                }
+            }
+            logon::Event::NeedSecret { action } => self.secret_request = Some(action),
+            logon::Event::TimedOut {
+                index,
+                expect,
+                secs,
+            } => self.stop_logon(&t!(
+                "logon-timed-out",
+                index = index,
+                expect = expect.as_str(),
+                secs = secs
+            )),
+            logon::Event::Invalid { index, error } => {
+                self.stop_logon(&t!("logon-invalid", index = index, error = error.as_str()))
+            }
+        }
+    }
+
+    /// Délai des actions dépassé ?
+    pub fn logon_tick(&mut self, now: Instant) {
+        if let Some(event) = self.logon.as_ref().and_then(|run| run.tick(now)) {
+            self.logon_event(event);
+        }
+    }
+
+    /// Arrête les actions, avec un message dans le terminal.
+    pub fn stop_logon(&mut self, why: &str) {
+        if self.logon.take().is_some() {
+            self.secret_request = None;
+            self.notice(why);
+        }
+    }
+
+    /// Action qui attend son secret (une seule fois par demande).
+    pub fn take_secret_request(&mut self) -> Option<u64> {
+        self.secret_request.take()
+    }
+
+    /// Envoie le secret de l'action qui l'attend, à cette session seulement.
+    pub fn logon_secret(&mut self, secret: &str) {
+        let Some(run) = self.logon.as_mut().filter(|run| run.waiting_secret()) else {
+            return;
+        };
+        let (bytes, last) = run.secret(secret, Instant::now());
+        self.send(Command::WriteSecret(Zeroizing::new(bytes.to_vec())));
+        if last {
+            self.logon = None;
+        }
+    }
+
+    /// Tape un mot de passe à la demande (étape 25) dans CETTE session seulement : jamais par
+    /// la saisie partagée des volets. La proposition de la ligne en cours est close.
+    pub fn send_password(&mut self, secret: &str, enter: bool) {
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.prompt_dismissed = self.prompt_line.clone();
+        self.send(Command::WriteSecret(crate::passwords::encode(
+            secret, enter,
+        )));
+    }
+
+    /// Ligne d'invite à proposer : celle du curseur, sauf si l'utilisateur l'a écartée (ou
+    /// y a déjà envoyé un mot de passe). Seulement pour une session connectée.
+    pub fn password_prompt(&self) -> Option<&str> {
+        self.prompt_line
+            .as_deref()
+            .filter(|line| self.prompt_dismissed.as_deref() != Some(*line))
+            .filter(|_| self.is_connected())
+    }
+
+    /// Écarte la proposition pour la ligne en cours.
+    pub fn dismiss_password_prompt(&mut self) {
+        self.prompt_dismissed = self.prompt_line.clone();
     }
 
     /// Demande la fermeture propre de la connexion (avant de retirer l'onglet).
@@ -311,13 +490,31 @@ impl Tab {
             }
         }
 
-        let key = key_for_terminal(key, modified_key, location);
-        if let Some(bytes) = encode_key(key, modifiers, text, mode) {
-            self.engine.scroll_to_bottom();
-            self.refresh();
-            self.send(Command::Write(bytes));
+        if self.type_key(key, modified_key, location, modifiers, text) {
+            KeyOutcome::Typed
+        } else {
+            KeyOutcome::Handled
         }
-        KeyOutcome::Handled
+    }
+
+    /// Tape une touche dans la session, encodée selon le mode de CE terminal (curseur
+    /// applicatif de vim, etc.) ; sans aucun raccourci. `true` si des octets sont partis.
+    pub fn type_key(
+        &mut self,
+        key: &Key,
+        modified_key: &Key,
+        location: Location,
+        modifiers: Modifiers,
+        text: Option<&str>,
+    ) -> bool {
+        let key = key_for_terminal(key, modified_key, location);
+        let Some(bytes) = encode_key(key, modifiers, text, self.engine.input_mode()) else {
+            return false;
+        };
+        self.engine.scroll_to_bottom();
+        self.refresh();
+        self.send(Command::Write(bytes));
+        true
     }
 
     /// Ouvre la barre de recherche (ou la garde ouverte avec son texte).
@@ -484,6 +681,9 @@ pub(crate) mod tests {
             },
             auth: HostAuth::Password,
             jumps: Vec::new(),
+            log: None,
+            protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let palette = Palette {
             foreground: Default::default(),
@@ -557,6 +757,13 @@ pub(crate) mod tests {
             retryable: false,
         };
         assert!(!t.wants_auto_reconnect(&refused));
+        // Telnet : jamais de reconnexion automatique (bandeau « Reconnecter » seulement).
+        t.connection.protocol = sshrust_core::Protocol::Telnet;
+        assert!(!t.wants_auto_reconnect(&lost()));
+        assert!(!t.wants_auto_reconnect(&network_failure()));
+        // Série non plus (câble débranché : rebrancher puis « Reconnecter »).
+        t.connection.protocol = sshrust_core::Protocol::Serial;
+        assert!(!t.wants_auto_reconnect(&lost()));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.2.1** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9) and v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) are done. Since v0.2.1, the interface is available in **English and French** (Settings › Appearance › Language). Planned for v0.3: keyword highlighting, button bar, session logging, split panes, nested folders, logon actions, serial port and Telnet.
+> Status: **v0.3.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9), v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) and v0.3 (steps 17 to 25: English and French interface, keyword highlighting, button bar, session logs, split panes, nested folders with inherited settings, logon actions, Telnet and serial port, server passwords on demand, post-quantum key exchange) are done.
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
@@ -22,19 +22,42 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Lock screen](docs/captures/en/07-verrouillage.png) | ![Keychain](docs/captures/en/11-trousseau.png) |
 | **Light theme** | |
 | ![Home, light](docs/captures/en/09-accueil-clair.png) | |
-| **Tunnels** | |
-| ![Tunnels](docs/captures/en/12-tunnels.png) | |
+| **Tunnels** | **Keyword highlighting** |
+| ![Tunnels](docs/captures/en/12-tunnels.png) | ![Keyword highlighting](docs/captures/en/16-surlignage.png) |
+| **Highlighting settings** | **Button bar** |
+| ![Highlighting settings](docs/captures/en/17-reglages-surlignage.png) | ![Button bar](docs/captures/en/18-barre-boutons.png) |
+| **Session logs** | **Split panes** |
+| ![Session logs](docs/captures/en/19-reglages-journaux.png) | ![Split panes](docs/captures/en/20-volets.png) |
+| **Nested folders** | **Folder settings** |
+| ![Nested folders](docs/captures/en/21-dossiers.png) | ![Folder settings](docs/captures/en/22-reglages-dossier.png) |
+| **Logon actions** | **Telnet (unencrypted)** |
+| ![Logon actions](docs/captures/en/23-actions.png) | ![Telnet session](docs/captures/en/24-telnet.png) |
+| **Telnet host form** | **Serial console** |
+| ![Telnet host form](docs/captures/en/25-formulaire-telnet.png) | ![Serial session](docs/captures/en/26-serie.png) |
+| **Serial host form** | **Server passwords (host form)** |
+| ![Serial host form](docs/captures/en/27-formulaire-serie.png) | ![Passwords section of the host form](docs/captures/en/28-mots-de-passe.png) |
+| **Password proposal on a sudo prompt** | |
+| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | |
 
 ## Features
 
-- **Hosts**: grouped cards with coloured tags (prod, dev…), instant search, "online" filter, context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config` (a banner appears when new hosts are found there).
+- **Hosts**: cards in nested folders (`Customer/Site`) with coloured tags (prod, dev…), instant search, "online" filter, context menu (connect, SFTP, edit, duplicate, delete), import from `~/.ssh/config` (a banner appears when new hosts are found there).
+- **Folders and inherited settings**: a folder gives its hosts and sub-folders a default user, authentication method, jump host, colour, buttons, highlighting and session log; a value set on the host wins. A colour per host or folder marks its card and tab (production in red, for example).
 - **Terminal**: multiple tabs, status bar (negotiated algorithms, size), vim / htop / tmux with mouse support (Shift+click for local selection), 256 colours and true colour, scrollback with the mouse wheel, scrollback search (Ctrl+Shift+F, highlighting, match counter), clickable links (Ctrl+click, `http(s)://` and `mailto:` only), mouse selection (double click: word, triple click: line), safe copy and paste (sanitised *bracketed paste*).
+- **Keyword highlighting**: network presets, off by default (up / down states, errors, warnings, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regex, theme colour), for all sessions or for one host. Only the display changes, never the bytes received.
 - **Authentication**: password, private key (with passphrase), SSH agent (`SSH_AUTH_SOCK`; on Windows also the "OpenSSH Authentication Agent" service and Pageant).
-- **Security**: the server key is checked on every connection (confirmation the first time, **blocked** if it changes, with the recorded and received fingerprints side by side; `~/.ssh/known_hosts` is read but never modified); optional encrypted keychain (age) behind a master password; automatic locking.
+- **Security**: the server key is checked on every connection (confirmation the first time, **blocked** if it changes, with the recorded and received fingerprints side by side; `~/.ssh/known_hosts` is read but never modified); optional encrypted keychain (age) behind a master password; automatic locking. Post-quantum key exchange first (hybrid ML-KEM `mlkem768x25519-sha256`, then `sntrup761x25519-sha512`) against "store now, decrypt later", shown in the status bar with a "Post-quantum" badge.
 - **Reliability**: dropped connections detected in ~45 s (keepalive), "Reconnect" banner, automatic reconnection (3 attempts) when no password has to be asked again.
 - **Tunnels**: local (-L) and remote (-R) forwards saved per host, on/off switch, live status, throughput and connections, route preview; listens on 127.0.0.1 by default (0.0.0.0 only by explicit choice, flagged in red); one dedicated SSH connection per host, opened with the same checks (host key, keychain).
 - **Jump hosts (ProxyJump)**: a host can go through one or more jump hosts ("Rebond (ProxyJump)" field in the host form, `ProxyJump` imported from `~/.ssh/config`); the key of each hop is checked as for a direct connection (confirmation, blocked if it changes), each hop has its own secret; terminal, SFTP and tunnels all go through the jumps.
 - **Snippets and palette**: saved commands sent to one or several sessions (confirmation before sending to several); command palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) to open hosts, tabs, pages, snippets and actions from the keyboard, with fuzzy search.
+- **Logon actions**: per host or folder, wait for a text shown by the server (word or regex) then send a command or a keychain secret, in order (`terminal length 0`, `enable`…); secrets never in `hosts.toml`; a text not seen in time stops the chain with a clear message.
+- **Telnet** for devices without SSH: red "Telnet · unencrypted" pill that cannot be hidden, minimal negotiation (window size, terminal type), no stored secret, no SFTP, tunnels, jump host or automatic reconnection.
+- **Serial port** (USB adapters, `COM`, console cables): port picked from the detected ones or typed, speed, data bits, parity, stop bits and flow control; neutral "Serial · 9600 8N1" pill, exclusive access to the port, no SFTP, tunnels or automatic reconnection.
+- **Server passwords on demand**: `sudo`, `su`, `enable`… passwords kept in the keychain per host or folder and typed in the session with Ctrl+Shift+P, the header button, the palette, or a click when a password prompt shows up; never sent without a gesture nor to another session.
+- **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar).
+- **Session logs** (off by default): terminal output saved as plain text, without ANSI sequences, for every session or for chosen hosts; optional timestamps, file name template, size-based rotation (nothing is ever deleted), files readable by you only (`0600`). Full-screen applications (vim, htop) are not logged.
+- **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X to close a pane; the session stays open in its tab). Each session gets the size of its pane; drag the separators, click a tab or drag it onto a pane. **Shared typing** (Ctrl+Shift+I) sends what you type to every pane, with a red banner and red frames that cannot be hidden while it is on; it is always off at start.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
 - **Settings**: interface language (English, French, or the system language), dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.

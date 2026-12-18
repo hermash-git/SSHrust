@@ -3,23 +3,27 @@
 mod error;
 pub mod hosts;
 pub mod known_hosts;
+pub mod serial;
 mod session;
 pub mod sftp;
 mod shell;
+pub mod telnet;
 pub mod tunnel;
 
 pub use error::{
     AgentProblem, AuthMethod, ChannelRequest, Error, Refusal, Result, SftpProblem, TunnelProblem,
 };
 pub use hosts::{
-    Host, HostAuth, HostStore, ImportError, ImportReport, JumpError, Snippet, StoreError,
-    import_ssh_config,
+    Folder, HighlightColor, HighlightRule, Host, HostAuth, HostStore, ImportError, ImportReport,
+    JumpError, LogonAction, MAX_ACTION_TIMEOUT, MAX_ACTIONS, MAX_BUTTONS, MAX_PASSWORDS, Protocol,
+    SessionPassword, Snippet, StoreError, folder_ancestors, import_ssh_config, normalize_folder,
 };
 pub use known_hosts::{HostKeyStatus, KnownHosts};
 pub use russh::keys::PublicKey;
 pub use session::{
     Algorithms, Auth, CONNECT_TIMEOUT, ConnectOptions, HostKeyPolicy, KEEPALIVE_INTERVAL,
-    KEEPALIVE_MAX, Session, Target, key_needs_passphrase, probe_fingerprint, probe_host_key,
+    KEEPALIVE_MAX, KEX_ORDER, Session, Target, is_post_quantum_kex, key_needs_passphrase,
+    probe_fingerprint, probe_host_key,
 };
 pub use sftp::{
     BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,

@@ -134,6 +134,14 @@ pub enum Error {
     #[error("timed out connecting to {addr}")]
     Timeout { addr: String },
 
+    /// Port série impossible à ouvrir (absent, occupé, droits, réglages refusés).
+    #[error("serial port {port}: {source}")]
+    Serial {
+        port: String,
+        #[source]
+        source: serialport::Error,
+    },
+
     /// Échec sur un rebond nommé (clé, authentification, réseau) : le message dit lequel.
     #[error("jump host \"{jump}\": {source}")]
     Jump {

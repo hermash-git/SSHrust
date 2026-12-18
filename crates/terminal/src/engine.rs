@@ -11,6 +11,7 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{self, Term, TermMode, color::Colors};
 use alacritty_terminal::vte::ansi::{self, Color, CursorShape as AnsiCursorShape, NamedColor};
 
+use crate::highlight::{Highlight, Highlighter};
 use crate::input::InputMode;
 use crate::links;
 use crate::search::{self, Search, SearchStatus};
@@ -177,6 +178,8 @@ pub struct Engine {
     replies: Vec<u8>,
     title: Option<String>,
     search: Option<Search>,
+    /// Règles de surlignage compilées (vide = aucune).
+    highlights: Highlighter,
     /// Expression des adresses, construite au premier survol.
     url_regex: Option<RegexSearch>,
     /// Lien survolé avec Ctrl : début, fin (grille) et adresse ouvrable.
@@ -199,6 +202,7 @@ impl Engine {
             replies: Vec::new(),
             title: None,
             search: None,
+            highlights: Highlighter::default(),
             url_regex: None,
             hovered: None,
         }
@@ -449,6 +453,12 @@ impl Engine {
         (Point::new(Line(line), Column(col.min(cols - 1))), side)
     }
 
+    /// Règles de surlignage, dans l'ordre de priorité (la première qui colore une cellule
+    /// l'emporte). Les règles invalides sont ignorées : voir [`crate::highlight::check`].
+    pub fn set_highlights(&mut self, rules: &[Highlight]) {
+        self.highlights = Highlighter::new(rules);
+    }
+
     pub fn set_palette(&mut self, palette: Palette) {
         self.palette = palette;
     }
@@ -497,6 +507,13 @@ impl Engine {
             }
         }
 
+        // Surlignage des mots-clés (zone affichée seulement, recalculé à chaque image).
+        let painted = if self.highlights.is_empty() {
+            Vec::new()
+        } else {
+            self.highlights.paint(&self.term, first, last, cols)
+        };
+
         for indexed in content.display_iter {
             let row = indexed.point.line.0 + offset as i32;
             let col = indexed.point.column.0;
@@ -512,6 +529,9 @@ impl Engine {
             }
             if flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
+            }
+            if let Some(color) = painted.get(row as usize * cols + col).copied().flatten() {
+                fg = color;
             }
             if flags.contains(Flags::HIDDEN) {
                 fg = bg;
@@ -1012,5 +1032,122 @@ mod tests {
         assert!(!e.snapshot().link_hovered);
         let mut e = engine(b"javascript:alert(1)");
         assert_eq!(e.hover_link(0, 3), None);
+    }
+
+    fn rule(pattern: &str, color: Rgb) -> Highlight {
+        Highlight {
+            pattern: pattern.into(),
+            color,
+        }
+    }
+
+    const RED: Rgb = Rgb::new(250, 0, 0);
+    const GREEN: Rgb = Rgb::new(0, 250, 0);
+    const YELLOW: Rgb = Rgb::new(250, 250, 0);
+
+    #[test]
+    fn highlights_color_text_without_touching_the_bytes() {
+        use crate::highlight::{regex_pattern, word_pattern};
+        let mut e = engine(b"eth0 is up, upload\r\nUP down");
+        let before = e.snapshot();
+        e.set_highlights(&[
+            rule(&word_pattern("is up"), YELLOW),
+            rule(&word_pattern("up"), RED),
+            rule(&regex_pattern(r"\beth\d+\b"), GREEN),
+        ]);
+        let s = e.snapshot();
+        // Texte et fonds inchangés : seule la couleur du texte bouge.
+        assert_eq!(s.row_text(0), before.row_text(0));
+        assert!(s.cells.iter().zip(&before.cells).all(|(a, b)| a.bg == b.bg));
+        let fg = |row: usize, col: usize| s.row(row)[col].fg;
+        assert!((0..4).all(|c| fg(0, c) == GREEN));
+        // « is up » passe avant « up » (ordre des règles).
+        assert!((5..10).all(|c| fg(0, c) == YELLOW));
+        // `upload` n'est pas le mot `up` ; casse ignorée : `UP` est coloré.
+        assert!((12..18).all(|c| fg(0, c) == palette().foreground));
+        assert_eq!((fg(1, 0), fg(1, 1)), (RED, RED));
+        assert_eq!(fg(1, 3), palette().foreground);
+        // Plus aucune règle : couleurs d'origine.
+        e.set_highlights(&[]);
+        assert_eq!(e.snapshot(), before);
+    }
+
+    #[test]
+    fn highlights_follow_wrapped_lines_and_yield_to_search_and_selection() {
+        use crate::highlight::word_pattern;
+        // 20 colonnes : le nom d'interface passe à la ligne suivante.
+        let mut e = engine(b"xxxxxxxxxxxxxxx GigabitEthernet0/1 up");
+        e.set_highlights(&[
+            rule(&word_pattern("GigabitEthernet0/1"), GREEN),
+            rule(&word_pattern("up"), RED),
+            // Invalide : ignorée sans empêcher les autres.
+            rule("(oups", YELLOW),
+        ]);
+        let s = e.snapshot();
+        assert_eq!(s.row(0)[16].fg, GREEN);
+        assert_eq!(s.row(1)[0].fg, GREEN);
+        assert_eq!(s.row(1)[13].fg, GREEN);
+        assert_eq!(s.row(1)[14].fg, palette().foreground);
+        assert_eq!(s.row(1)[15].fg, RED);
+        // La correspondance courante de la recherche garde ses couleurs.
+        e.search("up");
+        let s = e.snapshot();
+        assert_eq!(s.row(1)[15].fg, palette().search_focus_text);
+        assert_eq!(s.row(1)[15].bg, palette().search_focus);
+        e.clear_search();
+        e.start_selection(1, 15, false, SelectionKind::Simple);
+        e.update_selection(1, 16, true);
+        let s = e.snapshot();
+        assert_eq!(s.row(1)[15].bg, palette().selection);
+        assert_eq!(s.row(1)[15].fg, RED);
+    }
+
+    #[test]
+    fn highlights_stay_cheap_on_a_full_screen() {
+        use crate::highlight::{regex_pattern, word_pattern};
+        let mut e = Engine::new(200, 50, palette());
+        let line = "GigabitEthernet0/1 is up, line protocol is down  10.0.0.1/24 \
+                    aabb.ccdd.eeff  fe80::1  0 input errors, 0 CRC, 3 drops  warning ";
+        for _ in 0..2_000 {
+            e.feed(line.as_bytes());
+            e.feed(b"\r\n");
+        }
+        let rules = [
+            rule(
+                &regex_pattern(r"\b(administratively down|warn(ing)?)\b"),
+                YELLOW,
+            ),
+            rule(
+                &regex_pattern(r"\b(down|errors?|fail(ed|ure)?|denied|drops?|crc)\b"),
+                RED,
+            ),
+            rule(&regex_pattern(r"\b(up|connected|established)\b"), GREEN),
+            rule(
+                &regex_pattern(r"\b(\d{1,3}\.){3}\d{1,3}(/\d{1,2})?\b"),
+                Rgb::new(0, 0, 250),
+            ),
+            rule(
+                &regex_pattern(r"\b[0-9a-f]{1,4}(:[0-9a-f]{0,4}){2,7}\b"),
+                Rgb::new(0, 0, 250),
+            ),
+            rule(
+                &regex_pattern(r"\b[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}\b"),
+                RED,
+            ),
+            rule(&word_pattern("GigabitEthernet0/1"), GREEN),
+        ];
+        let plain = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(e.snapshot());
+        }
+        let plain = plain.elapsed() / 20;
+        e.set_highlights(&rules);
+        let colored = std::time::Instant::now();
+        for _ in 0..20 {
+            std::hint::black_box(e.snapshot());
+        }
+        let colored = colored.elapsed() / 20;
+        eprintln!("instantané 200×50 : {plain:?} sans règle, {colored:?} avec 7 groupes");
+        assert!(colored.as_millis() < 200, "{colored:?}");
     }
 }

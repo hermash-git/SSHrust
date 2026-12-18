@@ -15,7 +15,7 @@ Scope: everything marked **[v1]** comes first. The rest is **[final]**.
 
 Goal: see and start your connections.
 
-- Left sidebar: collapsible host groups, search field at the top, "+ New host" button at the bottom.
+- Left sidebar: collapsible host groups (nested folders since v0.3: `Customer/Site`, a "Folder settings" link on each folder, colour dot), search field at the top, "+ New host" button at the bottom.
 - Main area: host list with name, `user@address:port`, status dot (green / grey) and last connection.
 - Single click: selects the host.
 - Double-click or Enter: opens a session.
@@ -27,7 +27,15 @@ Goal: see and start your connections.
 
 - Fields: name, address, port (default 22), user.
 - Authentication: password, private key (file picker) or SSH agent.
-- Group and tags: plain fields.
+- Folder and tags: plain fields; the folder is a path (`Customer/Site`).
+- Folder settings [v0.3]: the same form opened from a folder (no name, address or port) sets default values for its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting, session log. An empty field inherits from the parent folder; a value set on the host wins. Inherited values are shown under each field.
+- Colour [v0.3]: a theme colour for the host card and its tab (for example production in red), own or inherited.
+- Actions [v0.3]: logon actions, in order: wait for a text (word or regex, delay 1 to 120 s), then send a command or a keychain secret (at most 16). A host without actions uses its folder's. The session header shows "Actions 1/2" with a "Stop" link while they run; a text not seen in time stops them with a message in the terminal.
+- Protocol [v0.3]: SSH, Telnet or Serial. Serial replaces address and port with "Serial port" (typed, or picked from "Detected ports" with "Refresh"), adds speed (pick list), data bits 5–8, stop bits 1–2, parity (none, odd, even) and flow control (none, XON/XOFF, RTS/CTS), and hides the same sections as Telnet, without the red box. Telnet sets port 23, hides Authentication, Server key, the user and the jump host, removes "Test connection", and shows a red box: not encrypted, everything (passwords included) crosses the network in clear text.
+- Highlighting [v0.3]: keyword highlighting rules for this host only (word or regex, theme colour), before the personal rules and presets.
+- Buttons [v0.3]: snippets shown as buttons below this host's terminal (order, removal, at most 20), saved with the host.
+- Session log [v0.3]: switch to log this host's terminal sessions, with the warning about secrets shown in clear text.
+- Passwords [v0.3]: passwords typed inside the session (sudo, su, enable…): name, optional prompt text (empty = usual prompts), "Press Enter after", masked password field (saved to the keychain; empty = asked at first use), order and removal, at most 8. A host without passwords takes its folder's. Telnet: red box, asked every time.
 - Buttons: "Test connection", "Save", "Cancel".
 - Validation: errors shown under the field concerned; "Save" is disabled while the form is invalid.
 - The connection test shows an in-progress state, then a readable success or failure.
@@ -41,6 +49,12 @@ Goal: the main screen, the one used most.
 - Status bar at the bottom: connected host, session duration, useful shortcuts.
 - Shortcuts: new tab, close tab, switch between tabs.
 - If the connection is lost: banner at the top of the area with "Reconnect" and "Close".
+- Button bar [v0.3]: below the terminal, only for hosts that have buttons; one click sends the snippet to the displayed session (no confirmation), buttons greyed out while disconnected, command shown on hover, "Edit" opens the host's Buttons section. Hidden everywhere with Ctrl+Shift+B, the palette or Settings › Terminal; the terminal takes the room back.
+- Session log [v0.3]: a "Log" badge in the session header when the session is logged (file path on hover); if the file cannot be written, a line in the terminal says so and the session goes on without a log.
+- Telnet [v0.3]: a red "Telnet · unencrypted" pill in the session header and in the status bar (also on the host card), which cannot be hidden; no SFTP link, no automatic reconnection. A logon action secret is asked every time, with a red warning and no "Remember" or keychain option.
+- Serial [v0.3]: a neutral "Serial · 9600 8N1" pill (line settings) in the session header, the status bar and on the host card; no SFTP link, no automatic reconnection (unplugged cable: plug it back, then "Reconnect").
+- Server passwords [v0.3]: a "Password" link in the session header when the host has passwords; when a password prompt is on the cursor line, a bar at the top right of the terminal offers "Type “sudo” (Ctrl+Shift+P)", "Other…" (several passwords: palette) and "Ignore"; the grid does not change size and nothing is sent without a click.
+- Split panes [v0.3]: 2 to 4 panes (Ctrl+Shift+D, Ctrl+Shift+E; "Split" and "Close pane" in the tab bar), each with its own session header, terminal and button bar; the active pane has a primary-colour frame, an empty pane says "Click a tab or drag it here". Dragging a tab highlights the pane under the pointer. Shared typing (Ctrl+Shift+I, "Shared typing" button): red banner on the right of the tab bar ("Typing goes to all N panes", "Stop") and red frames on every pane while it is on.
 
 ## 4. Modal prompts [v1]
 
@@ -51,6 +65,9 @@ Goal: the main screen, the one used most.
 ## 5. Settings
 
 - [v1]: dark / light theme, terminal font and size.
+- [v0.3] Highlighting: network presets (off by default, each with a sample in its colour) and personal rules for all sessions (word or regex, theme colour, order = priority).
+- [v0.3] Terminal: show or hide the button bar.
+- [v0.3] Session logs: warning, "Log every session" switch, folder (Choose…, Default), file name template with an example, timestamps, new file after 10 / 50 / 100 / 500 MB.
 - [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
 - Layout: page with sections on the left.
 

@@ -45,7 +45,11 @@ pub fn surface(background: Color, border_color: Option<Color>) -> container::Sty
 
 /// Pastille ronde de 8 px.
 pub fn status_dot<'a, M: 'a>(t: &Theme, status: Status) -> Element<'a, M> {
-    let color = status.color(&t.colors);
+    status_dot_color(t, status.color(&t.colors))
+}
+
+/// Pastille ronde d'une couleur donnée (repère de dossier ou d'hôte).
+pub fn status_dot_color<'a, M: 'a>(_t: &Theme, color: Color) -> Element<'a, M> {
     container(Space::new())
         .width(8)
         .height(8)
@@ -53,6 +57,22 @@ pub fn status_dot<'a, M: 'a>(t: &Theme, status: Status) -> Element<'a, M> {
             background: Some(Background::Color(color)),
             border: Border {
                 radius: 4.0.into(),
+                ..Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Trait vertical de couleur (repère d'un hôte sur sa carte).
+pub fn color_bar<'a, M: 'a>(color: Color) -> Element<'a, M> {
+    container(Space::new())
+        .width(4)
+        .height(18)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(color)),
+            border: Border {
+                radius: 2.0.into(),
                 ..Border::default()
             },
             ..container::Style::default()
@@ -155,6 +175,8 @@ fn ghost_style(c: &Colors, radius: f32, status: button::Status) -> button::Style
 }
 
 /// Onglet en pilule : pastille facultative, libellé, bouton de fermeture facultatif.
+/// Arguments séparés plutôt qu'une structure : un seul appelant, la barre d'onglets.
+#[allow(clippy::too_many_arguments)]
 pub fn tab<'a, M: Clone + 'a>(
     t: &Theme,
     label: String,
@@ -162,6 +184,9 @@ pub fn tab<'a, M: Clone + 'a>(
     active: bool,
     on_select: M,
     on_close: Option<M>,
+    on_press: Option<M>,
+    // Couleur de repère de l'hôte (production en rouge…) : cadre de l'onglet.
+    mark: Option<Color>,
 ) -> Element<'a, M> {
     let c = t.colors;
     let mut content = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);
@@ -171,14 +196,25 @@ pub fn tab<'a, M: Clone + 'a>(
     let label_color = if active { c.text } else { c.text_muted };
     content = content.push(text(label).size(t.text.md).color(label_color));
 
-    let select = button(content)
-        .padding([t.spacing.x(0.875), 0.0])
-        .on_press(on_select)
-        .style(move |_, _| button::Style {
-            background: None,
-            text_color: label_color,
-            ..button::Style::default()
-        });
+    // `on_press` : bouton enfoncé (début d'un glisser), la sélection se fait au relâché.
+    let select: Element<'a, M> = match on_press {
+        Some(press) => {
+            iced::widget::mouse_area(container(content).padding([t.spacing.x(0.875), 0.0]))
+                .on_press(press)
+                .on_release(on_select)
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into()
+        }
+        None => button(content)
+            .padding([t.spacing.x(0.875), 0.0])
+            .on_press(on_select)
+            .style(move |_, _| button::Style {
+                background: None,
+                text_color: label_color,
+                ..button::Style::default()
+            })
+            .into(),
+    };
 
     let mut inner = row![select]
         .spacing(t.spacing.x(0.75))
@@ -199,8 +235,8 @@ pub fn tab<'a, M: Clone + 'a>(
         .style(move |_| container::Style {
             background: active.then_some(Background::Color(c.surface_2)),
             border: Border {
-                color: if active { c.border_strong } else { c.border },
-                width: 1.0,
+                color: mark.unwrap_or(if active { c.border_strong } else { c.border }),
+                width: if mark.is_some() { 2.0 } else { 1.0 },
                 radius: radius.into(),
             },
             ..container::Style::default()
@@ -219,6 +255,23 @@ pub fn search_input<'a, M: Clone + 'a>(
 }
 
 /// Champ de formulaire ; `invalid` colore la bordure en rouge.
+/// Champ masqué (secret) sans identifiant de focus.
+pub fn masked_field<'a, M: Clone + 'a>(
+    t: &Theme,
+    placeholder: &str,
+    value: &str,
+    on_input: impl Fn(String) -> M + 'a,
+) -> Element<'a, M> {
+    styled_input(
+        t,
+        text_input(placeholder, value)
+            .on_input(on_input)
+            .secure(true),
+        false,
+    )
+    .into()
+}
+
 pub fn text_field<'a, M: Clone + 'a>(
     t: &Theme,
     placeholder: &str,
@@ -701,6 +754,72 @@ pub fn logo<'a, M: 'a>(t: &Theme, size: f32, with_name: bool) -> Element<'a, M> 
     .spacing(t.spacing.x(1.25))
     .align_y(Alignment::Center)
     .into()
+}
+
+/// Encadré d'avertissement (fond teinte d'alerte, bordure d'alerte).
+pub fn warning_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.warning_tint)),
+            border: Border {
+                color: c.warning,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Encadré rouge : risque à ne pas masquer (connexion non chiffrée).
+pub fn danger_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.error_tint)),
+            border: Border {
+                color: c.error,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Pastille neutre d'une session série : « Série · 9600 8N1 ».
+pub fn serial_pill<'a, M: 'a>(
+    t: &Theme,
+    line: &sshrust_core::serial::SerialSettings,
+) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("serial-pill", line = line.summary()))
+            .size(t.text.xs)
+            .color(c.accent),
+        c.accent_tint,
+    )
+}
+
+/// Pastille rouge « Telnet · non chiffré », impossible à masquer (en-tête de session,
+/// barre d'état, carte d'hôte).
+pub fn unencrypted_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("telnet-unencrypted"))
+            .size(t.text.xs)
+            .color(c.error),
+        c.error_tint,
+    )
 }
 
 #[cfg(test)]

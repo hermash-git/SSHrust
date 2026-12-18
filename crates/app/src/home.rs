@@ -6,7 +6,7 @@ use iced::widget::{
     Space, button, checkbox, column, container, mouse_area, opaque, row, scrollable, stack, text,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length};
-use sshrust_core::{Host, HostAuth};
+use sshrust_core::{Host, HostAuth, Protocol, folder_ancestors, normalize_folder};
 
 use crate::app::{App, Message, Modal, SECRET_INPUT, SecretKind};
 use crate::locking::VaultMessage;
@@ -41,17 +41,45 @@ impl App {
         hosts
     }
 
-    fn grouped_hosts(&self) -> Vec<(String, Vec<&Host>)> {
-        let mut groups: Vec<(String, Vec<&Host>)> = Vec::new();
-        for host in self.visible_hosts() {
-            // Nom affiché pour les hôtes sans groupe (aussi clé du repli des groupes).
-            let name = host.group.clone().unwrap_or_else(|| t!("home-no-group"));
-            match groups.last_mut() {
-                Some((last, hosts)) if *last == name => hosts.push(host),
-                _ => groups.push((name, vec![host])),
-            }
+    /// Sections de la page : un dossier (chemin) et ses hôtes directs, parents compris même
+    /// sans hôte direct (pour régler leurs valeurs héritées), puis les hôtes sans dossier.
+    /// Les sous-dossiers d'un dossier replié sont masqués.
+    fn grouped_hosts(&self) -> Vec<(Option<String>, Vec<&Host>)> {
+        let hosts = self.visible_hosts();
+        let folder = |h: &Host| h.group.as_deref().and_then(normalize_folder);
+        let mut paths: Vec<String> = hosts
+            .iter()
+            .filter_map(|h| folder(h))
+            .flat_map(|p| folder_ancestors(&p))
+            .collect();
+        paths.sort_by_key(|p| p.to_lowercase());
+        paths.dedup();
+        let mut sections: Vec<(Option<String>, Vec<&Host>)> = paths
+            .into_iter()
+            .filter(|p| {
+                !folder_ancestors(p)
+                    .iter()
+                    .skip(1)
+                    .any(|parent| self.collapsed.contains(parent))
+            })
+            .map(|p| {
+                let direct = hosts
+                    .iter()
+                    .filter(|h| folder(h).as_deref() == Some(p.as_str()))
+                    .copied()
+                    .collect();
+                (Some(p), direct)
+            })
+            .collect();
+        let loose: Vec<&Host> = hosts
+            .iter()
+            .filter(|h| folder(h).is_none())
+            .copied()
+            .collect();
+        if !loose.is_empty() {
+            sections.push((None, loose));
         }
-        groups
+        sections
     }
 
     pub(crate) fn home_view(&self) -> Element<'_, Message> {
@@ -87,13 +115,18 @@ impl App {
         }
     }
 
-    /// « 6 hôtes · 3 groupes · 2 en ligne maintenant ».
+    /// « 6 hôtes · 3 dossiers · 2 en ligne maintenant ».
     fn hosts_summary(&self) -> String {
         let Ok(store) = &self.store else {
             return String::new();
         };
         let hosts = store.hosts();
-        let groups: HashSet<&str> = hosts.iter().filter_map(|h| h.group.as_deref()).collect();
+        // Dossiers, parents compris (« Client/Site » compte « Client » et « Client/Site »).
+        let groups: HashSet<String> = hosts
+            .iter()
+            .filter_map(|h| h.group.as_deref().and_then(normalize_folder))
+            .flat_map(|p| folder_ancestors(&p))
+            .collect();
         let online = hosts.iter().filter(|h| self.host_online(h.id)).count();
         t!(
             "home-summary",
@@ -192,8 +225,8 @@ impl App {
             let mut grid = column![].spacing(t.spacing.x(3.0));
             let groups = self.grouped_hosts();
             let count = groups.len();
-            for (index, (group, hosts)) in groups.into_iter().enumerate() {
-                grid = grid.push(self.group_section(group, hosts, index + 1 == count));
+            for (index, (path, hosts)) in groups.into_iter().enumerate() {
+                grid = grid.push(self.group_section(path, hosts, index + 1 == count));
             }
             if self.ssh_config_new > 0 && can_edit {
                 grid = grid.push(self.import_banner());
@@ -253,25 +286,76 @@ impl App {
     /// éventuel sous la rangée de l'hôte concerné.
     fn group_section<'a>(
         &'a self,
-        group: String,
+        path: Option<String>,
         hosts: Vec<&'a Host>,
         last: bool,
     ) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
-        let collapsed = self.collapsed.contains(&group);
+        // Clé du repli : le chemin, ou le nom affiché pour les hôtes sans dossier.
+        let key = path.clone().unwrap_or_else(|| t!("home-no-group"));
+        let collapsed = self.collapsed.contains(&key);
+        // Dernier niveau seulement : les parents sont affichés au-dessus, en retrait.
+        let (name, depth) = match &path {
+            Some(p) => (
+                p.rsplit('/').next().unwrap_or(p).to_owned(),
+                p.matches('/').count(),
+            ),
+            None => (key.clone(), 0),
+        };
+        // Hôtes du dossier et de ses sous-dossiers (un parent sans hôte direct n'affiche pas 0).
+        let total = match &path {
+            Some(p) => self
+                .visible_hosts()
+                .iter()
+                .filter(|h| {
+                    h.group
+                        .as_deref()
+                        .and_then(normalize_folder)
+                        .is_some_and(|g| g == *p || g.starts_with(&format!("{p}/")))
+                })
+                .count(),
+            None => hosts.len(),
+        };
         let title = format!(
             "{}  ·  {}{}",
-            group.to_uppercase(),
-            hosts.len(),
+            name.to_uppercase(),
+            total,
             if collapsed { "  ▸" } else { "" }
         );
-        let header = mouse_area(text(title).size(t.text.sm).color(c.text_muted))
-            .on_press(Message::ToggleGroup(group))
-            .interaction(iced::mouse::Interaction::Pointer);
+        let mut header = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);
+        let settings = path
+            .as_deref()
+            .and_then(|p| self.store.as_ref().ok().and_then(|s| s.folder(p)));
+        if let Some(color) = settings.and_then(|f| f.color) {
+            header = header.push(ui::status_dot_color(
+                t,
+                crate::highlights::mark_color(t, color),
+            ));
+        }
+        header = header.push(
+            mouse_area(text(title).size(t.text.sm).color(c.text_muted))
+                .on_press(Message::ToggleGroup(key))
+                .interaction(iced::mouse::Interaction::Pointer),
+        );
+        if let Some(p) = &path
+            && self.store.is_ok()
+        {
+            header = header.push(ui::link_button(
+                t,
+                t!("home-folder-settings"),
+                Some(Message::EditFolder(p.clone())),
+            ));
+        }
         let mut section = column![header].spacing(t.spacing.x(1.5));
+        let indent = depth as f32 * t.spacing.x(2.5);
         if collapsed {
-            return section.into();
+            return container(section)
+                .padding(iced::Padding {
+                    left: indent,
+                    ..iced::Padding::ZERO
+                })
+                .into();
         }
         // Le dernier groupe se termine par la carte « + Ajouter un hôte ».
         let mut cards: Vec<Element<'a, Message>> = Vec::new();
@@ -305,7 +389,12 @@ impl App {
                 section = section.push(self.host_menu(host));
             }
         }
-        section.into()
+        container(section)
+            .padding(iced::Padding {
+                left: indent,
+                ..iced::Padding::ZERO
+            })
+            .into()
     }
 
     fn host_card<'a>(&'a self, host: &'a Host) -> Element<'a, Message> {
@@ -314,7 +403,7 @@ impl App {
         let selected = self.selected == Some(host.id);
         let online = self.host_online(host.id);
         let auth = match host.auth {
-            HostAuth::Password => t!("auth-password"),
+            HostAuth::Password | HostAuth::Inherit => t!("auth-password"),
             HostAuth::Key { .. } => t!("auth-key"),
             HostAuth::Agent => t!("auth-agent"),
         };
@@ -329,19 +418,29 @@ impl App {
             ),
             (false, None) => (t!("home-never-connected"), c.text_subtle),
         };
+        let ssh = host.protocol.is_ssh();
         let mut tags = row![].spacing(t.spacing.x(0.75));
+        // Telnet : repère rouge en premier, toujours affiché ; série : réglages de la ligne.
+        match host.protocol {
+            Protocol::Telnet => tags = tags.push(ui::unencrypted_pill(t)),
+            Protocol::Serial => tags = tags.push(ui::serial_pill(t, &host.serial_settings())),
+            Protocol::Ssh => {}
+        }
         for tag in &host.tags {
             tags = tags.push(ui::tag_chip(t, tag));
         }
-        let footer = row![
+        let mut footer = row![
             text(status).size(t.text.sm).color(status_color),
             Space::new().width(Length::Fill),
             ui::link_button(t, "Terminal", Some(Message::OpenHost(host.id))),
-            text("·").size(t.text.sm).color(c.text_subtle),
-            ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))),
-        ]
-        .spacing(t.spacing.x(0.75))
-        .align_y(Alignment::Center);
+        ];
+        // SFTP : SSH seulement.
+        if ssh {
+            footer = footer
+                .push(text("·").size(t.text.sm).color(c.text_subtle))
+                .push(ui::link_button(t, "SFTP", Some(Message::OpenSftp(host.id))));
+        }
+        let footer = footer.spacing(t.spacing.x(0.75)).align_y(Alignment::Center);
         let radius = t.radius.lg;
         mouse_area(
             container(
@@ -352,12 +451,19 @@ impl App {
                             .size(t.text.xl)
                             .font(ui::SEMIBOLD)
                             .color(c.text),
+                        // Couleur de repère (propre ou héritée du dossier).
+                        host.color
+                            .map(|color| ui::color_bar(crate::highlights::mark_color(t, color))),
                     ]
                     .spacing(t.spacing.x(1.25))
                     .align_y(Alignment::Center),
-                    text(format!("{} · {auth}", host.label()))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(if ssh {
+                        format!("{} · {auth}", host.label())
+                    } else {
+                        host.label()
+                    })
+                    .size(t.text.md)
+                    .color(c.text_muted),
                     container(tags).height(22),
                     footer,
                 ]
@@ -460,7 +566,11 @@ impl App {
         container(
             row![
                 ui::ghost_button(t, t!("menu-connect"), Some(Message::OpenHost(host.id))),
-                ui::ghost_button(t, t!("menu-open-sftp"), Some(Message::OpenSftp(host.id))),
+                ui::ghost_button(
+                    t,
+                    t!("menu-open-sftp"),
+                    (host.protocol == Protocol::Ssh).then_some(Message::OpenSftp(host.id))
+                ),
                 ui::ghost_button(t, t!("menu-edit"), Some(Message::EditHost(host.id))),
                 ui::ghost_button(
                     t,
@@ -534,6 +644,38 @@ impl App {
                     SecretKind::Passphrase => {
                         (t!("secret-passphrase-title"), t!("secret-passphrase"))
                     }
+                    SecretKind::Action { tab, .. } => {
+                        let expect = self
+                            .tabs
+                            .iter()
+                            .find(|t| t.id == tab)
+                            .and_then(|t| t.logon.as_ref())
+                            .map(|run| run.current().expect.clone())
+                            .unwrap_or_default();
+                        (
+                            t!("secret-action-title", expect = expect.as_str()),
+                            t!("secret-action"),
+                        )
+                    }
+                    SecretKind::SessionPassword { tab, password } => {
+                        let name = self
+                            .tab_passwords(tab)
+                            .into_iter()
+                            .find(|p| p.id == password)
+                            .map(|p| p.name)
+                            .unwrap_or_default();
+                        (
+                            t!("secret-session-password-title", name = name.as_str()),
+                            t!("secret-session-password"),
+                        )
+                    }
+                };
+                // Telnet : ni mémorisation ni trousseau, et l'avertissement « en clair ».
+                let telnet = match prompt.kind {
+                    SecretKind::Action { tab, .. } | SecretKind::SessionPassword { tab, .. } => {
+                        self.tab_is_telnet(tab)
+                    }
+                    _ => false,
                 };
                 column![
                     text(title).size(t.text.h4).color(c.text),
@@ -546,12 +688,19 @@ impl App {
                         Message::SecretInput,
                         Message::SecretSubmit,
                     ),
-                    checkbox(prompt.remember)
-                        .label(t!("secret-remember"))
-                        .on_toggle(Message::SecretRemember)
-                        .size(t.text.base)
-                        .text_size(t.text.md),
-                    if self.vault.vault().is_some() {
+                    if telnet {
+                        ui::danger_box(t, t!("secret-telnet-cleartext"))
+                    } else {
+                        checkbox(prompt.remember)
+                            .label(t!("secret-remember"))
+                            .on_toggle(Message::SecretRemember)
+                            .size(t.text.base)
+                            .text_size(t.text.md)
+                            .into()
+                    },
+                    if telnet {
+                        Space::new().into()
+                    } else if self.vault.vault().is_some() {
                         Element::from(
                             checkbox(prompt.save_to_vault)
                                 .label(t!("secret-save-to-vault"))
@@ -870,5 +1019,184 @@ impl App {
             ),
         ]
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sshrust_core::{Folder, HostStore, KnownHosts};
+
+    use super::*;
+    use crate::form::{AuthChoice, FormMessage, HostForm};
+    use crate::settings::Settings;
+
+    fn dir() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sshrust-folders-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn host(name: &str, folder: Option<&str>) -> Host {
+        Host {
+            passwords: Vec::new(),
+            id: 0,
+            name: name.into(),
+            address: format!("{name}.example"),
+            port: 22,
+            user: String::new(),
+            auth: HostAuth::Inherit,
+            group: folder.map(Into::into),
+            tags: Vec::new(),
+            fingerprint: None,
+            last_connected: None,
+            tunnels: Vec::new(),
+            jump: None,
+            import_jump: None,
+            highlights: Vec::new(),
+            buttons: Vec::new(),
+            log: false,
+            color: None,
+            actions: Vec::new(),
+            protocol: Default::default(),
+            serial: None,
+        }
+    }
+
+    /// « sw » dans Client › Site, « web » dans Client, « loose » sans dossier, « bastion »
+    /// dans Infra.
+    fn app() -> (App, [u64; 4]) {
+        let mut store = HostStore::load(dir().join("hosts.toml")).unwrap();
+        let sw = store.upsert(host("sw", Some("Client/Site")));
+        let web = store.upsert(host("web", Some("Client")));
+        let loose = store.upsert(Host {
+            user: "me".into(),
+            auth: HostAuth::Password,
+            ..host("loose", None)
+        });
+        let bastion = store.upsert(Host {
+            user: "jump".into(),
+            ..host("bastion", Some("Infra"))
+        });
+        let mut app = App::with(None, Settings::default(), None);
+        app.store = Ok(store);
+        (app, [sw, web, loose, bastion])
+    }
+
+    fn known_hosts() -> KnownHosts {
+        let dir = dir();
+        KnownHosts::new(dir.join("known_hosts"), vec![dir.join("openssh")])
+    }
+
+    fn sections(app: &App) -> Vec<(Option<String>, Vec<String>)> {
+        app.grouped_hosts()
+            .into_iter()
+            .map(|(p, hosts)| (p, hosts.iter().map(|h| h.name.clone()).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn nested_folders_show_their_parents_and_hide_under_a_collapsed_parent() {
+        let (mut app, _) = app();
+        let some = |p: &str| Some(p.to_owned());
+        assert_eq!(
+            sections(&app),
+            [
+                (some("Client"), vec!["web".to_owned()]),
+                (some("Client/Site"), vec!["sw".to_owned()]),
+                (some("Infra"), vec!["bastion".to_owned()]),
+                (None, vec!["loose".to_owned()]),
+            ]
+        );
+        // Un dossier parent sans hôte direct a quand même sa section (pour ses réglages).
+        app.search = "sw".into();
+        assert_eq!(
+            sections(&app),
+            [
+                (some("Client"), vec![]),
+                (some("Client/Site"), vec!["sw".to_owned()])
+            ]
+        );
+        app.search.clear();
+        let _ = app.update(Message::ToggleGroup("Client".into()));
+        let shown: Vec<_> = sections(&app).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(shown, [some("Client"), some("Infra"), None]);
+    }
+
+    #[test]
+    fn folder_settings_are_saved_and_editing_a_host_keeps_inheriting() {
+        let (mut app, [sw, web, _, bastion]) = app();
+        let store = || app.store.as_ref().unwrap();
+        assert_eq!(store().get(sw).unwrap().user, "");
+
+        // Réglages de « Client » : utilisateur, clé et rebond pour tous ses hôtes.
+        let mut form = HostForm::folder(
+            &Folder {
+                path: "Client".into(),
+                ..Folder::default()
+            },
+            "/home/u".into(),
+            known_hosts(),
+        );
+        form.user = "netops".into();
+        form.auth = AuthChoice::Agent;
+        form.jump = Some(bastion);
+        app.form = Some(form);
+        let _ = app.update(Message::Form(FormMessage::Save));
+        assert!(app.form.is_none(), "{:?}", app.notice);
+        let store = app.store.as_ref().unwrap();
+        for id in [sw, web] {
+            let h = store.get(id).unwrap();
+            assert_eq!((h.user.as_str(), &h.auth), ("netops", &HostAuth::Agent));
+            assert_eq!(h.jump, Some(bastion));
+        }
+        // Écrit sur disque et relu : mêmes valeurs.
+        let reloaded = HostStore::load(store.path()).unwrap();
+        assert_eq!(reloaded.get(sw), store.get(sw));
+
+        // Modifier l'hôte (formulaire sur l'hôte ENREGISTRÉ) ne fige pas l'héritage.
+        let raw = store.raw(sw).unwrap().clone();
+        let mut form = HostForm::edit(&raw, "/home/u".into(), known_hosts());
+        assert_eq!((form.user.as_str(), form.auth), ("", AuthChoice::Inherit));
+        form.inherited = store.inherited(Some("Client/Site"));
+        assert!(form.errors().is_empty(), "utilisateur vide mais hérité");
+        form.name = "sw-01".into();
+        app.form = Some(form);
+        let _ = app.update(Message::Form(FormMessage::Save));
+        let store = app.store.as_ref().unwrap();
+        assert_eq!(store.raw(sw).unwrap().user, "");
+        assert_eq!(store.get(sw).unwrap().name, "sw-01");
+        assert_eq!(store.get(sw).unwrap().user, "netops");
+    }
+
+    #[test]
+    fn a_folder_jump_that_makes_a_loop_is_refused() {
+        let (mut app, [_, _, _, bastion]) = app();
+        // « bastion » passe déjà par « web », rangé dans Client.
+        let web = app.store.as_ref().unwrap().hosts()[1].id;
+        app.store
+            .as_mut()
+            .unwrap()
+            .update(bastion, |h| h.jump = Some(web));
+        let mut form = HostForm::folder(
+            &Folder {
+                path: "Client".into(),
+                ..Folder::default()
+            },
+            "/home/u".into(),
+            known_hosts(),
+        );
+        form.jump = Some(bastion);
+        app.form = Some(form);
+        let _ = app.update(Message::Form(FormMessage::Save));
+        let form = app.form.as_ref().expect("refusé : la modale reste ouverte");
+        assert!(form.save_error.is_some());
+        let store = app.store.as_ref().unwrap();
+        assert!(store.folder("Client").is_none(), "réglage annulé");
+        assert_eq!(store.get(web).unwrap().jump, None);
     }
 }

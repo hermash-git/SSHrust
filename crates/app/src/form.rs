@@ -5,14 +5,24 @@ use std::path::{Path, PathBuf};
 use iced::widget::{Space, column, container, pick_list, row, scrollable, text};
 use iced::{Alignment, Element, Length, Task};
 use sshrust_core::known_hosts::{self, HostKeyStatus};
-use sshrust_core::{Host, HostAuth, KnownHosts, PublicKey};
+use sshrust_core::{
+    Folder, HighlightColor, HighlightRule, Host, HostAuth, KnownHosts, Protocol, PublicKey,
+    Zeroizing, normalize_folder,
+    serial::{self, FlowControl, Parity, SerialSettings},
+};
 
+use crate::buttons::{self, ButtonEdit, SnippetChoice};
+use crate::highlights::{self, RuleDraft, RuleEdit};
+use crate::logon::{self, ActionDraft, ActionEdit};
+use crate::passwords::{self, PasswordDraft, PasswordEdit};
 use crate::theme::Theme;
 use crate::tunnels::HostChoice;
 use crate::{fonts, t, ui};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthChoice {
+    /// Méthode du dossier (étape 22).
+    Inherit,
     Password,
     Key,
     Agent,
@@ -24,6 +34,11 @@ pub enum FormSection {
     General,
     Auth,
     HostKey,
+    Highlighting,
+    Buttons,
+    Actions,
+    Passwords,
+    Logging,
 }
 
 /// Résultat du bouton « Tester la connexion » (clé lue puis comparée à `known_hosts`).
@@ -65,6 +80,22 @@ pub enum FormMessage {
     /// Rebond choisi (identifiant 0 = connexion directe).
     Jump(HostChoice),
     Section(FormSection),
+    /// Règles de surlignage propres à l'hôte.
+    Highlight(RuleEdit),
+    /// Barre de boutons de l'hôte.
+    Buttons(ButtonEdit),
+    /// Actions à la connexion.
+    Action(ActionEdit),
+    /// Mots de passe à la demande.
+    Password(PasswordEdit),
+    /// Journal de session pour cet hôte.
+    Log(bool),
+    /// Couleur de repère (onglet, carte) ; `None` = héritée ou aucune.
+    Color(Option<HighlightColor>),
+    /// Transport : SSH, Telnet (non chiffré) ou port série.
+    Protocol(Protocol),
+    /// Réglages d'un hôte série.
+    Serial(SerialEdit),
     Test,
     /// Adresse, port testés et clé lue.
     Tested(Result<(String, u16, PublicKey), String>),
@@ -73,11 +104,27 @@ pub enum FormMessage {
     Cancel,
 }
 
+/// Modification des réglages d'un hôte série.
+#[derive(Debug, Clone)]
+pub enum SerialEdit {
+    /// Port choisi dans la liste des ports détectés (devient l'adresse).
+    Port(String),
+    Baud(u32),
+    DataBits(u8),
+    Parity(Parity),
+    StopBits(u8),
+    Flow(FlowControl),
+    /// Relire la liste des ports de la machine.
+    Refresh,
+}
+
 /// Ce que l'application doit faire après un message du formulaire.
 pub enum FormAction {
     None,
     Run(Task<FormMessage>),
     Save(Box<Host>),
+    /// Réglages d'un dossier (formulaire en mode dossier).
+    SaveFolder(Box<Folder>),
     Cancel,
 }
 
@@ -119,6 +166,39 @@ pub struct HostForm {
     pub jump: Option<u64>,
     /// Rebonds possibles (hôtes enregistrés qui ne créent pas de boucle), remplis par l'app.
     pub jump_choices: Vec<HostChoice>,
+    /// Règles de surlignage propres à l'hôte et règle en cours de saisie.
+    pub highlights: Vec<HighlightRule>,
+    pub highlight_draft: RuleDraft,
+    /// Barre de boutons (identifiants de snippets) et snippets proposés, remplis par l'app.
+    pub buttons: Vec<u64>,
+    pub snippet_choices: Vec<SnippetChoice>,
+    /// Actions à la connexion et action en cours de saisie.
+    pub actions: Vec<sshrust_core::LogonAction>,
+    /// Mots de passe à la demande (sans secret) ; les secrets saisis attendent l’enregistrement
+    /// dans `password_secrets`, alignés sur cette liste.
+    pub passwords: Vec<sshrust_core::SessionPassword>,
+    pub password_secrets: Vec<Option<Zeroizing<String>>>,
+    pub password_draft: PasswordDraft,
+    /// Identifiants dont le secret est dans le trousseau (affichage), remplis par l'app.
+    pub stored_secrets: std::collections::HashSet<u64>,
+    pub action_draft: ActionDraft,
+    /// Journal de session pour cet hôte.
+    pub log: bool,
+    /// Réglage global « toutes les sessions » (affichage seulement), rempli par l'app.
+    pub log_all: bool,
+    /// Couleur de repère propre (`None` = celle du dossier, ou aucune).
+    pub color: Option<HighlightColor>,
+    /// Transport de l'hôte (jamais pour un dossier : il ne se règle que par hôte).
+    pub protocol: Protocol,
+    /// Réglages de la ligne (hôte série) et ports détectés sur cette machine.
+    pub serial: SerialSettings,
+    pub serial_ports: Vec<String>,
+    /// Mode dossier : chemin du dossier dont on règle les valeurs (pas d'adresse, pas de
+    /// clé du serveur). `None` = formulaire d'hôte.
+    folder: Option<String>,
+    /// Ce que les dossiers parents transmettent (indications « hérité : … »), rempli par
+    /// l'app à chaque changement de dossier.
+    pub inherited: Folder,
     pub probe: Probe,
     pub save_error: Option<String>,
     pub section: FormSection,
@@ -144,6 +224,24 @@ impl HostForm {
             tunnels: Vec::new(),
             jump: None,
             jump_choices: Vec::new(),
+            highlights: Vec::new(),
+            highlight_draft: RuleDraft::default(),
+            buttons: Vec::new(),
+            snippet_choices: Vec::new(),
+            actions: Vec::new(),
+            passwords: Vec::new(),
+            password_secrets: Vec::new(),
+            password_draft: PasswordDraft::default(),
+            stored_secrets: Default::default(),
+            action_draft: ActionDraft::default(),
+            log: false,
+            log_all: false,
+            color: None,
+            protocol: Protocol::Ssh,
+            serial: SerialSettings::default(),
+            serial_ports: Vec::new(),
+            folder: None,
+            inherited: Folder::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -155,6 +253,7 @@ impl HostForm {
     pub fn edit(host: &Host, home: PathBuf, known_hosts: KnownHosts) -> Self {
         let (auth, key_path) = match &host.auth {
             HostAuth::Password => (AuthChoice::Password, "~/.ssh/id_ed25519".to_owned()),
+            HostAuth::Inherit => (AuthChoice::Inherit, "~/.ssh/id_ed25519".to_owned()),
             HostAuth::Key { path } => (AuthChoice::Key, path.display().to_string()),
             HostAuth::Agent => (AuthChoice::Agent, String::new()),
         };
@@ -174,6 +273,28 @@ impl HostForm {
             tunnels: host.tunnels.clone(),
             jump: host.jump,
             jump_choices: Vec::new(),
+            highlights: host.highlights.clone(),
+            highlight_draft: RuleDraft::default(),
+            buttons: host.buttons.clone(),
+            snippet_choices: Vec::new(),
+            actions: host.actions.clone(),
+            passwords: host.passwords.clone(),
+            password_secrets: vec![None; host.passwords.len()],
+            password_draft: PasswordDraft::default(),
+            stored_secrets: Default::default(),
+            action_draft: ActionDraft::default(),
+            log: host.log,
+            log_all: false,
+            color: host.color,
+            protocol: host.protocol,
+            serial: host.serial_settings(),
+            serial_ports: if host.protocol == Protocol::Serial {
+                serial::list_ports()
+            } else {
+                Vec::new()
+            },
+            folder: None,
+            inherited: Folder::default(),
             probe: Probe::Idle,
             save_error: None,
             section: FormSection::General,
@@ -182,8 +303,47 @@ impl HostForm {
         }
     }
 
+    /// Formulaire des réglages d'un dossier : mêmes sections que pour un hôte, sans adresse ni
+    /// clé du serveur ; chaque champ vide laisse passer la valeur du dossier parent.
+    pub fn folder(folder: &Folder, home: PathBuf, known_hosts: KnownHosts) -> Self {
+        let mut form = Self::new(home, "", known_hosts);
+        let (auth, key_path) = match &folder.auth {
+            None | Some(HostAuth::Inherit) => (AuthChoice::Inherit, form.key_path.clone()),
+            Some(HostAuth::Password) => (AuthChoice::Password, form.key_path.clone()),
+            Some(HostAuth::Key { path }) => (AuthChoice::Key, path.display().to_string()),
+            Some(HostAuth::Agent) => (AuthChoice::Agent, String::new()),
+        };
+        form.folder = Some(folder.path.clone());
+        form.group = folder.path.clone();
+        form.user = folder.user.clone().unwrap_or_default();
+        form.auth = auth;
+        form.key_path = key_path;
+        form.jump = folder.jump;
+        form.log = folder.log;
+        form.color = folder.color;
+        form.buttons = folder.buttons.clone();
+        form.highlights = folder.highlights.clone();
+        form.actions = folder.actions.clone();
+        form.passwords = folder.passwords.clone();
+        form.password_secrets = vec![None; folder.passwords.len()];
+        form
+    }
+
     pub fn is_editing(&self) -> bool {
-        self.editing.is_some()
+        self.editing.is_some() || self.folder.is_some()
+    }
+
+    /// Chemin du dossier réglé (mode dossier).
+    pub fn folder_path(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
+    /// Dossier dont les valeurs s'appliquent : celui de l'hôte, ou le PARENT du dossier réglé.
+    pub fn inherit_from(&self) -> Option<String> {
+        match &self.folder {
+            Some(path) => path.rsplit_once('/').map(|(parent, _)| parent.to_owned()),
+            None => normalize_folder(&self.group),
+        }
     }
 
     fn port_value(&self) -> Option<u16> {
@@ -206,6 +366,26 @@ impl HostForm {
                 None
             }
         };
+        // Utilisateur vide permis s'il vient d'un dossier (toujours pour un dossier). Telnet et
+        // série : l'identifiant se tape dans le terminal, le champ n'existe pas.
+        let user_optional =
+            self.folder.is_some() || self.inherited.user.is_some() || self.is_direct();
+        let user = if user_optional && self.user.trim().is_empty() {
+            None
+        } else {
+            required(
+                &self.user,
+                || t!("form-error-user"),
+                || t!("form-error-user-space"),
+            )
+        };
+        if self.folder.is_some() {
+            return Errors {
+                user,
+                key_path: self.key_path_error(),
+                ..Errors::default()
+            };
+        }
         Errors {
             name: self.name.trim().is_empty().then(|| t!("form-error-name")),
             address: required(
@@ -213,22 +393,71 @@ impl HostForm {
                 || t!("form-error-address"),
                 || t!("form-error-address-space"),
             ),
-            port: self.port_value().is_none().then(|| t!("form-error-port")),
-            user: required(
-                &self.user,
-                || t!("form-error-user"),
-                || t!("form-error-user-space"),
-            ),
-            key_path: match self.auth {
-                AuthChoice::Key if self.key_path.trim().is_empty() => {
-                    Some(t!("form-error-key-path"))
-                }
-                AuthChoice::Key if !self.key_path_expanded().is_file() => {
-                    Some(t!("form-error-key-missing"))
-                }
-                _ => None,
-            },
+            // Série : pas de port réseau (l'adresse est le nom du port série).
+            port: (!self.is_serial() && self.port_value().is_none()).then(|| t!("form-error-port")),
+            user,
+            key_path: self.key_path_error(),
         }
+    }
+
+    /// Hôte Telnet : liaison non chiffrée (encadré rouge).
+    pub fn is_telnet(&self) -> bool {
+        self.folder.is_none() && self.protocol == Protocol::Telnet
+    }
+
+    /// Hôte série : port de la machine au lieu d'une adresse réseau.
+    pub fn is_serial(&self) -> bool {
+        self.folder.is_none() && self.protocol == Protocol::Serial
+    }
+
+    /// Hôte joint sans SSH (Telnet, série) : pas d'authentification SSH, de clé du serveur ni
+    /// de rebond.
+    pub fn is_direct(&self) -> bool {
+        self.folder.is_none() && !self.protocol.is_ssh()
+    }
+
+    fn key_path_error(&self) -> Option<String> {
+        if self.is_direct() {
+            return None;
+        }
+        match self.auth {
+            AuthChoice::Key if self.key_path.trim().is_empty() => Some(t!("form-error-key-path")),
+            AuthChoice::Key if !self.key_path_expanded().is_file() => {
+                Some(t!("form-error-key-missing"))
+            }
+            _ => None,
+        }
+    }
+
+    fn host_auth(&self) -> HostAuth {
+        match self.auth {
+            AuthChoice::Inherit => HostAuth::Inherit,
+            AuthChoice::Password => HostAuth::Password,
+            AuthChoice::Key => HostAuth::Key {
+                path: self.key_path_expanded(),
+            },
+            AuthChoice::Agent => HostAuth::Agent,
+        }
+    }
+
+    /// Réglages du dossier prêts à enregistrer (mode dossier), ou `None`.
+    pub fn to_folder(&self) -> Option<Folder> {
+        let path = self.folder.clone()?;
+        if !self.errors().is_empty() {
+            return None;
+        }
+        Some(Folder {
+            passwords: self.passwords.clone(),
+            path,
+            user: Some(self.user.trim().to_owned()).filter(|u| !u.is_empty()),
+            auth: Some(self.host_auth()).filter(|a| *a != HostAuth::Inherit),
+            jump: self.jump,
+            log: self.log,
+            color: self.color,
+            buttons: self.buttons.clone(),
+            highlights: self.highlights.clone(),
+            actions: self.actions.clone(),
+        })
     }
 
     /// Hôte prêt à enregistrer, ou `None` si le formulaire est invalide.
@@ -236,20 +465,19 @@ impl HostForm {
         if !self.errors().is_empty() {
             return None;
         }
-        let auth = match self.auth {
-            AuthChoice::Password => HostAuth::Password,
-            AuthChoice::Key => HostAuth::Key {
-                path: self.key_path_expanded(),
-            },
-            AuthChoice::Agent => HostAuth::Agent,
-        };
-        let group = Some(self.group.trim().to_owned()).filter(|g| !g.is_empty());
+        let auth = self.host_auth();
+        let group = normalize_folder(&self.group);
         let tags = parse_tags(&self.tags);
         Some(Host {
+            passwords: self.passwords.clone(),
             id: self.editing.unwrap_or(0),
             name: self.name.trim().to_owned(),
             address: self.address.trim().to_owned(),
-            port: self.port_value()?,
+            port: if self.is_serial() {
+                0
+            } else {
+                self.port_value()?
+            },
             user: self.user.trim().to_owned(),
             auth,
             group,
@@ -259,6 +487,13 @@ impl HostForm {
             tunnels: self.tunnels.clone(),
             jump: self.jump,
             import_jump: None,
+            highlights: self.highlights.clone(),
+            buttons: self.buttons.clone(),
+            log: self.log,
+            color: self.color,
+            actions: self.actions.clone(),
+            protocol: self.protocol,
+            serial: self.is_serial().then_some(self.serial),
         })
     }
 
@@ -352,6 +587,52 @@ impl HostForm {
                 self.probe = Probe::Idle;
             }
             FormMessage::Section(section) => self.section = section,
+            FormMessage::Highlight(edit) => {
+                // Enregistré avec l'hôte (bouton « Enregistrer »), pas tout de suite.
+                self.highlight_draft.apply(edit, &mut self.highlights);
+            }
+            // Comme le surlignage : enregistré avec l'hôte.
+            FormMessage::Buttons(edit) => edit.apply(&mut self.buttons),
+            FormMessage::Action(edit) => {
+                self.action_draft.apply(edit, &mut self.actions);
+            }
+            FormMessage::Password(edit) => {
+                self.password_draft
+                    .apply(edit, &mut self.passwords, &mut self.password_secrets);
+            }
+            FormMessage::Log(on) => self.log = on,
+            FormMessage::Color(color) => self.color = color,
+            FormMessage::Protocol(protocol) => {
+                // Port par défaut de l'ancien transport (ou vide) : celui du nouveau.
+                let port = self.port.trim();
+                if port.is_empty() || port == self.protocol.default_port().to_string() {
+                    self.port = protocol.default_port().to_string();
+                    self.endpoint_changed();
+                }
+                self.protocol = protocol;
+                if !protocol.is_ssh() {
+                    self.probe = Probe::Idle;
+                    if matches!(self.section, FormSection::Auth | FormSection::HostKey) {
+                        self.section = FormSection::General;
+                    }
+                }
+                if protocol == Protocol::Serial {
+                    self.serial_ports = serial::list_ports();
+                }
+            }
+            FormMessage::Serial(edit) => match edit {
+                SerialEdit::Port(port) => {
+                    self.address = port;
+                    self.endpoint_changed();
+                }
+                SerialEdit::Baud(baud) => self.serial.baud = baud,
+                SerialEdit::DataBits(bits) => self.serial.data_bits = bits,
+                SerialEdit::Parity(parity) => self.serial.parity = parity,
+                SerialEdit::StopBits(bits) => self.serial.stop_bits = bits,
+                SerialEdit::Flow(flow) => self.serial.flow = flow,
+                SerialEdit::Refresh => self.serial_ports = serial::list_ports(),
+            },
+            FormMessage::Test if self.is_direct() => {}
             FormMessage::Test => {
                 // Le résultat du test s'affiche dans la section « Clé du serveur ».
                 self.section = FormSection::HostKey;
@@ -393,6 +674,11 @@ impl HostForm {
                     };
                 }
             }
+            FormMessage::Save if self.folder.is_some() => {
+                if let Some(folder) = self.to_folder() {
+                    return FormAction::SaveFolder(Box::new(folder));
+                }
+            }
             FormMessage::Save => {
                 if let Some(host) = self.to_host() {
                     return FormAction::Save(Box::new(host));
@@ -412,16 +698,20 @@ impl HostForm {
         let header = container(
             row![
                 column![
-                    text(if self.is_editing() {
-                        t!("form-edit-title")
-                    } else {
-                        t!("palette-new-host")
+                    text(match (&self.folder, self.is_editing()) {
+                        (Some(path), _) => t!("form-folder-title", path = folder_label(path)),
+                        (None, true) => t!("form-edit-title"),
+                        (None, false) => t!("palette-new-host"),
                     })
                     .size(t.text.h3)
                     .color(c.text),
-                    text(t!("form-subtitle"))
-                        .size(t.text.md)
-                        .color(c.text_muted),
+                    text(if self.folder.is_some() {
+                        t!("form-folder-subtitle")
+                    } else {
+                        t!("form-subtitle")
+                    })
+                    .size(t.text.md)
+                    .color(c.text_muted),
                 ]
                 .spacing(t.spacing.x(0.75))
                 .width(Length::Fill),
@@ -445,19 +735,56 @@ impl HostForm {
                     self.section == FormSection::General,
                     FormMessage::Section(FormSection::General),
                 ),
-                ui::nav_item(
+                // Ni authentification SSH ni clé de serveur pour Telnet et le série.
+                (!self.is_direct()).then(|| ui::nav_item(
                     t,
                     t!("form-section-auth"),
                     badge(errors.key_path.is_some()),
                     self.section == FormSection::Auth,
                     FormMessage::Section(FormSection::Auth),
-                ),
-                ui::nav_item(
+                )),
+                // Pas de clé de serveur pour un dossier.
+                (self.folder.is_none() && !self.is_direct()).then(|| ui::nav_item(
                     t,
                     t!("form-section-host-key"),
                     None,
                     self.section == FormSection::HostKey,
                     FormMessage::Section(FormSection::HostKey),
+                )),
+                ui::nav_item(
+                    t,
+                    t!("form-section-highlighting"),
+                    None,
+                    self.section == FormSection::Highlighting,
+                    FormMessage::Section(FormSection::Highlighting),
+                ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-buttons"),
+                    None,
+                    self.section == FormSection::Buttons,
+                    FormMessage::Section(FormSection::Buttons),
+                ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-actions"),
+                    None,
+                    self.section == FormSection::Actions,
+                    FormMessage::Section(FormSection::Actions),
+                ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-passwords"),
+                    None,
+                    self.section == FormSection::Passwords,
+                    FormMessage::Section(FormSection::Passwords),
+                ),
+                ui::nav_item(
+                    t,
+                    t!("form-section-logging"),
+                    None,
+                    self.section == FormSection::Logging,
+                    FormMessage::Section(FormSection::Logging),
                 ),
             ]
             .spacing(t.spacing.x(0.5)),
@@ -478,6 +805,167 @@ impl HostForm {
             ]
             .spacing(t.spacing.x(2.0))
             .into(),
+            FormSection::Highlighting => column![
+                column![
+                    text(t!("form-section-highlighting"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-highlighting-hint")
+                        } else {
+                            t!("form-highlighting-hint")
+                        }
+                    ),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                highlights::editor(
+                    t,
+                    &self.highlights,
+                    &self.highlight_draft,
+                    "form-hl-pattern",
+                    FormMessage::Highlight,
+                ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Buttons => column![
+                column![
+                    text(t!("form-section-buttons"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-buttons-hint")
+                        } else {
+                            t!("form-buttons-hint")
+                        }
+                    ),
+                    // Barre vide : celle du dossier s'affiche.
+                    (self.buttons.is_empty() && !self.inherited.buttons.is_empty()).then(|| {
+                        ui::caption(
+                            t,
+                            t!(
+                                "form-buttons-inherited",
+                                count = self.inherited.buttons.len()
+                            ),
+                        )
+                    }),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                buttons::editor(
+                    t,
+                    &self.buttons,
+                    &self.snippet_choices,
+                    FormMessage::Buttons
+                ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Actions => column![
+                column![
+                    text(t!("form-section-actions"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-actions-hint")
+                        } else {
+                            t!("form-actions-hint")
+                        }
+                    ),
+                    // Liste vide : celle du dossier s'exécute.
+                    (self.actions.is_empty() && !self.inherited.actions.is_empty()).then(|| {
+                        ui::caption(
+                            t,
+                            t!(
+                                "form-actions-inherited",
+                                count = self.inherited.actions.len()
+                            ),
+                        )
+                    }),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                logon::editor(t, &self.actions, &self.action_draft, FormMessage::Action),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Passwords => column![
+                column![
+                    text(t!("form-section-passwords"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(
+                        t,
+                        if self.folder.is_some() {
+                            t!("form-folder-passwords-hint")
+                        } else {
+                            t!("form-passwords-hint")
+                        }
+                    ),
+                    (self.passwords.is_empty() && !self.inherited.passwords.is_empty()).then(
+                        || {
+                            ui::caption(
+                                t,
+                                t!(
+                                    "form-passwords-inherited",
+                                    count = self.inherited.passwords.len()
+                                ),
+                            )
+                        }
+                    ),
+                    self.is_telnet()
+                        .then(|| ui::danger_box(t, t!("form-passwords-telnet"))),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                passwords::editor(
+                    t,
+                    &self.passwords,
+                    &self.password_secrets,
+                    &self.stored_secrets,
+                    &self.password_draft,
+                    FormMessage::Password
+                ),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
+            FormSection::Logging => column![
+                column![
+                    text(t!("form-section-logging"))
+                        .size(t.text.xl)
+                        .color(c.text),
+                    ui::caption(t, t!("form-logging-hint")),
+                ]
+                .spacing(t.spacing.x(0.5)),
+                row![
+                    ui::switch(t, self.log, FormMessage::Log),
+                    text(if self.folder.is_some() {
+                        t!("form-folder-logging-switch")
+                    } else {
+                        t!("form-logging-switch")
+                    })
+                    .size(t.text.base)
+                    .color(c.text),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+                ui::caption(
+                    t,
+                    if self.log_all {
+                        t!("form-logging-all")
+                    } else if self.inherited.log {
+                        t!("form-logging-inherited")
+                    } else {
+                        t!("form-logging-where")
+                    }
+                ),
+                ui::warning_box(t, t!("log-warning")),
+            ]
+            .spacing(t.spacing.x(2.0))
+            .into(),
         };
         let body = row![
             nav,
@@ -488,7 +976,10 @@ impl HostForm {
         .height(BODY_HEIGHT);
 
         let can_test = errors.address.is_none() && errors.port.is_none();
-        let test_button = if self.probe == Probe::Running {
+        let test_button = if self.folder.is_some() || self.is_direct() {
+            // Un dossier n'a pas d'adresse à tester ; Telnet et série n'ont pas de clé de serveur.
+            Space::new().into()
+        } else if self.probe == Probe::Running {
             ui::link_button(t, t!("form-testing"), None)
         } else {
             ui::link_button(t, t!("form-test"), can_test.then_some(FormMessage::Test))
@@ -562,92 +1053,334 @@ impl HostForm {
     fn general_view<'a>(&'a self, t: &'a Theme, errors: &Errors) -> Element<'a, FormMessage> {
         let c = t.colors;
         let gap = t.spacing.x(3.0);
+        // Utilisateur : la valeur héritée sert d'indication quand le champ est vide.
+        let user_hint = match &self.inherited.user {
+            Some(user) => t!("form-inherited", value = user.as_str()),
+            None => "root".to_owned(),
+        };
+        let user = self.field(
+            t,
+            t!("form-user"),
+            &user_hint,
+            &self.user,
+            errors.user.clone(),
+            FormMessage::User,
+        );
+        if self.folder.is_some() {
+            return column![
+                ui::caption(t, t!("form-folder-hint")),
+                row![user, self.jump_view(t)].spacing(gap),
+                self.color_view(t),
+            ]
+            .spacing(t.spacing.x(2.5))
+            .into();
+        }
         let mut tags = row![].spacing(t.spacing.x(0.75));
         for tag in parse_tags(&self.tags) {
             tags = tags.push(ui::tag_chip(t, &tag));
         }
+        let telnet = self.is_telnet();
+        let serial = self.is_serial();
+        // Telnet et série : l'identifiant se tape dans le terminal, pas de rebond.
+        let user: Element<'a, FormMessage> = if self.is_direct() {
+            Space::new().width(Length::Fill).into()
+        } else {
+            user
+        };
+        let jump: Element<'a, FormMessage> = if self.is_direct() {
+            Space::new().width(Length::Fill).into()
+        } else {
+            self.jump_view(t)
+        };
+        let protocol = column![
+            text(t!("form-protocol"))
+                .size(t.text.md)
+                .color(c.text_muted),
+            ui::segmented(
+                t,
+                &[
+                    (Protocol::Ssh, "SSH".to_owned()),
+                    (Protocol::Telnet, "Telnet".to_owned()),
+                    (Protocol::Serial, t!("form-protocol-serial")),
+                ],
+                self.protocol,
+                FormMessage::Protocol,
+            ),
+        ]
+        .spacing(t.spacing.x(0.75));
+        let mut col = column![protocol].spacing(t.spacing.x(2.5));
+        if telnet {
+            col = col.push(ui::danger_box(t, t!("form-telnet-warning")));
+        }
+        col.push(
+            column![
+                row![
+                    self.field(
+                        t,
+                        t!("form-name"),
+                        &t!("form-name-placeholder"),
+                        &self.name,
+                        errors.name.clone(),
+                        FormMessage::Name
+                    ),
+                    self.field(
+                        t,
+                        t!("form-group"),
+                        &t!("form-group-placeholder"),
+                        &self.group,
+                        None,
+                        FormMessage::Group
+                    ),
+                ]
+                .spacing(gap),
+                if serial {
+                    self.serial_view(t, errors.address.clone())
+                } else {
+                    row![
+                        self.field(
+                            t,
+                            t!("form-address"),
+                            &t!("form-address-placeholder"),
+                            &self.address,
+                            errors.address.clone(),
+                            FormMessage::Address,
+                        ),
+                        row![
+                            container(self.field(
+                                t,
+                                t!("form-port"),
+                                if telnet { "23" } else { "22" },
+                                &self.port,
+                                errors.port.clone(),
+                                FormMessage::Port
+                            ))
+                            .width(96),
+                            user,
+                        ]
+                        .spacing(t.spacing.x(3.0))
+                        .width(Length::Fill),
+                    ]
+                    .spacing(gap)
+                    .into()
+                },
+                row![
+                    column![
+                        self.field(
+                            t,
+                            t!("form-tags"),
+                            &t!("form-tags-placeholder"),
+                            &self.tags,
+                            None,
+                            FormMessage::Tags,
+                        ),
+                        tags,
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .width(Length::Fill),
+                    jump,
+                ]
+                .spacing(gap),
+                self.color_view(t),
+                text(t!("form-tags-hint"))
+                    .size(t.text.sm)
+                    .color(c.text_subtle),
+            ]
+            .spacing(t.spacing.x(2.5)),
+        )
+        .into()
+    }
+
+    /// Couleur de repère : aucune propre (celle du dossier s'il en a une), ou une des six
+    /// couleurs du thème.
+    fn color_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let palette = t.terminal_palette();
+        let none_label = match self.inherited.color {
+            Some(color) => t!(
+                "form-color-inherited",
+                color = highlights::color_label(color)
+            ),
+            None => t!("form-color-none"),
+        };
+        let none = if self.color.is_none() {
+            ui::secondary_button(t, none_label, None)
+        } else {
+            ui::ghost_button(t, none_label, Some(FormMessage::Color(None)))
+        };
+        let mut swatches = row![none]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center);
+        for color in HighlightColor::ALL {
+            swatches = swatches.push(highlights::swatch(
+                t,
+                &palette,
+                color,
+                self.color == Some(color),
+                FormMessage::Color(Some(color)),
+            ));
+        }
+        column![
+            text(t!("form-color")).size(t.text.md).color(c.text_muted),
+            swatches,
+            ui::caption(t, t!("form-color-hint")),
+        ]
+        .spacing(t.spacing.x(0.75))
+        .into()
+    }
+
+    /// Liste « Rebond » : connexion directe (ou rebond du dossier) ou à travers un autre
+    /// hôte enregistré.
+    /// Hôte série : nom du port (tapé ou choisi parmi les ports détectés) et réglages de la
+    /// ligne.
+    fn serial_view<'a>(
+        &'a self,
+        t: &'a Theme,
+        address_error: Option<String>,
+    ) -> Element<'a, FormMessage> {
+        let c = t.colors;
+        let gap = t.spacing.x(2.5);
+        let label = |s: String| text(s).size(t.text.md).color(c.text_muted);
+        fn edit<V>(e: fn(V) -> SerialEdit) -> impl Fn(V) -> FormMessage {
+            move |v| FormMessage::Serial(e(v))
+        }
+        let detected: Element<'a, FormMessage> = if self.serial_ports.is_empty() {
+            text(t!("form-serial-no-ports"))
+                .size(t.text.sm)
+                .color(c.text_subtle)
+                .into()
+        } else {
+            let selected = self
+                .serial_ports
+                .iter()
+                .find(|p| **p == self.address.trim())
+                .cloned();
+            pick_list(
+                self.serial_ports.as_slice(),
+                selected,
+                edit(SerialEdit::Port),
+            )
+            .placeholder(t!("form-serial-detected"))
+            .text_size(t.text.base)
+            .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+            .width(Length::Fill)
+            .style(ui::pick_list_style(t))
+            .into()
+        };
+        let baud = pick_list(
+            serial::COMMON_BAUD_RATES.as_slice(),
+            Some(self.serial.baud),
+            edit(SerialEdit::Baud),
+        )
+        .text_size(t.text.base)
+        .padding([t.spacing.x(1.25), t.spacing.x(1.5)])
+        .width(Length::Fill)
+        .style(ui::pick_list_style(t));
         column![
             row![
                 self.field(
                     t,
-                    t!("form-name"),
-                    &t!("form-name-placeholder"),
-                    &self.name,
-                    errors.name.clone(),
-                    FormMessage::Name
+                    t!("form-serial-port"),
+                    &t!("form-serial-port-placeholder"),
+                    &self.address,
+                    address_error,
+                    FormMessage::Address,
                 ),
-                self.field(
-                    t,
-                    t!("form-group"),
-                    &t!("form-group-placeholder"),
-                    &self.group,
-                    None,
-                    FormMessage::Group
-                ),
+                column![
+                    label(t!("form-serial-detected")),
+                    row![
+                        detected,
+                        ui::ghost_button(
+                            t,
+                            t!("form-serial-refresh"),
+                            Some(FormMessage::Serial(SerialEdit::Refresh)),
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(t.spacing.x(0.75))
+                .width(Length::Fill),
             ]
             .spacing(gap),
             row![
-                self.field(
-                    t,
-                    t!("form-address"),
-                    &t!("form-address-placeholder"),
-                    &self.address,
-                    errors.address.clone(),
-                    FormMessage::Address,
-                ),
-                row![
-                    container(self.field(
+                column![label(t!("form-serial-baud")), baud]
+                    .spacing(t.spacing.x(0.75))
+                    .width(Length::Fill),
+                column![
+                    label(t!("form-serial-data-bits")),
+                    ui::segmented(
                         t,
-                        t!("form-port"),
-                        "22",
-                        &self.port,
-                        errors.port.clone(),
-                        FormMessage::Port
-                    ))
-                    .width(96),
-                    self.field(
-                        t,
-                        t!("form-user"),
-                        "root",
-                        &self.user,
-                        errors.user.clone(),
-                        FormMessage::User
+                        &[(5u8, "5"), (6, "6"), (7, "7"), (8, "8")],
+                        self.serial.data_bits,
+                        edit(SerialEdit::DataBits),
                     ),
                 ]
-                .spacing(t.spacing.x(3.0))
-                .width(Length::Fill),
+                .spacing(t.spacing.x(0.75)),
+                column![
+                    label(t!("form-serial-stop-bits")),
+                    ui::segmented(
+                        t,
+                        &[(1u8, "1"), (2, "2")],
+                        self.serial.stop_bits,
+                        edit(SerialEdit::StopBits),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
             ]
             .spacing(gap),
             row![
                 column![
-                    self.field(
+                    label(t!("form-serial-parity")),
+                    ui::segmented(
                         t,
-                        t!("form-tags"),
-                        &t!("form-tags-placeholder"),
-                        &self.tags,
-                        None,
-                        FormMessage::Tags,
+                        &[
+                            (Parity::None, t!("form-serial-parity-none")),
+                            (Parity::Odd, t!("form-serial-parity-odd")),
+                            (Parity::Even, t!("form-serial-parity-even")),
+                        ],
+                        self.serial.parity,
+                        edit(SerialEdit::Parity),
                     ),
-                    tags,
                 ]
-                .spacing(t.spacing.x(1.0))
-                .width(Length::Fill),
-                self.jump_view(t),
+                .spacing(t.spacing.x(0.75)),
+                column![
+                    label(t!("form-serial-flow")),
+                    ui::segmented(
+                        t,
+                        &[
+                            (FlowControl::None, t!("form-serial-flow-none")),
+                            (FlowControl::Software, "XON/XOFF".to_owned()),
+                            (FlowControl::Hardware, "RTS/CTS".to_owned()),
+                        ],
+                        self.serial.flow,
+                        edit(SerialEdit::Flow),
+                    ),
+                ]
+                .spacing(t.spacing.x(0.75)),
             ]
             .spacing(gap),
-            text(t!("form-tags-hint"))
-                .size(t.text.sm)
-                .color(c.text_subtle),
         ]
-        .spacing(t.spacing.x(2.5))
+        .spacing(gap)
         .into()
     }
 
-    /// Liste « Rebond » : connexion directe ou à travers un autre hôte enregistré.
     fn jump_view<'a>(&'a self, t: &'a Theme) -> Element<'a, FormMessage> {
+        let inherited = self
+            .inherited
+            .jump
+            .filter(|&id| Some(id) != self.editing)
+            .map(|id| {
+                self.jump_choices
+                    .iter()
+                    .find(|c| c.id == id)
+                    .map_or_else(|| "?".to_owned(), |c| c.name.clone())
+            });
         let mut choices = vec![HostChoice {
             id: 0,
-            name: t!("form-jump-none"),
+            name: match inherited {
+                Some(name) => t!("form-jump-inherited", name = name.as_str()),
+                None => t!("form-jump-none"),
+            },
         }];
         choices.extend(self.jump_choices.iter().cloned());
         let selected = choices
@@ -676,6 +1409,7 @@ impl HostForm {
             ui::segmented(
                 t,
                 &[
+                    (AuthChoice::Inherit, t!("form-auth-inherit")),
                     (AuthChoice::Password, t!("secret-password")),
                     (AuthChoice::Key, t!("form-auth-key")),
                     (AuthChoice::Agent, t!("form-auth-agent")),
@@ -686,6 +1420,16 @@ impl HostForm {
         ]
         .spacing(t.spacing.x(2.5));
         let hint = match self.auth {
+            AuthChoice::Inherit => {
+                let method = match &self.inherited.auth {
+                    Some(HostAuth::Key { path }) => {
+                        format!("{} ({})", t!("form-auth-key"), path.display())
+                    }
+                    Some(HostAuth::Agent) => t!("form-auth-agent"),
+                    _ => t!("secret-password"),
+                };
+                t!("form-auth-inherit-hint", method = method)
+            }
             AuthChoice::Password => t!("form-auth-password-hint"),
             AuthChoice::Key => t!("form-auth-key-hint"),
             AuthChoice::Agent => agent_hint(),
@@ -777,6 +1521,11 @@ fn agent_hint() -> String {
     }
 }
 
+/// « Client/Site » → « Client › Site » (affichage d'un chemin de dossier).
+pub fn folder_label(path: &str) -> String {
+    path.replace('/', " › ")
+}
+
 /// Largeur de la modale et hauteur fixe de sa zone de champs (stable d'une section à l'autre).
 const MODAL_WIDTH: f32 = 960.0;
 const BODY_HEIGHT: f32 = 540.0;
@@ -825,6 +1574,84 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let _ = std::fs::remove_file(dir.join("known_hosts"));
         KnownHosts::new(dir.join("known_hosts"), vec![dir.join("openssh")])
+    }
+
+    /// Telnet : port par défaut suivi, ni utilisateur ni clé exigés, pas de test de clé.
+    #[test]
+    fn telnet_hosts_need_no_user_key_or_host_key() {
+        let mut f = HostForm::new("/home/u".into(), "u", known_hosts());
+        f.name = "Switch".into();
+        f.address = "10.0.0.2".into();
+        assert_eq!(f.port, "22");
+        f.auth = AuthChoice::Key;
+        f.key_path = "/nulle/part".into();
+        f.section = FormSection::Auth;
+        let _ = f.update(FormMessage::Protocol(Protocol::Telnet));
+        assert_eq!(f.port, "23", "port Telnet par défaut");
+        assert_eq!(f.section, FormSection::General, "section SSH quittée");
+        f.user.clear();
+        assert!(f.errors().is_empty(), "{:?}", f.errors());
+        assert!(matches!(f.update(FormMessage::Test), FormAction::None));
+        assert_eq!(f.probe, Probe::Idle);
+        let host = f.to_host().expect("hôte valide");
+        assert_eq!(host.protocol, Protocol::Telnet);
+        assert_eq!(host.port, 23);
+        // Port choisi à la main : gardé ; retour à SSH avec le port par défaut : 22.
+        f.port = "2323".into();
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "2323");
+        f.port = "23".into();
+        let _ = f.update(FormMessage::Protocol(Protocol::Telnet));
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "22");
+        assert!(
+            !f.errors().is_empty(),
+            "SSH : utilisateur et clé exigés de nouveau"
+        );
+    }
+
+    /// Série (étape 24b) : le port de la machine tient lieu d'adresse, pas de port réseau, et
+    /// les réglages de la ligne sont enregistrés avec l'hôte.
+    #[test]
+    fn serial_hosts_keep_the_port_name_and_line_settings() {
+        use sshrust_core::serial::{FlowControl, Parity, SerialSettings};
+        let mut f = HostForm::new("/home/u".into(), "u", known_hosts());
+        f.name = "Console".into();
+        f.user.clear();
+        let _ = f.update(FormMessage::Protocol(Protocol::Serial));
+        assert!(f.is_serial() && f.is_direct() && !f.is_telnet());
+        assert!(f.errors().address.is_some(), "nom du port exigé");
+        assert!(f.errors().port.is_none(), "pas de port réseau en série");
+        let _ = f.update(FormMessage::Serial(SerialEdit::Port("/dev/ttyUSB0".into())));
+        for edit in [
+            SerialEdit::Baud(115_200),
+            SerialEdit::DataBits(7),
+            SerialEdit::Parity(Parity::Even),
+            SerialEdit::StopBits(2),
+            SerialEdit::Flow(FlowControl::Hardware),
+        ] {
+            let _ = f.update(FormMessage::Serial(edit));
+        }
+        assert!(f.errors().is_empty(), "{:?}", f.errors());
+        assert!(matches!(f.update(FormMessage::Test), FormAction::None));
+        let host = f.to_host().expect("hôte valide");
+        assert_eq!(host.protocol, Protocol::Serial);
+        assert_eq!((host.address.as_str(), host.port), ("/dev/ttyUSB0", 0));
+        let line = SerialSettings {
+            baud: 115_200,
+            data_bits: 7,
+            parity: Parity::Even,
+            stop_bits: 2,
+            flow: FlowControl::Hardware,
+        };
+        assert_eq!(host.serial, Some(line));
+        // Rouvert : mêmes réglages ; retour à SSH : port 22, plus de réglages série.
+        let mut f = HostForm::edit(&host, "/home/u".into(), known_hosts());
+        assert_eq!(f.serial, line);
+        let _ = f.update(FormMessage::Protocol(Protocol::Ssh));
+        assert_eq!(f.port, "22");
+        f.user = "u".into();
+        assert_eq!(f.to_host().expect("hôte SSH").serial, None);
     }
 
     fn form() -> HostForm {
@@ -978,5 +1805,41 @@ mod tests {
         // Saisie à la Windows : même résultat que `~/`.
         assert_eq!(expand_home("~\\.ssh\\k", home), home.join(".ssh\\k"));
         assert_eq!(expand_home("~", home), home);
+    }
+
+    #[test]
+    fn folder_form_keeps_empty_fields_empty_and_needs_no_address() {
+        let folder = Folder {
+            path: "Client/Site".into(),
+            user: Some("netops".into()),
+            log: true,
+            color: Some(HighlightColor::Red),
+            ..Folder::default()
+        };
+        let mut f = HostForm::folder(&folder, "/home/u".into(), known_hosts());
+        assert_eq!(f.auth, AuthChoice::Inherit);
+        assert_eq!(f.inherit_from().as_deref(), Some("Client"));
+        assert!(f.errors().is_empty(), "ni nom ni adresse pour un dossier");
+        assert_eq!(f.to_folder().unwrap(), folder);
+        f.user.clear();
+        let _ = f.update(FormMessage::Color(None));
+        let saved = match f.update(FormMessage::Save) {
+            FormAction::SaveFolder(folder) => *folder,
+            _ => panic!("un dossier s'enregistre comme dossier"),
+        };
+        assert_eq!((saved.user, saved.auth, saved.color), (None, None, None));
+    }
+
+    #[test]
+    fn a_host_may_leave_its_user_empty_only_if_a_folder_gives_one() {
+        let mut f = form();
+        f.user.clear();
+        f.group = " Client / Site ".into();
+        assert!(f.errors().user.is_some());
+        f.inherited.user = Some("netops".into());
+        assert!(f.errors().is_empty());
+        let host = f.to_host().unwrap();
+        assert_eq!(host.user, "", "l'utilisateur reste hérité");
+        assert_eq!(host.group.as_deref(), Some("Client/Site"));
     }
 }

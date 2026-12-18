@@ -25,10 +25,18 @@ pub enum Filter {
     Hosts,
     Actions,
     Snippets,
+    /// Étape 25 : mots de passe de l'hôte de la session affichée.
+    Passwords,
 }
 
 impl Filter {
-    const ORDER: [Filter; 4] = [Self::All, Self::Hosts, Self::Actions, Self::Snippets];
+    const ORDER: [Filter; 5] = [
+        Self::All,
+        Self::Hosts,
+        Self::Actions,
+        Self::Snippets,
+        Self::Passwords,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -36,6 +44,7 @@ impl Filter {
             Self::Hosts => t!("page-hosts"),
             Self::Actions => t!("palette-filter-actions"),
             Self::Snippets => t!("page-snippets"),
+            Self::Passwords => t!("palette-filter-passwords"),
         }
     }
 
@@ -68,11 +77,17 @@ pub enum Action {
     Tab(TabId),
     Page(Page),
     Snippet(u64),
+    /// Taper le mot de passe `u64` dans la session affichée à l'ouverture.
+    Password(TabId, u64),
     NewHost,
     NewSnippet,
     NewTunnel,
     Import,
     Lock,
+    ToggleButtonBar,
+    SplitPane(iced::widget::pane_grid::Axis),
+    ClosePane,
+    ToggleBroadcast,
 }
 
 /// Un résultat affiché.
@@ -98,12 +113,17 @@ pub struct PaletteState {
 impl App {
     /// Ouvre la palette (champ focalisé) ; la session affichée devient la cible des snippets.
     pub(crate) fn open_palette(&mut self) -> Task<Message> {
+        self.open_palette_with(Filter::All)
+    }
+
+    /// Ouvre la palette sur un filtre (« Mots de passe » pour Ctrl+Maj+P avec plusieurs choix).
+    pub(crate) fn open_palette_with(&mut self, filter: Filter) -> Task<Message> {
         let origin = self
             .active
             .filter(|id| matches!(self.kind_of(*id), Some(TabKind::Terminal)));
         self.palette = Some(PaletteState {
             query: String::new(),
-            filter: Filter::All,
+            filter,
             selected: 0,
             origin,
         });
@@ -120,9 +140,10 @@ impl App {
                 detail.push_str(&format!(":{}", host.port));
             }
             if let Some(group) = &host.group {
+                let folder = crate::form::folder_label(group);
                 detail.push_str(&format!(
                     " · {}",
-                    t!("palette-group", group = group.as_str())
+                    t!("palette-group", group = folder.as_str())
                 ));
             }
             if let Some(jump) = host.jump.and_then(|id| self.host(id)) {
@@ -179,6 +200,42 @@ impl App {
         ));
         items.push(action(t!("palette-new-tunnel"), "", "", Action::NewTunnel));
         items.push(action(t!("home-import-ssh-config"), "", "", Action::Import));
+        items.push(action(
+            t!("shortcut-button-bar"),
+            "",
+            &format!("Ctrl {} B", t!("key-shift")),
+            Action::ToggleButtonBar,
+        ));
+        if !self.tabs.is_empty() {
+            use iced::widget::pane_grid::Axis;
+            let shift = t!("key-shift");
+            items.push(action(
+                t!("shortcut-split-right"),
+                "",
+                &format!("Ctrl {shift} D"),
+                Action::SplitPane(Axis::Vertical),
+            ));
+            items.push(action(
+                t!("shortcut-split-down"),
+                "",
+                &format!("Ctrl {shift} E"),
+                Action::SplitPane(Axis::Horizontal),
+            ));
+            if self.panes.is_some() {
+                items.push(action(
+                    t!("shortcut-close-pane"),
+                    "",
+                    &format!("Ctrl {shift} X"),
+                    Action::ClosePane,
+                ));
+                items.push(action(
+                    t!("shortcut-broadcast"),
+                    "",
+                    &format!("Ctrl {shift} I"),
+                    Action::ToggleBroadcast,
+                ));
+            }
+        }
         if self.can_lock() {
             items.push(action(
                 t!("shortcut-lock"),
@@ -203,7 +260,8 @@ impl App {
                 Action::Page(page),
             ));
         }
-        for host in hosts {
+        // SFTP : hôtes SSH seulement.
+        for host in hosts.iter().filter(|h| h.protocol.is_ssh()) {
             items.push(action(
                 t!("palette-open-sftp", host = host.name.as_str()),
                 "",
@@ -235,6 +293,19 @@ impl App {
                 status: None,
                 action: Action::Snippet(snippet.id),
             });
+        }
+        // Mots de passe : seulement ceux de l'hôte de la session affichée (et connectée).
+        if let Some(tab) = target {
+            for password in self.tab_passwords(tab.id) {
+                items.push(Item {
+                    group: Filter::Passwords,
+                    title: t!("palette-type-password", name = password.name.as_str()),
+                    detail: tab.title.clone(),
+                    hint: format!("{}  ↵", t!("palette-run-in", title = tab.title.as_str())),
+                    status: None,
+                    action: Action::Password(tab.id, password.id),
+                });
+            }
         }
         items
     }
@@ -346,6 +417,20 @@ impl App {
             Action::NewHost => self.update(Message::NewHost),
             Action::Import => self.update(Message::ImportSshConfig),
             Action::Lock => self.lock(),
+            Action::Password(tab, id) => {
+                self.set_active(Some(tab));
+                self.type_password(tab, id)
+            }
+            Action::ToggleButtonBar => {
+                self.toggle_button_bar();
+                Task::none()
+            }
+            Action::SplitPane(axis) => {
+                let _ = self.update(Message::ShowPage(Page::Terminal));
+                self.update(Message::SplitPane(axis))
+            }
+            Action::ClosePane => self.update(Message::ClosePane),
+            Action::ToggleBroadcast => self.update(Message::ToggleBroadcast),
             Action::NewSnippet => {
                 let _ = self.update(Message::ShowPage(Page::Snippets));
                 self.update(Message::Snippets(crate::snippets::SnippetMsg::New))
@@ -596,6 +681,7 @@ mod tests {
         let mut store = HostStore::load(dir.join("hosts.toml")).unwrap();
         for name in ["prod-api", "prod-db", "staging"] {
             store.upsert(Host {
+                passwords: Vec::new(),
                 id: 0,
                 name: name.into(),
                 address: format!("{name}.example"),
@@ -609,6 +695,13 @@ mod tests {
                 tunnels: Vec::new(),
                 jump: None,
                 import_jump: None,
+                highlights: Vec::new(),
+                buttons: Vec::new(),
+                log: false,
+                color: None,
+                actions: Vec::new(),
+                protocol: Default::default(),
+                serial: None,
             });
         }
         store.upsert_snippet(Snippet {

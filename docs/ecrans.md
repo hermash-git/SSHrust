@@ -15,7 +15,7 @@ Périmètre : tout ce qui est marqué **[v1]** est à faire en premier. Le reste
 
 Objectif : voir et lancer ses connexions.
 
-- Barre latérale gauche : groupes d'hôtes repliables, champ de recherche en haut, bouton « + Nouvel hôte » en bas.
+- Barre latérale gauche : groupes d'hôtes repliables (dossiers imbriqués depuis la v0.3 : `Client/Site`, lien « Réglages du dossier » sur chaque dossier, pastille de couleur), champ de recherche en haut, bouton « + Nouvel hôte » en bas.
 - Zone principale : liste d'hôtes avec nom, `utilisateur@adresse:port`, pastille de statut (vert / gris) et dernière connexion.
 - Clic simple : sélectionne l'hôte.
 - Double-clic ou Entrée : ouvre une session.
@@ -27,7 +27,15 @@ Objectif : voir et lancer ses connexions.
 
 - Champs : nom, adresse, port (défaut 22), utilisateur.
 - Authentification : choix entre mot de passe, clé privée (sélecteur de fichier) ou agent SSH.
-- Groupe et tags : champs simples.
+- Dossier et tags : champs simples ; le dossier est un chemin (`Client/Site`).
+- Réglages du dossier [v0.3] : le même formulaire ouvert depuis un dossier (sans nom, adresse ni port) fixe les valeurs par défaut de ses hôtes et sous-dossiers : utilisateur, méthode d’authentification, rebond, couleur, boutons, surlignage, journal. Un champ vide hérite du dossier parent ; une valeur fixée sur l’hôte l’emporte. Les valeurs héritées sont indiquées sous chaque champ.
+- Couleur [v0.3] : une couleur du thème pour la carte de l’hôte et son onglet (par exemple la production en rouge), propre ou héritée.
+- Actions [v0.3] : actions à la connexion, dans l’ordre : attendre un texte (mot ou regex, délai de 1 à 120 s), puis envoyer une commande ou un secret du trousseau (16 au plus). Un hôte sans action prend celles de son dossier. L’en-tête de session affiche « Actions 1/2 » avec un lien « Arrêter » pendant leur exécution ; un texte jamais vu à temps les arrête avec un message dans le terminal.
+- Protocole [v0.3] : SSH, Telnet ou Série. Série remplace adresse et port par « Port série » (tapé, ou choisi dans « Ports détectés » avec « Actualiser »), ajoute le débit (liste), les bits de données 5–8, les bits d’arrêt 1–2, la parité (aucune, impaire, paire) et le contrôle de flux (aucun, XON/XOFF, RTS/CTS), et masque les mêmes sections que Telnet, sans l’encadré rouge. Telnet met le port 23, masque Authentification, Clé du serveur, l’utilisateur et le rebond, retire « Tester la connexion » et affiche un encadré rouge : non chiffré, tout (mots de passe compris) passe en clair sur le réseau.
+- Surlignage [v0.3] : règles de surlignage propres à l’hôte (mot ou expression, couleur du thème), avant les règles personnelles et les préréglages.
+- Boutons [v0.3] : snippets affichés en boutons sous le terminal de cet hôte (ordre, suppression, 20 au plus), enregistrés avec l’hôte.
+- Journal [v0.3] : interrupteur pour journaliser les sessions terminal de cet hôte, avec l’avertissement sur les secrets écrits en clair.
+- Mots de passe [v0.3] : mots de passe tapés dans la session (sudo, su, enable…) : nom, texte d’invite facultatif (vide = invites habituelles), « Appuyer sur Entrée après », champ masqué (enregistré dans le trousseau ; vide = demandé au premier envoi), ordre et suppression, 8 au plus. Un hôte sans mot de passe prend ceux de son dossier. Telnet : encadré rouge, demandé à chaque fois.
 - Boutons : « Tester la connexion », « Enregistrer », « Annuler ».
 - Validation : erreurs affichées sous le champ concerné, bouton « Enregistrer » désactivé tant que le formulaire est invalide.
 - Le test de connexion affiche un état en cours, puis un succès ou un échec lisible.
@@ -41,6 +49,12 @@ Objectif : écran principal, utilisé le plus souvent.
 - Barre de statut en bas : hôte connecté, durée de session, raccourcis utiles.
 - Raccourcis : nouvel onglet, fermer l'onglet, passer d'un onglet à l'autre.
 - Si la connexion est perdue : bandeau en haut de la zone avec « Reconnecter » et « Fermer ».
+- Barre de boutons [v0.3] : sous le terminal, seulement pour les hôtes qui ont des boutons ; un clic envoie le snippet dans la session affichée (sans confirmation), boutons grisés hors connexion, commande affichée au survol, « Modifier » ouvre la section Boutons de l’hôte. Masquée partout par Ctrl+Maj+B, la palette ou Réglages › Terminal ; le terminal reprend la place.
+- Journal [v0.3] : pastille « Journal » dans l’en-tête de session quand la session est journalisée (chemin du fichier au survol) ; si le fichier ne peut pas être écrit, une ligne du terminal le dit et la session continue sans journal.
+- Telnet [v0.3] : pastille rouge « Telnet · non chiffré » dans l’en-tête de session et dans la barre d’état (aussi sur la carte de l’hôte), impossible à masquer ; pas de lien SFTP, pas de reconnexion automatique. Le secret d’une action à la connexion est demandé à chaque fois, avec un avertissement rouge et sans option « Mémoriser » ni trousseau.
+- Série [v0.3] : pastille neutre « Série · 9600 8N1 » (réglages de la ligne) dans l’en-tête de session, la barre d’état et sur la carte de l’hôte ; pas de lien SFTP, pas de reconnexion automatique (câble débranché : le rebrancher puis « Reconnecter »).
+- Mots de passe de serveur [v0.3] : lien « Mot de passe » dans l’en-tête de session quand l’hôte en a ; quand une invite de mot de passe est sur la ligne du curseur, une barre en haut à droite du terminal propose « Taper « sudo » (Ctrl+Maj+P) », « Autre… » (plusieurs mots de passe : palette) et « Ignorer » ; la grille ne change pas de taille et rien ne part sans clic.
+- Volets côte à côte [v0.3] : 2 à 4 volets (Ctrl+Maj+D, Ctrl+Maj+E ; « Diviser » et « Fermer le volet » dans la barre d’onglets), chacun avec son en-tête de session, son terminal et sa barre de boutons ; le volet actif a un cadre de couleur primaire, un volet vide indique « Cliquez sur un onglet ou glissez-le ici ». Glisser un onglet met en valeur le volet sous le pointeur. Saisie partagée (Ctrl+Maj+I, bouton « Saisie partagée ») : bandeau rouge à droite de la barre d’onglets (« Saisie envoyée aux N volets », « Arrêter ») et cadres rouges sur tous les volets tant qu’elle est active.
 
 ## 4. Invites modales [v1]
 
@@ -51,6 +65,9 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 5. Paramètres
 
 - [v1] : thème sombre / clair, taille et police du terminal.
+- [v0.3] Surlignage : préréglages réseau (désactivés par défaut, chacun avec un exemple dans sa couleur) et règles personnelles pour toutes les sessions (mot ou expression, couleur du thème, ordre = priorité).
+- [v0.3] Terminal : afficher ou masquer la barre de boutons.
+- [v0.3] Journaux : avertissement, interrupteur « Journaliser toutes les sessions », dossier (Choisir…, Par défaut), modèle de nom avec un exemple, horodatage, nouveau fichier après 10 / 50 / 100 / 500 Mo.
 - [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
 - Présentation : page avec sections à gauche.
 

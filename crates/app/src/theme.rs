@@ -111,6 +111,8 @@ pub struct Layout {
     pub status_bar_height: f32,
     /// En-tête d'une session au-dessus du terminal (pastille, nom, adresse).
     pub session_header_height: f32,
+    /// Barre de boutons sous le terminal (étape 19), comptée seulement quand elle est affichée.
+    pub button_bar_height: f32,
     /// Marge intérieure autour de la grille du terminal.
     pub terminal_padding: f32,
 }
@@ -206,6 +208,7 @@ impl Theme {
                 tab_bar_height: 52.0,
                 status_bar_height: 40.0,
                 session_header_height: 36.0,
+                button_bar_height: 44.0,
                 terminal_padding: 20.0,
             },
         }

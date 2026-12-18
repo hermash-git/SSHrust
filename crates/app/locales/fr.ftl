@@ -58,6 +58,8 @@ settings-cursor-block = Bloc
 settings-cursor-beam = Barre
 settings-cursor-underline = Souligné
 settings-cursor-hint = vim ou tmux peuvent la changer le temps de leur exécution.
+settings-button-bar = Barre de boutons
+settings-button-bar-hint = Sous le terminal des hôtes qui ont des boutons (Ctrl { $shift } B).
 settings-preview = Aperçu en direct
 settings-preview-warn = [WARN] disque à 80 %
 settings-preview-error = [ERR] délai dépassé
@@ -69,6 +71,11 @@ shortcut-next-tab = Onglet suivant
 shortcut-copy = Copier la sélection
 shortcut-paste = Coller
 shortcut-lock = Verrouiller le trousseau
+shortcut-button-bar = Afficher ou masquer la barre de boutons
+shortcut-split-right = Diviser à droite
+shortcut-split-down = Diviser en bas
+shortcut-close-pane = Fermer le volet
+shortcut-broadcast = Saisie dans tous les volets
 settings-lock-never = Jamais
 settings-auto-lock = Verrouillage automatique
 settings-auto-lock-hint = Après cette durée sans clavier, clic ni molette, le trousseau se verrouille.
@@ -111,6 +118,7 @@ keychain-secret-count =
     }
 keychain-saved-secrets = Secrets enregistrés
 keychain-kind-passphrase = passphrase de la clé
+keychain-kind-action = secret d’action « { $expect } »
 keychain-kind-password = mot de passe
 keychain-forget = Oublier
 keychain-no-secret = Aucun secret enregistré : cochez « Enregistrer dans le trousseau » quand un mot de passe ou une passphrase est demandé à la connexion.
@@ -139,14 +147,14 @@ time-days-ago = il y a { $n } j
 
 ## Page Hôtes
 
-home-no-group = Sans groupe
+home-no-group = Sans dossier
 home-summary =
     { $hosts ->
         [one] { $hosts } hôte
        *[other] { $hosts } hôtes
     } · { $groups ->
-        [one] { $groups } groupe
-       *[other] { $groups } groupes
+        [one] { $groups } dossier
+       *[other] { $groups } dossiers
     } · { $online } en ligne maintenant
 home-import-ssh-config = Importer ~/.ssh/config
 home-new-host = + Nouvel hôte
@@ -220,7 +228,7 @@ hostkey-blocked = La connexion est bloquée tant que vous n'avez pas choisi.
 key-escape = Échap
 palette-filter-all = Tout
 palette-filter-actions = Actions
-palette-group = groupe { $group }
+palette-group = dossier { $group }
 palette-via = via { $jump }
 palette-connect = Connecter
 palette-open-tab = onglet ouvert
@@ -261,11 +269,28 @@ form-testing = Test en cours…
 form-test = Tester la connexion
 form-name = Nom
 form-name-placeholder = Serveur web
-form-group = Groupe
-form-group-placeholder = Production
+form-group = Dossier
+form-group-placeholder = Client/Site
 form-address = Adresse (hôte, IP ou alias)
 form-address-placeholder = exemple.com ou 192.168.1.10
 form-port = Port
+form-protocol = Protocole
+form-protocol-serial = Série
+form-serial-port = Port série
+form-serial-port-placeholder = /dev/ttyUSB0 ou COM3
+form-serial-detected = Ports détectés
+form-serial-no-ports = Aucun port détecté : tapez son nom.
+form-serial-refresh = Actualiser
+form-serial-baud = Débit (bauds)
+form-serial-data-bits = Bits de données
+form-serial-stop-bits = Bits d’arrêt
+form-serial-parity = Parité
+form-serial-parity-none = Aucune
+form-serial-parity-odd = Impaire
+form-serial-parity-even = Paire
+form-serial-flow = Contrôle de flux
+form-serial-flow-none = Aucun
+form-telnet-warning = Telnet n’est PAS chiffré : tout ce qui est tapé ou affiché, mots de passe compris, passe en clair sur le réseau. Pas de clé d’hôte, de SFTP, de tunnels ni de rebond. À réserver à un réseau de confiance ou à un équipement qui ne connaît pas SSH.
 form-user = Utilisateur
 form-tags = Tags
 form-tags-placeholder = prod, api (séparés par des virgules)
@@ -397,7 +422,12 @@ sftp-skipped-count =
 
 snippet-error-name = Donnez un nom au snippet.
 snippet-error-command = La commande est vide.
-snippet-deleted = Snippet « { $name } » supprimé.
+snippet-deleted =
+    { $hosts ->
+        [0] Snippet « { $name } » supprimé.
+        [one] Snippet « { $name } » supprimé et retiré de la barre de boutons de { $hosts } hôte.
+       *[other] Snippet « { $name } » supprimé et retiré de la barre de boutons de { $hosts } hôtes.
+    }
 snippet-saved = Snippet « { $name } » enregistré.
 snippet-no-session = Aucune session connectée : rien n'a été envoyé.
 snippet-sent =
@@ -588,6 +618,10 @@ err-agent-not-running = aucun agent SSH : démarrez le service « OpenSSH Authen
 err-agent-unsupported = l’agent SSH n’est pas pris en charge sur ce système
 err-agent-empty = l’agent SSH ne contient aucune clé
 err-timeout = délai dépassé en se connectant à { $addr }
+err-serial = port série { $port } : { $error }
+err-serial-missing = le port série { $port } n’existe pas (appareil débranché ou nom erroné)
+err-serial-busy = le port série { $port } est occupé ou indisponible (un autre programme l’utilise ?) : { $error }
+err-serial-denied = accès refusé au port série { $port } : { $error }. Sous Linux, ajoutez votre compte au groupe « dialout » puis rouvrez la session.
 err-jump = rebond « { $jump } » : { $error }
 err-jump-refused = le rebond { $jump } n’a pas pu joindre { $target } : { $reason }
 err-refusal-prohibited = redirections interdites (AllowTcpForwarding)
@@ -602,6 +636,7 @@ err-close-server-message = connexion fermée par le serveur : { $message }
 err-lost-keepalive = le serveur ne répond plus (keepalive sans réponse)
 err-lost-inactivity = inactivité prolongée
 err-lost-network = erreur réseau ({ $error })
+err-lost-device = port série interrompu : câble ou adaptateur débranché ? ({ $error })
 err-lost-cut = la connexion a été coupée
 err-lost-interrupted = connexion interrompue
 
@@ -627,3 +662,196 @@ err-vault-io = lecture ou écriture du trousseau { $file } impossible : { $error
 err-vault-encrypt = chiffrement impossible : { $error }
 err-master-too-short = Au moins { $min } caractères.
 err-master-mismatch = Les deux saisies ne correspondent pas.
+
+## Surlignage de mots-clés (Réglages › Surlignage, formulaire d’hôte)
+
+settings-section-highlighting = Surlignage
+settings-hl-presets = Préréglages réseau
+settings-hl-presets-hint = Colorent les états, adresses et interfaces des équipements réseau et des serveurs. Seul l’affichage change, jamais ce que le serveur envoie.
+settings-hl-rules = Règles personnelles
+settings-hl-rules-hint = Pour toutes les sessions, après les règles propres à l’hôte et avant les préréglages. La première règle qui colore un mot l’emporte.
+form-section-highlighting = Surlignage
+form-highlighting-hint = Règles propres à cet hôte, prioritaires sur les règles personnelles et les préréglages (Réglages › Surlignage). Enregistrées avec l’hôte.
+form-section-buttons = Boutons
+form-buttons-hint = Snippets affichés en boutons sous le terminal de cet hôte ; un clic envoie la commande dans la session affichée. Enregistrés avec l’hôte.
+buttons-edit = Modifier
+buttons-none = Aucun bouton : la barre n’est pas affichée pour cet hôte.
+buttons-no-snippets = Aucun snippet enregistré : crée-les d’abord dans la page Snippets.
+buttons-full = { $max } boutons au plus.
+buttons-all-used = Tous les snippets sont déjà dans la barre.
+buttons-add = Ajouter un bouton…
+hl-preset-warning = Avertissements
+hl-preset-negative = États négatifs, erreurs
+hl-preset-positive = États positifs
+hl-preset-ipv4 = Adresses IPv4
+hl-preset-ipv6 = Adresses IPv6
+hl-preset-mac = Adresses MAC
+hl-preset-interface = Noms d’interfaces
+hl-color-red = Rouge
+hl-color-green = Vert
+hl-color-yellow = Jaune
+hl-color-blue = Bleu
+hl-color-magenta = Magenta
+hl-color-cyan = Cyan
+hl-kind-word = Mot
+hl-kind-regex = Expression
+hl-no-rules = Aucune règle.
+hl-pattern-placeholder = Mot ou expression à colorer
+hl-add = Ajouter
+hl-regex-hint = Expression régulière : la casse est ignorée sauf si elle contient une majuscule ; \b marque une limite de mot ; ^ et $ ne marquent pas le début et la fin de ligne.
+hl-error-empty = Saisissez un mot ou une expression.
+hl-error-too-long = { $max } caractères au plus.
+hl-error-invalid = Expression invalide : { $detail }
+hl-error-too-many = { $max } règles au plus.
+
+## Échange de clés post-quantique (barre d’état)
+
+status-post-quantum = Post-quantique
+status-not-post-quantum = Non post-quantique
+
+## Journal de session (Réglages › Journaux, formulaire d’hôte, en-tête de session)
+
+log-full-screen = [application plein écran (vim, htop…) : non journalisée]
+log-lost = [{ $count } octets perdus : le disque ne suivait pas]
+log-failed = Journal impossible : { $error }
+log-pill = Journal
+log-warning = Le journal contient en clair tout ce que le serveur affiche, y compris d’éventuels secrets (mot de passe affiché, clé, jeton). Sous Linux et macOS, les fichiers ne sont lisibles que par toi (0600) ; ils ne sont pas chiffrés.
+form-section-logging = Journal
+form-logging-hint = Écrit la sortie des sessions terminal de cet hôte dans un fichier texte, sans couleurs. Appliqué à la prochaine connexion.
+form-logging-switch = Journaliser les sessions de cet hôte
+form-logging-all = Toutes les sessions sont déjà journalisées (Réglages › Journaux).
+form-logging-where = Dossier, nom des fichiers et rotation : Réglages › Journaux.
+settings-section-logging = Journaux
+settings-log-hint = Sortie des sessions terminal en texte brut, sans séquences ANSI ; les applications plein écran ne sont pas journalisées. Appliqué à la prochaine connexion.
+settings-log-all = Journaliser toutes les sessions
+settings-log-per-host = Sinon, seules les sessions des hôtes qui le demandent (formulaire d’hôte › Journal) sont journalisées.
+settings-log-folder = Dossier
+settings-log-choose = Choisir…
+settings-log-default = Par défaut
+settings-log-name = Nom des fichiers
+settings-log-name-hint = Variables : { $variables }. Exemple : { $example }
+settings-log-timestamps = Horodater chaque ligne
+settings-log-rotation = Nouveau fichier après
+settings-log-size = { $size } Mo
+settings-log-rotation-hint = La suite va dans nom.2.log, nom.3.log… Aucun fichier n’est jamais supprimé.
+
+## Volets côte à côte (étape 21)
+panes-split = Diviser
+panes-close = Fermer le volet
+panes-max = { $max } volets au plus.
+panes-empty = Volet vide
+panes-empty-hint = Cliquez sur un onglet ou glissez-le ici.
+panes-broadcast = Saisie partagée
+panes-broadcast-on = Saisie envoyée aux { $count } volets
+panes-broadcast-stop = Arrêter
+panes-broadcast-needs-two = La saisie partagée demande au moins deux volets.
+
+## Dossiers imbriqués et réglages hérités (étape 22)
+home-folder-settings = Réglages du dossier
+app-folder-saved = Dossier « { $name } » enregistré.
+form-folder-title = Réglages du dossier « { $path } »
+form-folder-subtitle = Valeurs reprises par les hôtes et les sous-dossiers ; un champ vide laisse passer celle du dossier parent.
+form-folder-hint = La valeur propre d’un hôte l’emporte toujours sur celle de son dossier. Sous-dossier : « Client/Site » dans le champ Dossier de l’hôte.
+form-inherited = hérité : { $value }
+form-color = Couleur de repère
+form-color-none = Aucune
+form-color-inherited = Celle du dossier ({ $color })
+form-color-hint = Cadre de l’onglet et trait sur la carte de l’hôte, par exemple rouge pour la production.
+form-jump-inherited = Celui du dossier ({ $name })
+form-auth-inherit = Dossier
+form-auth-inherit-hint = Méthode du dossier : { $method }. Sans dossier qui en définit une : mot de passe.
+form-folder-highlighting-hint = Règles appliquées aux hôtes du dossier, après leurs propres règles et avant les règles personnelles et les préréglages.
+form-folder-buttons-hint = Barre de boutons des hôtes du dossier qui n’en ont pas.
+form-buttons-inherited =
+    { $count ->
+        [one] Barre vide : celle du dossier s’affiche ({ $count } bouton).
+       *[other] Barre vide : celle du dossier s’affiche ({ $count } boutons).
+    }
+form-folder-logging-switch = Journaliser les sessions des hôtes de ce dossier
+form-logging-inherited = Déjà journalisé par un dossier parent.
+
+## Actions à la connexion (étape 23)
+
+form-section-actions = Actions
+form-actions-hint = Après l’ouverture de la session, chaque action attend un texte affiché par le serveur puis envoie une commande ou un secret du trousseau, dans l’ordre. Un texte jamais vu dans son délai arrête la chaîne.
+form-folder-actions-hint = Actions à la connexion des hôtes du dossier qui n’en ont pas.
+form-actions-inherited =
+    { $count ->
+        [one] Aucune action propre : celle du dossier s’exécute ({ $count } action).
+       *[other] Aucune action propre : celles du dossier s’exécutent ({ $count } actions).
+    }
+logon-none = Aucune action à la connexion.
+logon-waits = attendre « { $expect } » ({ $kind }, { $secs } s)
+logon-sends-secret = secret du trousseau
+logon-wait-for = Attendre
+logon-then-send = Puis envoyer
+logon-timeout = Délai
+logon-seconds = secondes
+logon-command = Commande
+logon-secret = Secret
+logon-expect-placeholder = Texte affiché, par exemple Password: ou #
+logon-send-placeholder = Commande, par exemple terminal length 0
+logon-secret-hint = Demandé à la première connexion, puis pris dans le trousseau s’il y est enregistré. Jamais écrit dans hosts.toml.
+logon-add = Ajouter l’action
+logon-regex-hint = Expression régulière cherchée dans le texte affiché depuis le dernier envoi : ^ et $ en marquent le début et la fin (une invite en fin de texte : [>#]\s*$).
+logon-error-empty = Indique le texte à attendre.
+logon-error-long = Texte trop long ({ $max } caractères au plus).
+logon-error-regex = Expression invalide : { $error }
+logon-error-too-many = { $max } actions au plus.
+logon-error-send = Indique la commande à envoyer, ou choisis « Secret ».
+logon-error-timeout = Délai en secondes, de 1 à { $max }.
+logon-pill = Actions { $current }/{ $total }
+logon-stop = Arrêter
+logon-stopped = Actions à la connexion arrêtées.
+logon-timed-out = Action { $index } : « { $expect } » non vu après { $secs } s, actions arrêtées.
+logon-invalid = Action { $index } : texte attendu invalide ({ $error }), actions arrêtées.
+logon-no-secret = Action { $index } : secret non fourni, actions arrêtées.
+secret-action-title = Secret pour « { $expect } »
+secret-action = Secret de l’action
+
+# Telnet (étape 24)
+telnet-unencrypted = Telnet · non chiffré
+transport-ssh-only = « { $name } » n’est pas un hôte SSH : SFTP et tunnels demandent SSH.
+serial-pill = Série · { $line }
+secret-telnet-cleartext = Telnet : ce secret partira EN CLAIR sur le réseau. Il n’est ni mémorisé ni enregistré dans le trousseau, il sera redemandé à chaque connexion.
+# Mots de passe de serveur à la demande (étape 25)
+form-section-passwords = Mots de passe
+form-passwords-hint = Mots de passe tapés DANS la session au besoin (sudo, su, enable…), jamais sans un geste de ta part : Ctrl+Maj+P, bouton « Mot de passe » de l’en-tête, palette, ou clic sur la proposition quand une invite apparaît. Ils sont gardés dans le trousseau.
+form-folder-passwords-hint = Mots de passe des hôtes du dossier qui n’en ont pas.
+form-passwords-inherited =
+    { $count ->
+        [0] Aucun mot de passe propre.
+        [one] Aucun mot de passe propre : celui du dossier est proposé ({ $count } mot de passe).
+       *[other] Aucun mot de passe propre : ceux du dossier sont proposés ({ $count } mots de passe).
+    }
+form-passwords-telnet = Telnet : un mot de passe tapé ici part EN CLAIR sur le réseau. Il n’est jamais pris dans le trousseau : il est demandé à chaque envoi.
+passwords-error-too-many = { $max } mots de passe au plus.
+passwords-error-name = Donne un nom au mot de passe (par exemple « sudo »).
+passwords-secret-pending = sera enregistré dans le trousseau
+passwords-secret-stored = dans le trousseau
+passwords-secret-asked = demandé au premier envoi
+passwords-usual-prompts = invites habituelles
+passwords-own-prompt = invite « { $prompt } »
+passwords-none = Aucun mot de passe.
+passwords-name-placeholder = sudo
+passwords-prompt-placeholder = vide = invites habituelles ([sudo] password for…, Password:)
+passwords-secret-placeholder = vide = demandé au premier envoi
+passwords-name = Nom
+passwords-prompt = Invite
+passwords-secret = Mot de passe
+passwords-enter = Appuyer sur Entrée après
+passwords-add = Ajouter
+passwords-hint = Le mot de passe n’est jamais affiché ni écrit en clair : il va dans le trousseau (s’il est verrouillé, il sera demandé au premier envoi).
+passwords-vault-closed = Trousseau verrouillé : les mots de passe saisis n’ont pas été enregistrés, ils seront demandés au premier envoi.
+passwords-type = Mot de passe
+passwords-bar = Le serveur demande un mot de passe.
+passwords-bar-type = Taper « { $name } » (Ctrl+Maj+P)
+passwords-bar-other = Autre…
+passwords-bar-dismiss = Ignorer
+palette-filter-passwords = Mots de passe
+palette-type-password = Taper le mot de passe « { $name } »
+secret-session-password-title = Mot de passe « { $name } »
+secret-session-password = Mot de passe à taper dans la session
+keychain-kind-session-password = mot de passe « { $name } »
+settings-password-prompts = Proposer les mots de passe enregistrés
+settings-password-prompts-hint = Quand une invite de mot de passe apparaît, une barre propose de taper celui de l’hôte. Rien n’est jamais envoyé sans un clic.

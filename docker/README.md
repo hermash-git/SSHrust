@@ -62,3 +62,33 @@ ssh -p 2222 -i docker/test_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/dev/
 ```bash
 docker compose -f docker/compose.yml down
 ```
+
+## Serveur Telnet de test (étape 24)
+
+Telnet n'est pas chiffré : ce serveur n'écoute que sur `127.0.0.1` et n'accepte que les
+identifiants jetables `test` / `sshrust-test`. Il utilise `telnetd` de busybox, sans root :
+
+```sh
+busybox telnetd -F -p 2323 -b 127.0.0.1 -f /dev/null -l "$PWD/docker/telnet/login.sh"
+```
+
+Test de bout en bout (vraie tâche de session de l'app, actions à la connexion, taille de
+fenêtre, vim, journal, `exit`) :
+
+```sh
+cargo test -p sshrust-app --test telnet_local -- --ignored --nocapture
+```
+
+`vim` doit être installé (le test lance `vim.basic`, nom du paquet Debian ; ailleurs, un
+lien `vim.basic` vers `vim` suffit).
+
+## `sudo` pour les mots de passe à la demande (étape 25)
+
+Le conteneur de référence a un vrai `sudo` (`SUDO_ACCESS=true`, mot de passe jetable
+`sshrust-test`). Sur une machine de test sans root ni Docker, `sudo/fake-sudo` l'imite
+(invite `[sudo] password for test: ` sans écho, 3 essais, `sudo -k`) puis lance la
+commande SANS aucun privilège : le placer sous le nom `sudo` en tête du `PATH` des sessions.
+
+```sh
+SSHRUST_TEST_FP=SHA256:… cargo test -p sshrust-app --test passwords_docker -- --ignored --nocapture
+```

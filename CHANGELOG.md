@@ -4,6 +4,36 @@
 
 Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+## [0.3.0] — 2026-12-18
+
+### Added
+
+- **Post-quantum key exchange**: hybrid exchanges are now offered first, `mlkem768x25519-sha256` (ML-KEM, the OpenSSH 10 default) then `sntrup761x25519-sha512` (OpenSSH 8.5 and later), so that traffic recorded today cannot be decrypted later by a quantum computer. The status bar shows the negotiated exchange with a "Post-quantum" or "Not post-quantum" badge. Older servers still connect with a classical exchange. Details in `docs/security.md`.
+
+- **Keyword highlighting** (Settings › Highlighting, and a Highlighting section in the host form): network presets, off by default (warnings, negative and positive states, IPv4 / IPv6 and MAC addresses, Cisco, Junos and Linux interface names) and personal rules (word or regular expression, theme colour) for all sessions or for one host. Host rules come first, then personal rules, then presets. Only the display changes, never the bytes received from the server.
+
+- **Button bar**: a row of buttons below the terminal, one per snippet chosen for the host (Buttons section of the host form, at most 20). One click sends the command to the displayed session only. Each host has its own bar; deleting a snippet removes it from the bars. Hidden with Ctrl+Shift+B, the command palette or Settings › Terminal.
+
+- **Session logs** (Settings › Session logs, and a Session log section in the host form), off by default: the output of terminal sessions is written as plain text (no ANSI sequences; corrections such as backspace or progress bars leave only the final line; full-screen applications replaced by one line), for every session or for chosen hosts. Folder, file name template (`{host}`, `{user}`, `{date}`, `{time}`), optional timestamps and size-based rotation (`name.2.log`…, nothing deleted). Files `0600`, written by a dedicated thread that never slows the session (bytes the disk could not keep up with are counted and reported in the log). A "Log" badge in the session header shows the file.
+
+- **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X closes the pane, also from the tab bar and the command palette). Each session gets the size of its pane and follows the separators; a click on a tab shows it in the active pane, a tab dragged onto a pane lands there. Closing a pane never closes its session. **Shared typing** (Ctrl+Shift+I or the tab bar): every key and paste typed in the active pane is also sent to the connected sessions of the other panes, each encoded for its own terminal; a red banner and red pane frames stay visible while it is on, and it is always off at start and stops by itself below two panes.
+
+- **Nested folders and inherited settings**: the host "Group" becomes a **Folder** that can be nested (`Customer/Site/Room`, shown as an indented tree on the Hosts page). A folder's settings (link "Folder settings" on the folder) give default values to its hosts and sub-folders: user, authentication method, jump host, colour, buttons, highlighting rules and session log. An empty field inherits from the parent folder, a value set on the host wins; highlighting rules add up (host, then folders from the nearest, then global rules), and logging is on if the host or any of its folders asks for it. A **colour** per host or folder marks the host card and its tab (for example production in red). A folder jump that would make a loop is refused. Old `hosts.toml` files open without loss; the old import group `~/.ssh/config` is renamed `SSH config`.
+
+- **Logon actions** (Actions section of the host form and of folder settings): once a session is open, each action waits for a text shown by the server (word or regular expression, 1 to 120 s), then sends a command or a secret, in order (for example `terminal length 0`, then `enable` and its password). Secrets are never written to `hosts.toml`: they are taken from the keychain, or asked for in a masked prompt (and can be saved there). The text is searched only in what the server shows after the last send, so the echo of a command never triggers the next action. A text not seen in time stops the chain with a message in the terminal; "Actions 1/2" and a "Stop" link show in the session header while it runs. Actions also run after a reconnection; a host without actions uses its folder's.
+
+- **Telnet** (Protocol choice in the host form) for devices that do not speak SSH. Telnet is **not encrypted**: a red "Telnet · unencrypted" pill that cannot be hidden shows in the session header, the status bar and on the host card, and the form warns in red. Minimal negotiation (window size, terminal type `xterm-256color`, every other option refused). No host key, SSH authentication, SFTP, tunnels, jump host or automatic reconnection; logon action secrets are asked every time and never remembered or saved. Details in `docs/security.md`.
+
+- **Serial port** (Protocol "Serial" in the host form): the port name replaces the address (picked from the ports detected on the computer, or typed: `/dev/ttyUSB0`, `COM3`), with speed, data bits, parity, stop bits and flow control (none, XON/XOFF, RTS/CTS). A neutral "Serial · 9600 8N1" pill shows the line settings in the session header, the status bar and on the host card. The port is opened in exclusive mode and released when the tab closes; clear errors for a missing, busy or refused port (Linux: `dialout` group). No SFTP, tunnels, jump host or automatic reconnection; logon action secrets can come from the keychain. New dependency: `serialport` 4.10 (MPL-2.0), built without libudev.
+
+- **Server passwords on demand** (Passwords section of the host form and of folder settings): passwords used inside a session (`sudo`, `su`, `enable`…) are kept in the keychain and typed when needed, never without an action from you: Ctrl+Shift+P, the "Password" button of the session header, the command palette, or a click on the bar that offers the host's password when a prompt shows up (`[sudo] password for…`, `Password:`, or the entry's own prompt text; the bar can be turned off in Settings › Terminal). A password goes only to the session it was asked in, never to other panes, without control characters; with the keychain locked it is asked at first use. Telnet: asked every time, never kept. A host without passwords takes its folder's.
+
+### Changed
+
+- The group given to hosts imported from `~/.ssh/config` is now named `SSH config` (its old name contained a `/`, which now creates a sub-folder).
+
 ## [0.2.1] — 2026-12-14
 
 ### Added
@@ -58,6 +88,7 @@ First public release: a 100% Rust desktop SSH client (iced, alacritty_terminal, 
 - The macOS installer and the SSH agent on Windows have not been tried on a real machine yet (the code is built and tested by CI on all three systems).
 - Outside v1: tunnels, chained bastions, snippets, command palette, mouse in vim/tmux, terminal search.
 
+[0.3.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.3.0
 [0.2.1]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.1.0

@@ -14,7 +14,7 @@ path = "src/main.rs"
 iced.workspace = true
 sshrust-terminal.workspace = true
 sshrust-core.workspace = true
-tokio = { workspace = true, features = ["macros", "sync", "rt"] }
+tokio = { workspace = true, features = ["macros", "sync", "rt", "net", "io-util"] }
 sshrust-vault = { path = "../vault" }
 directories.workspace = true
 serde.workspace = true
@@ -29,9 +29,15 @@ serde_json.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true
 sys-locale.workspace = true
+jiff.workspace = true
+regex-automata.workspace = true
 
 [dev-dependencies]
+# `time` : délais des tests contre le serveur SSH local (tokio est déjà une dépendance).
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
 ttf-parser.workspace = true
+# Test série de bout en bout : paire de pseudo-terminaux (déjà dans l’arbre via le cœur).
+serialport.workspace = true
 
 [lints]
 workspace = true

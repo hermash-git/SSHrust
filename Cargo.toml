@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/vault", "crates/terminal", "crates/app"]
 
 [workspace.package]
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
@@ -13,7 +13,9 @@ publish = false
 sshrust-core = { path = "crates/core" }
 sshrust-terminal = { path = "crates/terminal" }
 iced = { version = "=0.14.0", features = ["canvas", "tokio"] }
-russh = "0.66"
+# `kex-sntrup` : échange hybride sntrup761x25519 (post-quantique), absent des features par
+# défaut ; ML-KEM (`kex-mlkem`) y est déjà.
+russh = { version = "0.66", features = ["kex-sntrup"] }
 alacritty_terminal = { version = "0.26", default-features = false }
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 thiserror = "2"
@@ -34,6 +36,15 @@ serde_json = "1"
 fluent-bundle = "0.16"
 unic-langid = "0.9"
 sys-locale = "0.3"
+# Étape 20 : heure locale des journaux de session (déjà dans l’arbre via russh-sftp ; les
+# fonctions par défaut ajoutent le fuseau horaire du système).
+jiff = "1.1"
+# Étape 24b : port série. MPL-2.0 (licence par fichier, compatible tant que ses fichiers ne
+# sont pas modifiés). Sans libudev : la liste des ports est lue dans /sys sous Linux (aucune
+# bibliothèque système à installer, mieux pour l’AppImage).
+serialport = { version = "4.10", default-features = false }
+# Étape 23 : regex des actions à la connexion (déjà dans l’arbre via alacritty_terminal).
+regex-automata = "0.4"
 age = { version = "0.13", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 toml = "1.2"

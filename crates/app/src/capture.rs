@@ -11,7 +11,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use iced::{Task, window};
-use sshrust_core::{Entry, EntryKind, Host, HostAuth, HostKeyPolicy, HostStore, Target};
+use sshrust_core::{
+    Entry, EntryKind, Folder, HighlightColor, Host, HostAuth, HostKeyPolicy, HostStore, Target,
+};
 
 use crate::app::{App, Message, Modal};
 use crate::form::{HostForm, Probe};
@@ -24,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 15] = [
+pub const SCENES: [&str; 28] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -40,6 +42,19 @@ pub const SCENES: [&str; 15] = [
     "13-snippets",
     "14-palette",
     "15-mises-a-jour",
+    "16-surlignage",
+    "17-reglages-surlignage",
+    "18-barre-boutons",
+    "19-reglages-journaux",
+    "20-volets",
+    "21-dossiers",
+    "22-reglages-dossier",
+    "23-actions",
+    "24-telnet",
+    "25-formulaire-telnet",
+    "26-serie",
+    "27-formulaire-serie",
+    "28-mots-de-passe",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -74,6 +89,7 @@ fn demo_host(
     ago: u64,
 ) -> Host {
     Host {
+        passwords: Vec::new(),
         id,
         name: name.into(),
         address: address.into(),
@@ -87,6 +103,13 @@ fn demo_host(
         tunnels: Vec::new(),
         jump: None,
         import_jump: None,
+        highlights: Vec::new(),
+        buttons: Vec::new(),
+        log: false,
+        color: None,
+        actions: Vec::new(),
+        protocol: Default::default(),
+        serial: None,
     }
 }
 
@@ -227,6 +250,9 @@ impl App {
             },
             auth: HostAuth::Agent,
             jumps: Vec::new(),
+            log: None,
+            protocol: sshrust_core::Protocol::Ssh,
+            serial: None,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -239,6 +265,7 @@ impl App {
         );
         terminal.demo = true;
         terminal.algorithms = Some(sshrust_core::Algorithms {
+            kex: "mlkem768x25519-sha256".into(),
             host_key: "ssh-ed25519".into(),
             cipher: "chacha20-poly1305@openssh.com".into(),
         });
@@ -324,7 +351,7 @@ impl App {
     }
 
     fn demo_grid(&self) -> (usize, usize) {
-        crate::app::terminal_grid(crate::app::WINDOW, &self.theme, &self.metrics)
+        crate::app::terminal_grid(crate::app::WINDOW, &self.theme, &self.metrics, false)
     }
 
     /// Met l'interface dans l'état de la scène `index`.
@@ -540,9 +567,338 @@ impl App {
                     page.section = crate::settings_view::Section::Updates;
                 }
             }
+            "16-surlignage" => {
+                // Préréglages réseau sur une session vers un commutateur (sortie d'exemple).
+                self.settings.highlight_presets = crate::highlights::Preset::ALL.to_vec();
+                if let Some(connection) = self.tabs.first().map(|t| t.connection.clone()) {
+                    let mut tab = Tab::new(
+                        300,
+                        "core-sw-01".into(),
+                        connection,
+                        SecretSlot::default(),
+                        self.demo_grid(),
+                        self.theme.terminal_palette(),
+                    );
+                    tab.demo = true;
+                    tab.state = TabState::Connected {
+                        since: Instant::now() - Duration::from_secs(95),
+                    };
+                    let text = format!(
+                        "demo@bastion:~$ ip a\n{}demo@bastion:~$ ssh core-sw-01\n\
+                         core-sw-01#show interfaces\n{}core-sw-01#",
+                        include_str!("../../../docker/samples/ip-a.txt"),
+                        include_str!("../../../docker/samples/show-interfaces.txt"),
+                    );
+                    tab.show(text.replace('\n', "\r\n").as_bytes());
+                    self.tabs.push(tab);
+                }
+                self.refresh_highlights();
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(300));
+            }
+            "18-barre-boutons" => {
+                // Barre de web-01 : snippets de la scène 13 (Logs, Disque, API, Docker).
+                if let Ok(store) = &mut self.store
+                    && let Some(mut host) = store.get(1).cloned()
+                {
+                    host.buttons = vec![2, 5, 1, 4];
+                    store.upsert(host);
+                }
+                // Sans le surlignage des scènes 16 et 17.
+                self.settings.highlight_presets.clear();
+                self.settings.highlights.clear();
+                self.refresh_highlights();
+                self.settings.show_button_bar = true;
+                self.resize_tabs();
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(100));
+            }
+            "17-reglages-surlignage" => {
+                self.settings.highlights = vec![
+                    sshrust_core::HighlightRule {
+                        pattern: "%LINEPROTO-5-UPDOWN".into(),
+                        regex: false,
+                        color: sshrust_core::HighlightColor::Magenta,
+                    },
+                    sshrust_core::HighlightRule {
+                        pattern: r"\bBGP\b.*Idle".into(),
+                        regex: true,
+                        color: sshrust_core::HighlightColor::Red,
+                    },
+                ];
+                let _ = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = Section::Highlighting;
+                    page.rule_draft.pattern = "Vlan".into();
+                    page.rule_draft.color = sshrust_core::HighlightColor::Blue;
+                }
+            }
+            "19-reglages-journaux" => {
+                // Chemin fictif : jamais celui de la machine qui fait les captures.
+                self.settings.log_all = true;
+                self.settings.log_timestamps = true;
+                self.settings.log_dir = Some(std::path::PathBuf::from(tr(
+                    "/home/demo/Documents/SSHRUST/journaux",
+                    "/home/demo/Documents/SSHRUST/logs",
+                )));
+                let _ = self.open_settings();
+                if let Some(page) = &mut self.settings_page {
+                    page.section = Section::Logging;
+                }
+            }
+            "20-volets" => {
+                // 2×2 : web-01 (avec sa barre), le commutateur de la scène 16 et deux sessions
+                // de plus ; saisie partagée active (bandeau rouge).
+                if let Some(connection) = self.tabs.first().map(|t| t.connection.clone()) {
+                    let demo = [
+                        (
+                            400,
+                            "db-01",
+                            "demo@db-01:~$ uptime\n 14:03:22 up 41 days,  3:12,  1 user,  \
+                             load average: 0.08, 0.11, 0.09\ndemo@db-01:~$ ",
+                        ),
+                        (
+                            401,
+                            "logs-01",
+                            "demo@logs-01:~$ df -h /var/log\nFilesystem      Size  Used Avail \
+                             Use% Mounted on\n/dev/sdb1        98G   61G   33G  65% /var/log\n\
+                             demo@logs-01:~$ ",
+                        ),
+                    ];
+                    for (id, name, text) in demo {
+                        let mut tab = Tab::new(
+                            id,
+                            name.into(),
+                            connection.clone(),
+                            SecretSlot::default(),
+                            self.demo_grid(),
+                            self.theme.terminal_palette(),
+                        );
+                        tab.demo = true;
+                        tab.state = TabState::Connected {
+                            since: Instant::now() - Duration::from_secs(240),
+                        };
+                        tab.show(text.replace('\n', "\r\n").as_bytes());
+                        self.tabs.push(tab);
+                    }
+                }
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(100));
+                self.split_pane(iced::widget::pane_grid::Axis::Vertical);
+                self.set_active(Some(300));
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                self.set_active(Some(401));
+                if let Some(panes) = self.panes.as_mut() {
+                    panes.focus = panes.pane_of(100).unwrap_or(panes.focus);
+                }
+                self.split_pane(iced::widget::pane_grid::Axis::Horizontal);
+                self.set_active(Some(400));
+                if let Some(panes) = self.panes.as_mut() {
+                    panes.focus = panes.pane_of(100).unwrap_or(panes.focus);
+                    panes.broadcast = true;
+                }
+                self.active = Some(100);
+            }
+            "21-dossiers" => self.stage_folders(),
+            "23-actions" => {
+                if let (Some(host), Some(paths)) = (self.host(1).cloned(), self.paths.clone()) {
+                    let mut form = HostForm::edit(&host, paths.home.clone(), paths.known_hosts());
+                    let action =
+                        |expect: &str, regex: bool, send: &str| sshrust_core::LogonAction {
+                            id: 0,
+                            expect: expect.into(),
+                            regex,
+                            send: send.into(),
+                            secret: send.is_empty(),
+                            timeout_secs: 10,
+                        };
+                    form.actions = vec![
+                        action(r"[$#] $", true, "sudo -i"),
+                        action("password for", false, ""),
+                        action("# ", false, "cd /var/www && git status"),
+                    ];
+                    form.action_draft.expect = "# ".into();
+                    form.action_draft.send = "systemctl status nginx".into();
+                    form.section = crate::form::FormSection::Actions;
+                    self.form = Some(form);
+                }
+            }
+            "24-telnet" => {
+                // Console d'un commutateur en Telnet : pastilles rouges « non chiffré ». PIÈGE :
+                // `window::screenshot` perd les textes de l'en-tête de session sur ce Xvfb (la
+                // vraie fenêtre est correcte) ; l'image publiée vient de la vraie fenêtre (xwd).
+                self.form = None;
+                let connection = Connection {
+                    host_id: 90,
+                    target: Target {
+                        host: "192.0.2.20".into(),
+                        port: 23,
+                        user: String::new(),
+                        host_key: HostKeyPolicy::Fingerprint(String::new()),
+                    },
+                    auth: HostAuth::Password,
+                    jumps: Vec::new(),
+                    log: None,
+                    protocol: sshrust_core::Protocol::Telnet,
+                    serial: None,
+                };
+                let mut tab = Tab::new(
+                    500,
+                    "sw-acces-02".into(),
+                    connection,
+                    SecretSlot::default(),
+                    self.demo_grid(),
+                    self.theme.terminal_palette(),
+                );
+                tab.demo = true;
+                tab.state = TabState::Connected {
+                    since: Instant::now() - Duration::from_secs(40),
+                };
+                let text = "\nUser Access Verification\n\nUsername: admin\nPassword:\n\n\
+                            sw-acces-02>enable\nPassword:\n\
+                            sw-acces-02#show version | include uptime\n\
+                            sw-acces-02 uptime is 41 weeks, 2 days, 3 hours\n\
+                            sw-acces-02#";
+                tab.show(text.replace('\n', "\r\n").as_bytes());
+                self.tabs.push(tab);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(500));
+            }
+            "25-formulaire-telnet" => {
+                if let Some(paths) = self.paths.clone() {
+                    let mut form = HostForm::new(paths.home.clone(), "", paths.known_hosts());
+                    form.name = "sw-acces-02".into();
+                    form.address = "192.0.2.20".into();
+                    form.group = tr("Réseau/Accès", "Network/Access").into();
+                    let _ = form.update(crate::form::FormMessage::Protocol(
+                        sshrust_core::Protocol::Telnet,
+                    ));
+                    self.form = Some(form);
+                }
+            }
+            "26-serie" => {
+                // Console série (étape 24b) ; comme pour Telnet, l'image publiée vient de la
+                // vraie fenêtre (xwd), `window::screenshot` perdant les textes de l'en-tête.
+                self.form = None;
+                let connection = Connection {
+                    host_id: 91,
+                    target: Target {
+                        host: "/dev/ttyUSB0".into(),
+                        port: 0,
+                        user: String::new(),
+                        host_key: HostKeyPolicy::Fingerprint(String::new()),
+                    },
+                    auth: HostAuth::Password,
+                    jumps: Vec::new(),
+                    log: None,
+                    protocol: sshrust_core::Protocol::Serial,
+                    serial: Some(sshrust_core::serial::SerialSettings::default()),
+                };
+                let mut tab = Tab::new(
+                    510,
+                    "console-rtr-01".into(),
+                    connection,
+                    SecretSlot::default(),
+                    self.demo_grid(),
+                    self.theme.terminal_palette(),
+                );
+                tab.demo = true;
+                tab.state = TabState::Connected {
+                    since: Instant::now() - Duration::from_secs(25),
+                };
+                let text = "\nrtr-01 con0 is now available\n\nPress RETURN to get started.\n\n\
+                            rtr-01>show clock\n*10:42:07.315 UTC Wed Dec 16 2026\nrtr-01>";
+                tab.show(text.replace('\n', "\r\n").as_bytes());
+                self.tabs.push(tab);
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(510));
+            }
+            "27-formulaire-serie" => {
+                if let Some(paths) = self.paths.clone() {
+                    let mut form = HostForm::new(paths.home.clone(), "", paths.known_hosts());
+                    form.name = "console-rtr-01".into();
+                    form.group = tr("Réseau/Consoles", "Network/Consoles").into();
+                    let _ = form.update(crate::form::FormMessage::Protocol(
+                        sshrust_core::Protocol::Serial,
+                    ));
+                    // Ports de démonstration (la machine de capture n'en a pas).
+                    form.serial_ports = vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()];
+                    form.address = "/dev/ttyUSB0".into();
+                    self.form = Some(form);
+                }
+            }
+            "28-mots-de-passe" => {
+                // Deux mots de passe à la demande sur web-01 : sudo (invites habituelles,
+                // dans le trousseau) et enable (invite propre, demandé au premier envoi).
+                if let Ok(store) = &mut self.store {
+                    store.update(1, |h| {
+                        h.passwords = vec![
+                            sshrust_core::SessionPassword {
+                                id: 9001,
+                                name: "sudo".into(),
+                                prompt: String::new(),
+                                enter: true,
+                            },
+                            sshrust_core::SessionPassword {
+                                id: 9002,
+                                name: "enable".into(),
+                                prompt: "Password:".into(),
+                                enter: true,
+                            },
+                        ];
+                    });
+                }
+                let _ = self.update(Message::EditHost(1));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Passwords;
+                    form.stored_secrets.insert(9001);
+                }
+            }
+            "22-reglages-dossier" => {
+                let path = format!("{}/Production", tr("Client A", "Customer A"));
+                let _ = self.update(Message::EditFolder(path));
+            }
             "09-accueil-clair" => self.set_theme(ThemeChoice::Light),
             _ => {}
         }
+    }
+
+    /// Dossiers imbriqués (étape 22) : hôtes rangés dans « Client A › Production » (rouge,
+    /// utilisateur et rebond hérités) et « Client A › Production › Bases », réglages de dossier.
+    fn stage_folders(&mut self) {
+        let client = tr("Client A", "Customer A");
+        let prod = format!("{client}/Production");
+        let bases = format!("{prod}/{}", tr("Bases", "Databases"));
+        if let Ok(store) = &mut self.store {
+            for (id, folder) in [(1, &prod), (2, &prod), (3, &bases)] {
+                store.update(id, |h| {
+                    h.group = Some(folder.clone());
+                    h.user = String::new();
+                    h.auth = HostAuth::Inherit;
+                });
+            }
+            store.update(2, |h| h.color = Some(HighlightColor::Yellow));
+            store.set_folder(Folder {
+                path: client.into(),
+                auth: Some(HostAuth::Agent),
+                ..Folder::default()
+            });
+            store.set_folder(Folder {
+                path: prod.clone(),
+                user: Some("deploy".into()),
+                jump: Some(4),
+                color: Some(HighlightColor::Red),
+                log: true,
+                ..Folder::default()
+            });
+            store.set_folder(Folder {
+                path: bases,
+                user: Some("postgres".into()),
+                ..Folder::default()
+            });
+        }
+        self.panes = None;
+        let _ = self.show_page(crate::app::Page::Hosts);
     }
 
     /// Prépare la scène `index`, laisse l'interface se dessiner, puis capture la fenêtre.

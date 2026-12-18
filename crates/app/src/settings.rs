@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use sshrust_core::HighlightRule;
+
+use crate::highlights::Preset;
 
 /// Taille de police du terminal autorisée.
 pub const FONT_SIZES: std::ops::RangeInclusive<u16> = 10..=24;
@@ -76,6 +79,27 @@ pub struct Settings {
     pub check_updates: bool,
     /// Dernière recherche de mise à jour (secondes Unix).
     pub last_update_check: u64,
+    /// Préréglages de surlignage activés (aucun par défaut : beaucoup d'utilisateurs ne
+    /// gèrent pas d'équipements réseau).
+    pub highlight_presets: Vec<Preset>,
+    /// Barre de boutons sous le terminal (masquable : Ctrl+Maj+B).
+    pub show_button_bar: bool,
+    /// Proposer un mot de passe enregistré quand une invite apparaît (rien ne part sans geste).
+    pub password_prompts: bool,
+    /// Journaliser toutes les sessions terminal (sinon : seulement les hôtes qui le demandent).
+    pub log_all: bool,
+    /// Dossier des journaux (absent = `Documents/SSHRUST/logs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_dir: Option<PathBuf>,
+    /// Modèle de nom (`{host}`, `{user}`, `{date}`, `{time}`).
+    pub log_name: String,
+    /// Horodatage au début de chaque ligne.
+    pub log_timestamps: bool,
+    /// Taille d’un fichier avant de passer au suivant (Mo, une des `SIZE_CHOICES_MB`).
+    pub log_max_mb: u32,
+    /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
+    #[serde(rename = "highlight")]
+    pub highlights: Vec<HighlightRule>,
 }
 
 impl Default for Settings {
@@ -90,6 +114,15 @@ impl Default for Settings {
             auto_lock_minutes: 15,
             check_updates: true,
             last_update_check: 0,
+            show_button_bar: true,
+            password_prompts: true,
+            log_all: false,
+            log_dir: None,
+            log_name: crate::session_log::DEFAULT_TEMPLATE.into(),
+            log_timestamps: false,
+            log_max_mb: crate::session_log::DEFAULT_SIZE_MB,
+            highlight_presets: Vec::new(),
+            highlights: Vec::new(),
         }
     }
 }
@@ -111,6 +144,20 @@ impl Settings {
             .clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
         if !AUTO_LOCK_CHOICES.contains(&self.auto_lock_minutes) {
             self.auto_lock_minutes = Self::default().auto_lock_minutes;
+        }
+        let mut presets = Vec::new();
+        for preset in self.highlight_presets {
+            if !presets.contains(&preset) {
+                presets.push(preset);
+            }
+        }
+        self.highlight_presets = presets;
+        self.highlights.truncate(crate::highlights::MAX_RULES);
+        if !crate::session_log::SIZE_CHOICES_MB.contains(&self.log_max_mb) {
+            self.log_max_mb = crate::session_log::DEFAULT_SIZE_MB;
+        }
+        if self.log_name.trim().is_empty() {
+            self.log_name = crate::session_log::DEFAULT_TEMPLATE.into();
         }
         if self.terminal_font.trim().is_empty() {
             self.terminal_font = DEFAULT_FONT.into();
@@ -180,6 +227,19 @@ mod tests {
             auto_lock_minutes: 0,
             check_updates: false,
             last_update_check: 1_765_600_000,
+            show_button_bar: false,
+            password_prompts: false,
+            log_all: true,
+            log_dir: Some(PathBuf::from("/tmp/journaux")),
+            log_name: "{user}@{host}.log".into(),
+            log_timestamps: true,
+            log_max_mb: 100,
+            highlight_presets: vec![Preset::Interface, Preset::Negative],
+            highlights: vec![HighlightRule {
+                pattern: r"\bcore\d+".into(),
+                regex: true,
+                color: sshrust_core::HighlightColor::Magenta,
+            }],
         };
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path), settings);
@@ -193,6 +253,12 @@ mod tests {
                 .unwrap()
                 .contains("language = \"en\"")
         );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("[[highlight]]"), "{text}");
+        assert!(
+            text.contains("highlight_presets") && text.contains("\"interface\""),
+            "{text}"
+        );
         // Champs manquants : valeurs par défaut pour eux seulement.
         std::fs::write(&path, "theme = \"light\"\n").unwrap();
         let partial = Settings::load(&path);
@@ -200,6 +266,17 @@ mod tests {
         assert_eq!(partial.terminal_font_size, 13);
         // Fichier d'avant l'étape 17 : la langue suit le système.
         assert_eq!(partial.language, LanguageChoice::System);
+        // Fichier d'avant l'étape 18 : aucun surlignage.
+        assert!(partial.highlight_presets.is_empty() && partial.highlights.is_empty());
+        // Fichier d'avant l'étape 19 : barre de boutons affichée.
+        assert!(partial.show_button_bar);
+        assert!(
+            partial.password_prompts,
+            "proposition active dans un ancien fichier"
+        );
+        // Fichier d'avant l'étape 20 : aucun journal.
+        assert!(!partial.log_all && partial.log_dir.is_none());
+        assert_eq!(partial.log_max_mb, 50);
     }
 
     #[test]

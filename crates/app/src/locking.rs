@@ -14,7 +14,7 @@ use sshrust_core::Zeroizing;
 use sshrust_vault::secrecy::SecretString;
 use sshrust_vault::{MIN_MASTER_LEN, SaveJob, Vault, check_master};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, Modal, SecretKind, SecretPrompt};
 use crate::{t, ui};
 
 /// Verrouillage automatique après cette durée sans clavier, clic ni molette (réglable à
@@ -176,6 +176,8 @@ pub enum VaultMessage {
     CancelCreate,
     Saved(Result<(), String>),
     Forget(u64),
+    /// Oublier le secret d'une action à la connexion.
+    ForgetAction(u64),
 }
 
 /// Exécute une opération lente du coffre hors du fil de l'interface.
@@ -224,6 +226,80 @@ impl App {
                 Task::none()
             }
         }
+    }
+
+    /// Enregistre le secret d'une action à la connexion (écriture en arrière-plan).
+    pub(crate) fn store_action_secret(
+        &mut self,
+        action: u64,
+        secret: Zeroizing<String>,
+    ) -> Task<Message> {
+        let VaultState::Unlocked(vault) = &mut self.vault else {
+            return Task::none();
+        };
+        match vault.set_action(action, secret) {
+            Ok(_) => self.request_vault_save(),
+            Err(e) => {
+                self.notice = Some((crate::errors::vault(&e), true));
+                Task::none()
+            }
+        }
+    }
+
+    /// Secrets saisis dans le formulaire pour les mots de passe à la demande (alignés sur
+    /// `ids`) : dans le trousseau s'il est ouvert, sinon ils seront demandés au premier envoi.
+    pub(crate) fn store_password_secrets(
+        &mut self,
+        ids: &[u64],
+        pending: Vec<Option<Zeroizing<String>>>,
+    ) -> Task<Message> {
+        let secrets: Vec<(u64, Zeroizing<String>)> = ids
+            .iter()
+            .zip(pending)
+            .filter_map(|(&id, secret)| secret.map(|s| (id, s)))
+            .collect();
+        if secrets.is_empty() {
+            return Task::none();
+        }
+        let VaultState::Unlocked(vault) = &mut self.vault else {
+            self.notice = Some((t!("passwords-vault-closed"), false));
+            return Task::none();
+        };
+        for (id, secret) in secrets {
+            if let Err(e) = vault.set_action(id, secret) {
+                self.notice = Some((crate::errors::vault(&e), true));
+                return Task::none();
+            }
+        }
+        self.request_vault_save()
+    }
+
+    /// Oublie les secrets des actions qui n'existent plus (action, hôte ou dossier
+    /// supprimés). Un coffre verrouillé garde les siens jusqu'à la prochaine fois.
+    pub(crate) fn prune_action_secrets(&mut self) -> Task<Message> {
+        let Ok(store) = &self.store else {
+            return Task::none();
+        };
+        let alive = store.secret_ids();
+        self.remembered_actions.retain(|id, _| alive.contains(id));
+        let VaultState::Unlocked(vault) = &mut self.vault else {
+            return Task::none();
+        };
+        let orphans: Vec<u64> = vault
+            .action_ids()
+            .into_iter()
+            .filter(|id| !alive.contains(id))
+            .collect();
+        if orphans.is_empty() {
+            return Task::none();
+        }
+        for id in orphans {
+            if let Err(e) = vault.remove_action(id) {
+                self.notice = Some((crate::errors::vault(&e), true));
+                return Task::none();
+            }
+        }
+        self.request_vault_save()
     }
 
     /// Oublie le secret d'un hôte (hôte supprimé, ou secret devenu faux).
@@ -275,7 +351,16 @@ impl App {
             self.vault = VaultState::Locked;
         }
         self.remembered.clear();
-        self.modal = None;
+        self.remembered_actions.clear();
+        // Une invite de secret d'action fermée par le verrouillage arrête sa chaîne.
+        if let Some(Modal::Secret(SecretPrompt {
+            kind: SecretKind::Action { tab, .. },
+            ..
+        })) = self.modal.take()
+            && let Some(tab) = self.tab_mut(tab)
+        {
+            tab.stop_logon(&t!("logon-stopped"));
+        }
         self.lock_screen = Some(LockScreen::new(false));
         iced::widget::operation::focus(UNLOCK_INPUT)
     }
@@ -411,6 +496,19 @@ impl App {
             VaultMessage::Forget(host_id) => {
                 self.menu = None;
                 return self.forget_secret(host_id);
+            }
+            VaultMessage::ForgetAction(action) => {
+                self.remembered_actions.remove(&action);
+                let VaultState::Unlocked(vault) = &mut self.vault else {
+                    return Task::none();
+                };
+                return match vault.remove_action(action) {
+                    Ok(_) => self.request_vault_save(),
+                    Err(e) => {
+                        self.notice = Some((crate::errors::vault(&e), true));
+                        Task::none()
+                    }
+                };
             }
         }
         Task::none()

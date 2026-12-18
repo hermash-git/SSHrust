@@ -164,11 +164,17 @@ impl App {
                 let id = self.snippets.draft.as_ref().map_or(0, |d| d.id);
                 if id != 0
                     && let Ok(store) = &mut self.store
-                    && let Some(removed) = store.remove_snippet(id)
+                    && let Some((removed, hosts)) = store.remove_snippet(id)
                 {
                     self.snippets.draft = None;
+                    // Retiré des barres de boutons : les sessions de ces hôtes changent de taille.
+                    self.resize_tabs();
                     match self.save_store() {
-                        Ok(()) => self.info(t!("snippet-deleted", name = removed.name.as_str())),
+                        Ok(()) => self.info(t!(
+                            "snippet-deleted",
+                            name = removed.name.as_str(),
+                            hosts = hosts
+                        )),
                         Err(e) => self.error(e),
                     }
                 }

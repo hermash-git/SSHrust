@@ -17,7 +17,9 @@ services:
       - USER_NAME=test
       - USER_PASSWORD=sshrust-test
       - PASSWORD_ACCESS=true
-      - SUDO_ACCESS=false
+      # Étape 25 : `sudo` (mot de passe jetable `sshrust-test`) pour tester les mots de
+      # passe à la demande. Conteneur local seulement, lié à 127.0.0.1.
+      - SUDO_ACCESS=true
       - PUBLIC_KEY_FILE=/keys/test_key.pub
       - DOCKER_MODS=linuxserver/mods:universal-package-install
       - INSTALL_PACKAGES=vim|htop|tmux

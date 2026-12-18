@@ -58,6 +58,8 @@ settings-cursor-block = Block
 settings-cursor-beam = Bar
 settings-cursor-underline = Underline
 settings-cursor-hint = vim or tmux may change it while they run.
+settings-button-bar = Button bar
+settings-button-bar-hint = Below the terminal of hosts that have buttons (Ctrl { $shift } B).
 settings-preview = Live preview
 settings-preview-warn = [WARN] disk at 80%
 settings-preview-error = [ERR] timed out
@@ -69,6 +71,11 @@ shortcut-next-tab = Next tab
 shortcut-copy = Copy selection
 shortcut-paste = Paste
 shortcut-lock = Lock the keychain
+shortcut-button-bar = Show or hide the button bar
+shortcut-split-right = Split right
+shortcut-split-down = Split down
+shortcut-close-pane = Close pane
+shortcut-broadcast = Type in all panes
 settings-lock-never = Never
 settings-auto-lock = Automatic lock
 settings-auto-lock-hint = After this long without keyboard, click or scroll, the keychain locks itself.
@@ -111,6 +118,7 @@ keychain-secret-count =
     }
 keychain-saved-secrets = Saved secrets
 keychain-kind-passphrase = key passphrase
+keychain-kind-action = action secret "{ $expect }"
 keychain-kind-password = password
 keychain-forget = Forget
 keychain-no-secret = No saved secrets: tick "Save in the keychain" when a password or passphrase is asked at connection time.
@@ -139,14 +147,14 @@ time-days-ago = { $n } d ago
 
 ## Hosts page
 
-home-no-group = No group
+home-no-group = No folder
 home-summary =
     { $hosts ->
         [one] { $hosts } host
        *[other] { $hosts } hosts
     } · { $groups ->
-        [one] { $groups } group
-       *[other] { $groups } groups
+        [one] { $groups } folder
+       *[other] { $groups } folders
     } · { $online } online now
 home-import-ssh-config = Import ~/.ssh/config
 home-new-host = + New host
@@ -220,7 +228,7 @@ hostkey-blocked = The connection is blocked until you choose.
 key-escape = Esc
 palette-filter-all = All
 palette-filter-actions = Actions
-palette-group = group { $group }
+palette-group = folder { $group }
 palette-via = via { $jump }
 palette-connect = Connect
 palette-open-tab = open tab
@@ -261,11 +269,28 @@ form-testing = Testing…
 form-test = Test connection
 form-name = Name
 form-name-placeholder = Web server
-form-group = Group
-form-group-placeholder = Production
+form-group = Folder
+form-group-placeholder = Customer/Site
 form-address = Address (host, IP or alias)
 form-address-placeholder = example.com or 192.168.1.10
 form-port = Port
+form-protocol = Protocol
+form-protocol-serial = Serial
+form-serial-port = Serial port
+form-serial-port-placeholder = /dev/ttyUSB0 or COM3
+form-serial-detected = Detected ports
+form-serial-no-ports = No port detected: type its name.
+form-serial-refresh = Refresh
+form-serial-baud = Speed (baud)
+form-serial-data-bits = Data bits
+form-serial-stop-bits = Stop bits
+form-serial-parity = Parity
+form-serial-parity-none = None
+form-serial-parity-odd = Odd
+form-serial-parity-even = Even
+form-serial-flow = Flow control
+form-serial-flow-none = None
+form-telnet-warning = Telnet is NOT encrypted: everything typed or shown, passwords included, crosses the network in clear text. No host key, SFTP, tunnels or jump host. Keep it for a trusted network or a device that does not speak SSH.
 form-user = User
 form-tags = Tags
 form-tags-placeholder = prod, api (comma-separated)
@@ -389,7 +414,12 @@ sftp-skipped-count = { $count } skipped
 
 snippet-error-name = Give the snippet a name.
 snippet-error-command = The command is empty.
-snippet-deleted = Snippet "{ $name }" deleted.
+snippet-deleted =
+    { $hosts ->
+        [0] Snippet "{ $name }" deleted.
+        [one] Snippet "{ $name }" deleted and removed from the button bar of { $hosts } host.
+       *[other] Snippet "{ $name }" deleted and removed from the button bars of { $hosts } hosts.
+    }
 snippet-saved = Snippet "{ $name }" saved.
 snippet-no-session = No connected session: nothing was sent.
 snippet-sent =
@@ -577,6 +607,10 @@ err-agent-not-running = no SSH agent: start the "OpenSSH Authentication Agent" s
 err-agent-unsupported = the SSH agent is not supported on this system
 err-agent-empty = the SSH agent holds no keys
 err-timeout = timed out connecting to { $addr }
+err-serial = serial port { $port }: { $error }
+err-serial-missing = serial port { $port } does not exist (device unplugged or wrong name)
+err-serial-busy = serial port { $port } is busy or unavailable (is another program using it?): { $error }
+err-serial-denied = access denied to serial port { $port }: { $error }. On Linux, add your account to the “dialout” group, then log in again.
 err-jump = jump host "{ $jump }": { $error }
 err-jump-refused = the jump host { $jump } could not reach { $target }: { $reason }
 err-refusal-prohibited = forwarding is prohibited (AllowTcpForwarding)
@@ -591,6 +625,7 @@ err-close-server-message = connection closed by the server: { $message }
 err-lost-keepalive = the server stopped responding (keepalive)
 err-lost-inactivity = prolonged inactivity
 err-lost-network = network error ({ $error })
+err-lost-device = serial port interrupted: cable or adapter unplugged? ({ $error })
 err-lost-cut = the connection was cut
 err-lost-interrupted = connection interrupted
 
@@ -616,3 +651,192 @@ err-vault-io = cannot read or write the keychain { $file }: { $error }
 err-vault-encrypt = encryption failed: { $error }
 err-master-too-short = At least { $min } characters.
 err-master-mismatch = The two entries do not match.
+
+## Keyword highlighting (Settings › Highlighting, host form)
+
+settings-section-highlighting = Highlighting
+settings-hl-presets = Network presets
+settings-hl-presets-hint = Color the states, addresses and interfaces of network devices and servers. Only the display changes, never what the server sends.
+settings-hl-rules = Personal rules
+settings-hl-rules-hint = For every session, after the host's own rules and before the presets. The first rule that colors a word wins.
+form-section-highlighting = Highlighting
+form-highlighting-hint = Rules for this host only, before personal rules and presets (Settings › Highlighting). Saved with the host.
+form-section-buttons = Buttons
+form-buttons-hint = Snippets shown as buttons below this host’s terminal; a click sends the command to the displayed session. Saved with the host.
+buttons-edit = Edit
+buttons-none = No buttons: the bar is not shown for this host.
+buttons-no-snippets = No saved snippets: create them first on the Snippets page.
+buttons-full = { $max } buttons at most.
+buttons-all-used = Every snippet is already in the bar.
+buttons-add = Add a button…
+hl-preset-warning = Warnings
+hl-preset-negative = Negative states, errors
+hl-preset-positive = Positive states
+hl-preset-ipv4 = IPv4 addresses
+hl-preset-ipv6 = IPv6 addresses
+hl-preset-mac = MAC addresses
+hl-preset-interface = Interface names
+hl-color-red = Red
+hl-color-green = Green
+hl-color-yellow = Yellow
+hl-color-blue = Blue
+hl-color-magenta = Magenta
+hl-color-cyan = Cyan
+hl-kind-word = Word
+hl-kind-regex = Regex
+hl-no-rules = No rules.
+hl-pattern-placeholder = Word or regex to color
+hl-add = Add
+hl-regex-hint = Regular expression: case is ignored unless it contains an uppercase letter; \b marks a word boundary; ^ and $ do not mark the start and end of a line.
+hl-error-empty = Type a word or a regex.
+hl-error-too-long = At most { $max } characters.
+hl-error-invalid = Invalid regex: { $detail }
+hl-error-too-many = At most { $max } rules.
+
+## Post-quantum key exchange (status bar)
+
+status-post-quantum = Post-quantum
+status-not-post-quantum = Not post-quantum
+
+log-full-screen = [full-screen application (vim, htop…): not logged]
+log-lost = [{ $count } bytes lost: the disk could not keep up]
+log-failed = Cannot write the session log: { $error }
+log-pill = Log
+log-warning = The log holds, in clear text, everything the server displays, including any secret shown (password, key, token). On Linux and macOS only you can read the files (0600); they are not encrypted.
+form-section-logging = Session log
+form-logging-hint = Writes the output of this host’s terminal sessions to a text file, without colours. Applies from the next connection.
+form-logging-switch = Log this host’s sessions
+form-logging-all = Every session is already logged (Settings › Session logs).
+form-logging-where = Folder, file names and rotation: Settings › Session logs.
+settings-section-logging = Session logs
+settings-log-hint = Output of terminal sessions as plain text, without ANSI sequences; full-screen applications are not logged. Applies from the next connection.
+settings-log-all = Log every session
+settings-log-per-host = Otherwise only the sessions of hosts that ask for it (host form › Session log) are logged.
+settings-log-folder = Folder
+settings-log-choose = Choose…
+settings-log-default = Default
+settings-log-name = File names
+settings-log-name-hint = Variables: { $variables }. Example: { $example }
+settings-log-timestamps = Timestamp each line
+settings-log-rotation = New file after
+settings-log-size = { $size } MB
+settings-log-rotation-hint = Output then goes to name.2.log, name.3.log… No file is ever deleted.
+panes-split = Split
+panes-close = Close pane
+panes-max = { $max } panes at most.
+panes-empty = Empty pane
+panes-empty-hint = Click a tab or drag it here.
+panes-broadcast = Shared typing
+panes-broadcast-on = Typing goes to all { $count } panes
+panes-broadcast-stop = Stop
+panes-broadcast-needs-two = Shared typing needs at least two panes.
+
+## Nested folders and inherited settings (step 22)
+home-folder-settings = Folder settings
+app-folder-saved = Folder "{ $name }" saved.
+form-folder-title = Folder settings "{ $path }"
+form-folder-subtitle = Values used by the hosts and subfolders; an empty field passes on the parent folder’s value.
+form-folder-hint = A host’s own value always wins over its folder’s. Subfolder: "Customer/Site" in the host’s Folder field.
+form-inherited = inherited: { $value }
+form-color = Marker colour
+form-color-none = None
+form-color-inherited = The folder’s ({ $color })
+form-color-hint = Tab frame and bar on the host card, for example red for production.
+form-jump-inherited = The folder’s ({ $name })
+form-auth-inherit = Folder
+form-auth-inherit-hint = Folder method: { $method }. If no folder sets one: password.
+form-folder-highlighting-hint = Rules applied to the folder’s hosts, after their own rules and before custom rules and presets.
+form-folder-buttons-hint = Button bar of the folder’s hosts that have none.
+form-buttons-inherited =
+    { $count ->
+        [one] Empty bar: the folder’s is shown ({ $count } button).
+       *[other] Empty bar: the folder’s is shown ({ $count } buttons).
+    }
+form-folder-logging-switch = Log the sessions of this folder’s hosts
+form-logging-inherited = Already logged by a parent folder.
+
+## Logon actions (step 23)
+
+form-section-actions = Actions
+form-actions-hint = Once the session is open, each action waits for a text shown by the server, then sends a command or a keychain secret, in order. A text not seen within its delay stops the chain.
+form-folder-actions-hint = Logon actions of the hosts in this folder that have none.
+form-actions-inherited =
+    { $count ->
+        [one] No action of its own: the folder's runs ({ $count } action).
+       *[other] No action of its own: the folder's run ({ $count } actions).
+    }
+logon-none = No logon action.
+logon-waits = wait for "{ $expect }" ({ $kind }, { $secs } s)
+logon-sends-secret = keychain secret
+logon-wait-for = Wait for
+logon-then-send = Then send
+logon-timeout = Delay
+logon-seconds = seconds
+logon-command = Command
+logon-secret = Secret
+logon-expect-placeholder = Text shown, for example Password: or #
+logon-send-placeholder = Command, for example terminal length 0
+logon-secret-hint = Asked for at the first connection, then taken from the keychain if saved there. Never written to hosts.toml.
+logon-add = Add action
+logon-regex-hint = Regular expression searched in the text shown since the last send: ^ and $ mark its start and end (a prompt at the end of the text: [>#]\s*$).
+logon-error-empty = Enter the text to wait for.
+logon-error-long = Text too long ({ $max } characters at most).
+logon-error-regex = Invalid expression: { $error }
+logon-error-too-many = { $max } actions at most.
+logon-error-send = Enter the command to send, or choose "Secret".
+logon-error-timeout = Delay in seconds, from 1 to { $max }.
+logon-pill = Actions { $current }/{ $total }
+logon-stop = Stop
+logon-stopped = Logon actions stopped.
+logon-timed-out = Action { $index }: "{ $expect }" not seen after { $secs } s, actions stopped.
+logon-invalid = Action { $index }: invalid expected text ({ $error }), actions stopped.
+logon-no-secret = Action { $index }: no secret given, actions stopped.
+secret-action-title = Secret for "{ $expect }"
+secret-action = Action secret
+
+# Telnet (step 24)
+telnet-unencrypted = Telnet · unencrypted
+transport-ssh-only = “{ $name }” is not an SSH host: SFTP and tunnels need SSH.
+serial-pill = Serial · { $line }
+secret-telnet-cleartext = Telnet: this secret will cross the network IN CLEAR TEXT. It is neither remembered nor saved in the keychain; it will be asked again at each connection.
+# Server passwords on demand (step 25)
+form-section-passwords = Passwords
+form-passwords-hint = Passwords typed INSIDE the session when needed (sudo, su, enable…), never without an action from you: Ctrl+Shift+P, the header's "Password" button, the palette, or a click on the proposal when a prompt shows up. They are kept in the keychain.
+form-folder-passwords-hint = Passwords for the folder's hosts that have none.
+form-passwords-inherited =
+    { $count ->
+        [0] No password of its own.
+        [one] No password of its own: the folder's is offered ({ $count } password).
+       *[other] No password of its own: the folder's are offered ({ $count } passwords).
+    }
+form-passwords-telnet = Telnet: a password typed here crosses the network IN CLEAR TEXT. It is never taken from the keychain: it is asked at each use.
+passwords-error-too-many = { $max } passwords at most.
+passwords-error-name = Give the password a name (for example "sudo").
+passwords-secret-pending = will be saved in the keychain
+passwords-secret-stored = in the keychain
+passwords-secret-asked = asked at first use
+passwords-usual-prompts = usual prompts
+passwords-own-prompt = prompt "{ $prompt }"
+passwords-none = No password.
+passwords-name-placeholder = sudo
+passwords-prompt-placeholder = empty = usual prompts ([sudo] password for…, Password:)
+passwords-secret-placeholder = empty = asked at first use
+passwords-name = Name
+passwords-prompt = Prompt
+passwords-secret = Password
+passwords-enter = Press Enter after
+passwords-add = Add
+passwords-hint = The password is never shown nor written in clear text: it goes to the keychain (if it is locked, it will be asked at first use).
+passwords-vault-closed = Keychain locked: the passwords you entered were not saved; they will be asked at first use.
+passwords-type = Password
+passwords-bar = The server asks for a password.
+passwords-bar-type = Type "{ $name }" (Ctrl+Shift+P)
+passwords-bar-other = Other…
+passwords-bar-dismiss = Ignore
+palette-filter-passwords = Passwords
+palette-type-password = Type the password "{ $name }"
+secret-session-password-title = Password "{ $name }"
+secret-session-password = Password to type in the session
+keychain-kind-session-password = password "{ $name }"
+settings-password-prompts = Offer saved passwords
+settings-password-prompts-hint = When a password prompt shows up, a bar offers to type the host's one. Nothing is ever sent without a click.

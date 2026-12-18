@@ -4,6 +4,36 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), versions selon [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+## [0.3.0] — 2026-12-18
+
+### Ajouté
+
+- **Échange de clés post-quantique** : les échanges hybrides sont désormais proposés en premier, `mlkem768x25519-sha256` (ML-KEM, le défaut d’OpenSSH 10) puis `sntrup761x25519-sha512` (OpenSSH 8.5 et suivants), pour qu’un trafic enregistré aujourd’hui ne puisse pas être déchiffré plus tard par un ordinateur quantique. La barre d’état affiche l’échange négocié avec un repère « Post-quantique » ou « Non post-quantique ». Les anciens serveurs restent joignables avec un échange classique. Détails dans `docs/securite.md`.
+
+- **Surlignage de mots-clés** (Réglages › Surlignage, et section Surlignage du formulaire d’hôte) : préréglages réseau, désactivés par défaut (avertissements, états négatifs et positifs, adresses IPv4 / IPv6 et MAC, noms d’interfaces Cisco, Junos et Linux) et règles personnelles (mot ou expression régulière, couleur du thème) pour toutes les sessions ou pour un hôte. Les règles de l’hôte passent d’abord, puis les règles personnelles, puis les préréglages. Seul l’affichage change, jamais les octets reçus du serveur.
+
+- **Barre de boutons** : une rangée de boutons sous le terminal, un par snippet choisi pour l’hôte (section Boutons du formulaire d’hôte, 20 au plus). Un clic envoie la commande dans la session affichée seulement. Chaque hôte a sa barre ; supprimer un snippet le retire des barres. Masquable par Ctrl+Maj+B, la palette de commandes ou Réglages › Terminal.
+
+- **Journaux de session** (Réglages › Journaux, et section Journal du formulaire d’hôte), désactivés par défaut : la sortie des sessions terminal est écrite en texte brut (sans séquences ANSI ; les corrections comme le retour arrière ou les barres de progression ne laissent que la ligne finale ; les applications plein écran sont remplacées par une ligne), pour toutes les sessions ou pour les hôtes choisis. Dossier, modèle de nom (`{host}`, `{user}`, `{date}`, `{time}`), horodatage optionnel et rotation par taille (`nom.2.log`…, rien n’est supprimé). Fichiers en `0600`, écrits par un fil dédié qui ne ralentit jamais la session (les octets que le disque n’a pas suivis sont comptés et signalés dans le journal). Une pastille « Journal » dans l’en-tête de session indique le fichier.
+
+- **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X ferme le volet, aussi depuis la barre d’onglets et la palette de commandes). Chaque session prend la taille de son volet et suit les séparateurs ; un clic sur un onglet l’affiche dans le volet actif, un onglet glissé sur un volet s’y affiche. Fermer un volet ne ferme jamais sa session. **Saisie partagée** (Ctrl+Maj+I ou la barre d’onglets) : chaque touche et chaque collage tapés dans le volet actif partent aussi dans les sessions connectées des autres volets, encodés pour chaque terminal ; un bandeau rouge et des cadres rouges restent visibles tant qu’elle est active, elle est toujours désactivée au lancement et s’arrête d’elle-même sous deux volets.
+
+- **Dossiers imbriqués et réglages hérités** : le « Groupe » d’un hôte devient un **Dossier**, qui peut être imbriqué (`Client/Site/Salle`, affiché en arbre indenté sur la page Hôtes). Les réglages d’un dossier (lien « Réglages du dossier » sur le dossier) donnent des valeurs par défaut à ses hôtes et sous-dossiers : utilisateur, méthode d’authentification, rebond, couleur, boutons, règles de surlignage et journal. Un champ vide hérite du dossier parent, une valeur fixée sur l’hôte l’emporte ; les règles de surlignage s’additionnent (hôte, puis dossiers du plus proche au plus lointain, puis règles globales), et le journal est actif si l’hôte ou l’un de ses dossiers le demande. Une **couleur** par hôte ou dossier marque la carte de l’hôte et son onglet (par exemple la production en rouge). Un rebond de dossier qui créerait une boucle est refusé. Les anciens `hosts.toml` s’ouvrent sans perte ; l’ancien groupe d’import `~/.ssh/config` est renommé `SSH config`.
+
+- **Actions à la connexion** (section Actions du formulaire d’hôte et des réglages de dossier) : une fois la session ouverte, chaque action attend un texte affiché par le serveur (mot ou expression régulière, 1 à 120 s), puis envoie une commande ou un secret, dans l’ordre (par exemple `terminal length 0`, puis `enable` et son mot de passe). Les secrets ne sont jamais écrits dans `hosts.toml` : ils viennent du trousseau, ou sont demandés dans une invite masquée (et peuvent y être enregistrés). Le texte n’est cherché que dans ce que le serveur affiche après le dernier envoi : l’écho d’une commande ne déclenche jamais l’action suivante. Un texte jamais vu à temps arrête la chaîne avec un message dans le terminal ; « Actions 1/2 » et un lien « Arrêter » s’affichent dans l’en-tête de session pendant l’exécution. Les actions repartent aussi après une reconnexion ; un hôte sans action prend celles de son dossier.
+
+- **Telnet** (choix du protocole dans le formulaire d’hôte) pour les équipements qui ne connaissent pas SSH. Telnet n’est **pas chiffré** : une pastille rouge « Telnet · non chiffré », impossible à masquer, s’affiche dans l’en-tête de session, la barre d’état et sur la carte de l’hôte, et le formulaire avertit en rouge. Négociation minimale (taille de fenêtre, type de terminal `xterm-256color`, toute autre option refusée). Ni clé d’hôte, ni authentification SSH, ni SFTP, tunnels, rebond ou reconnexion automatique ; les secrets des actions à la connexion sont demandés à chaque fois, jamais mémorisés ni enregistrés. Détails dans `docs/securite.md`.
+
+- **Port série** (protocole « Série » dans le formulaire d’hôte) : le nom du port remplace l’adresse (choisi parmi les ports détectés sur l’ordinateur, ou tapé : `/dev/ttyUSB0`, `COM3`), avec débit, bits de données, parité, bits d’arrêt et contrôle de flux (aucun, XON/XOFF, RTS/CTS). Une pastille neutre « Série · 9600 8N1 » montre les réglages de la ligne dans l’en-tête de session, la barre d’état et sur la carte de l’hôte. Le port est ouvert en exclusif et rendu à la fermeture de l’onglet ; erreurs claires pour un port absent, occupé ou refusé (Linux : groupe `dialout`). Ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique ; les secrets d’action peuvent venir du trousseau. Nouvelle dépendance : `serialport` 4.10 (MPL-2.0), compilée sans libudev.
+
+- **Mots de passe de serveur à la demande** (section Mots de passe du formulaire d’hôte et des réglages de dossier) : les mots de passe utilisés dans une session (`sudo`, `su`, `enable`…) sont gardés dans le trousseau et tapés au besoin, jamais sans un geste de ta part : Ctrl+Maj+P, le bouton « Mot de passe » de l’en-tête de session, la palette de commandes, ou un clic sur la barre qui propose le mot de passe de l’hôte quand une invite apparaît (`[sudo] password for…`, `Password:`, ou le texte d’invite propre à l’entrée ; barre désactivable dans Réglages › Terminal). Un mot de passe ne part que vers la session où il a été demandé, jamais vers les autres volets, sans caractère de contrôle ; trousseau verrouillé : demandé au premier envoi. Telnet : demandé à chaque fois, jamais gardé. Un hôte sans mot de passe prend ceux de son dossier.
+
+### Modifié
+
+- Le groupe donné aux hôtes importés de `~/.ssh/config` s’appelle maintenant `SSH config` (son ancien nom contenait un `/`, qui crée maintenant un sous-dossier).
+
 ## [0.2.1] — 2026-12-14
 
 ### Ajouté
@@ -58,6 +88,7 @@ Première version publique : client SSH desktop 100 % Rust (iced, alacritty_term
 - L'installeur macOS et l'agent SSH sous Windows n'ont pas encore été essayés sur une vraie machine (le code est compilé et testé par la CI sur les trois systèmes).
 - Hors v1 : tunnels, snippets, bastion en chaîne, palette de commandes, souris dans vim/tmux, recherche dans le terminal.
 
+[0.3.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.3.0
 [0.2.1]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.1
 [0.2.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hermash-git/SSHrust/releases/tag/v0.1.0

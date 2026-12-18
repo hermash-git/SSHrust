@@ -18,6 +18,13 @@ le `vault` (`crates/vault`, `vault.age`).
 | Secrets lisibles sur disque | Uniquement dans le coffre chiffré (age), sur demande explicite ; rien en clair |
 | Secrets dans les journaux | Aucun `println!`/`tracing` de secret ; `Debug` masqué (`Auth`, `SecretSlot`) |
 | Collage malveillant dans le terminal | `encode_paste` retire tous les caractères de contrôle (dont `ESC [ 201 ~`) |
+| Trafic enregistré aujourd’hui, déchiffré plus tard par un ordinateur quantique | Échange de clés hybride post-quantique en tête (ML-KEM, sntrup761), affiché dans la barre d’état |
+| Journal de session lu par quelqu’un d’autre | Désactivé par défaut, avertissement, fichiers en `0600` (Linux, macOS), séquences d’échappement retirées |
+| Secret d’une action à la connexion envoyé au mauvais endroit | Seulement dans le trousseau, envoyé à sa propre session après le texte attendu, écho de l’envoi précédent ignoré |
+| Commande tapée une fois, exécutée par erreur sur tous les serveurs (saisie partagée) | Désactivée au lancement, seulement à partir de 2 volets, bandeau et cadres rouges impossibles à masquer, arrêt automatique sous deux volets |
+| Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
+| Console série utilisée en même temps par un autre programme | Port ouvert en exclusif, rendu seulement quand les deux fils sont arrêtés ; aucun changement des droits du périphérique |
+| Mot de passe de session (sudo, enable) envoyé à l’insu de l’utilisateur ou à un autre serveur | Seulement dans le trousseau, envoyé seulement après un geste (raccourci, bouton, palette, clic sur la proposition), à la session où il a été fait, sans caractère de contrôle ; Telnet le demande à chaque fois |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -274,6 +281,300 @@ texte visible peut être différent de l'adresse) n'est pas digne de confiance.
 - Clé privée : secret GitHub `MINISIGN_SECRET_KEY` utilisé seulement par le job `sign` du workflow (fichier temporaire 0600 supprimé après usage) ; elle ne passe jamais par Claude. Clé publique du projet intégrée dans `update.rs` (`PUBLIC_KEY`, identifiant `A1801DA882CBF805`, Ed25519 créée avec `minisign -G -E -W` : minisign 2.x crée sinon une clé SLH-DSA que `minisign-verify` et le minisign 0.11 du workflow ne lisent pas). Si la clé privée est perdue ou divulguée : nouvelle paire, nouveau secret, nouvelle version de l'application installée à la main par les utilisateurs.
 - Vie privée : une requête par jour au plus, désactivable (Réglages › Mises à jour) ; seul l'en-tête `User-Agent: SSHRUST/<version>` est envoyé.
 - Limite : la v0.1.0 ne connaît pas les mises à jour ; il faut installer la v0.2.0 à la main une fois.
+
+## Échange de clés post-quantique — 2026-12-15
+
+Menace : **« enregistrer maintenant, déchiffrer plus tard »**. Quelqu'un qui enregistre le
+trafic SSH aujourd'hui pourrait le déchiffrer le jour où un grand ordinateur quantique saura
+casser les échanges de clés classiques (X25519, ECDH, DH). Ce que transporte une session (mots
+de passe tapés dans le terminal, fichiers, configurations) peut rester sensible des années :
+la protection doit commencer maintenant. La clé d'hôte et l'authentification ne sont pas
+concernées par cette menace : elles ne comptent qu'au moment de la connexion.
+
+Code : `crates/core/src/session.rs` (`KEX_ORDER`, `is_post_quantum_kex`, `Algorithms::kex`),
+`crates/app/src/app.rs` (barre d'état).
+
+- **Hybrides en tête** (`KEX_ORDER`, écrit dans SSHRUST plutôt que repris de russh, pour
+  qu'une mise à jour de russh ne le change pas sans qu'on le voie) : `mlkem768x25519-sha256`
+  (ML-KEM-768, FIPS 203, le défaut d'OpenSSH 10), `sntrup761x25519-sha512` et son ancien nom
+  `sntrup761x25519-sha512@openssh.com` (OpenSSH 8.5 à 9.x), puis les hybrides sur courbes NIST
+  `mlkem768nistp256-sha256` et `mlkem1024nistp384-sha384`. Les échanges classiques viennent
+  ensuite : `curve25519-sha256`, puis les groupes Diffie-Hellman (SHA-256 et SHA-512
+  seulement, jamais SHA-1).
+- **Hybride** : l'algorithme post-quantique est combiné à X25519 (ou à une courbe NIST) ; la
+  session n'est cassée que si **les deux** le sont. Un défaut des jeunes implémentations
+  post-quantiques ne fait donc pas descendre la protection sous le niveau classique actuel.
+- **Le client choisit** : en SSH, le premier algorithme de la liste du client que le serveur
+  connaît l'emporte, même si le serveur en préfère un classique (testé).
+- **Les anciens serveurs restent joignables** avec un échange classique ; la session est
+  alors signalée.
+- **Barre d'état** : l'échange négocié (`mlkem768x25519`, `sntrup761x25519`, `curve25519`…)
+  suivi d'un repère « Post-quantique » (vert) ou « Non post-quantique » (orange).
+- **Bibliothèques** (russh 0.66.1, Apache-2.0) : ML-KEM vient de `ml-kem` 0.3 (RustCrypto,
+  Apache-2.0 OR MIT, feature par défaut `kex-mlkem` de russh) ; sntrup761 vient de
+  `sntrup-kem` **0.1.0-rc.0** (RustCrypto, MIT OR Apache-2.0, feature `kex-sntrup` activée
+  par SSHRUST). Cette dernière est une **version candidate**, épinglée par russh, et à notre connaissance aucune
+  des deux n'a d'audit indépendant publié : risque accepté grâce à la construction hybride.
+- L'échange de clés strict (`kex-strict-c-v00@openssh.com`, la parade à l'attaque Terrapin)
+  reste proposé.
+
+Hors périmètre : clés d'hôte et signatures post-quantiques (ML-DSA) ; elles protègent la
+connexion au moment où elle se fait, pas un trafic enregistré, et les serveurs ne les
+proposent pas encore.
+
+Tests : `post_quantum_kex_comes_first` (ordre, aucun SHA-1, strict kex, chaque nom connu de
+russh) ; `tests/kex_pq.rs`, sans Docker, contre un serveur russh local : ML-KEM et sntrup
+négociés, l'ordre du client l'emporte sur un serveur qui préfère curve25519, un serveur
+classique reste joignable et est signalé ; `key_exchange_is_post_quantum` (Docker) : le
+serveur de test négocie `sntrup761x25519-sha512` (OpenSSH 9.2 de Debian) ou
+`mlkem768x25519-sha256` (image OpenSSH 10.3).
+
+## Journaux de session (20) — 2026-12-15
+
+Menace : le journal est **une copie sur disque, en clair, de tout ce que le serveur
+affiche**. Il peut contenir des secrets affichés à l’écran (mot de passe imprimé par un
+script, clé, jeton, configuration). Les mots de passe tapés à une invite ne sont pas
+journalisés, car le serveur ne les renvoie pas ; tout le reste de ce qui est tapé est renvoyé
+par le serveur, donc journalisé.
+
+Code : `crates/terminal/src/log_text.rs` (extraction du texte), `crates/app/src/session_log.rs`
+(fichiers), `crates/app/src/session.rs` (copie de la sortie).
+
+- **Désactivé par défaut** : un interrupteur global (Réglages › Journaux) et un par hôte
+  (formulaire d’hôte). Un avertissement visible explique le risque aux deux endroits.
+- **Fichiers en `0600`, dossiers créés en `0700`** (Linux, macOS). Un dossier existant choisi
+  par l’utilisateur garde ses droits. Sous Windows, les fichiers héritent des droits du profil
+  de l’utilisateur. **Les journaux ne sont pas chiffrés** (possible plus tard).
+- **Le nom du fichier ne sort jamais du dossier** : les variables (`{host}`, `{user}`…) et le
+  modèle sont nettoyés (`/`, `\`, `:`, `..` et caractères de contrôle remplacés).
+- **Texte brut seulement** : toutes les séquences d’échappement (couleurs, titres, liens
+  OSC 8, demandes de presse-papiers…) sont retirées par le décodeur `vte` d’alacritty ; une
+  application plein écran (vim, htop, less) est remplacée par une ligne. Un journal affiché
+  dans un terminal (`cat`) ne peut pas lui envoyer de séquences.
+- **Ne ralentit jamais la session** : les octets passent à un fil dédié par une file bornée à
+  32 Mio d’octets en attente (la mémoire ne peut pas grossir sans limite), sans attente ; si le disque ne suit pas, les octets manquants sont comptés et le journal le
+  dit (`[N octets perdus…]`). Une erreur d’écriture (disque plein) arrête le journal, pas la
+  session.
+- **Rotation sans suppression** : au-delà de la taille choisie, la suite va dans
+  `nom.2.log`, `nom.3.log`… ; SSHRUST ne supprime jamais un journal.
+
+Tests : `log_text::tests` (séquences, UTF-8 coupé entre paquets, corrections, plein écran,
+ligne sans fin), `session_log::tests` (noms, 0600 / 0700, reconnexion, rotation, file
+pleine), `tests/log_docker.rs` (vraie session : aucun octet ESC, 0600 ; flot de 20 Mo avec
+et sans journal).
+
+## Saisie partagée dans les volets (21) — 2026-12-15
+
+Menace : une commande tapée dans un volet s’exécute aussi sur tous les autres serveurs (par
+exemple un `reboot` destiné à une seule machine), parce qu’on a oublié que la saisie partagée
+était active.
+
+Code : `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcast_paste`).
+
+- **Désactivée au lancement**, jamais enregistrée dans les réglages ; elle ne s’active qu’avec
+  au moins deux volets et **s’arrête d’elle-même** dès qu’il n’en reste qu’un.
+- **Toujours visible** : tant qu’elle est active, un bandeau rouge dans la barre d’onglets
+  indique combien de volets reçoivent la saisie, avec un bouton « Arrêter », et chaque volet a
+  un cadre rouge. Rien ne les masque.
+- **Seulement les touches tapées et les collages** : les raccourcis (copier, défiler, chercher,
+  raccourcis de l’application), les snippets et la barre de boutons restent envoyés à une seule
+  session. La souris reste locale.
+- **Chaque terminal encode ses touches** (mode curseur applicatif de vim, collage encadré) : les
+  octets d’une session ne sont pas recopiés tels quels dans une autre.
+- Seules les sessions **connectées** et **affichées dans un volet** reçoivent la saisie ; une
+  session cachée dans un onglet jamais.
+
+Tests : `panes::tests` (désactivée au départ, cibles, encodage propre à chaque terminal, arrêt
+sous deux volets) et `crates/app/tests/panes_docker.rs` (une commande tapée une fois arrive
+dans quatre vraies sessions).
+
+## Actions à la connexion (23) — 2026-12-16
+
+Code : `crates/app/src/logon.rs` (`LogonRun`), `crates/core/src/hosts.rs` (`LogonAction`),
+`crates/vault/src/lib.rs` (`action_secrets`).
+
+Menace : une action envoie un secret (un mot de passe `enable`, par exemple) au mauvais
+endroit : dans une autre session, avant l’invite attendue, ou en clair dans un fichier.
+
+- **Aucun secret dans `hosts.toml`** : une action dit seulement « envoyer le secret de l’action
+  N ». Le secret est dans le trousseau chiffré (`[[action_secrets]]` dans le fichier age, par
+  identifiant d’action), ou demandé dans une invite masquée (« Mémoriser pour cette session »
+  le garde en mémoire, effacé au verrouillage). Dupliquer un hôte donne de nouveaux identifiants
+  à ses actions : la copie ne reprend jamais le secret de l’original. Le secret d’une action
+  supprimée est retiré du trousseau (au prochain enregistrement d’un hôte ou d’un dossier,
+  trousseau ouvert).
+- **Envoyé à sa session seulement**, après la vérification de la clé d’hôte comme pour toute
+  connexion, et seulement une fois le texte attendu apparu. La saisie partagée, les autres
+  volets et les autres onglets ne le reçoivent jamais.
+- **L’écho ne peut pas déclencher l’action suivante** : le texte n’est cherché que dans ce que
+  le serveur affiche après le dernier envoi, et la ligne de cet envoi (son écho) est ignorée
+  jusqu’à son saut de ligne. Une commande qui contient `Password:` ne libère donc jamais le
+  secret d’elle-même.
+- **Bornes** : 16 actions au plus, un délai de 1 à 120 s par action (une valeur modifiée à la
+  main est ramenée dans ces bornes), un texte attendu de 256 caractères au plus, des
+  expressions régulières de taille limitée. Un texte jamais vu à temps arrête la chaîne avec un
+  message dans le terminal ; plus rien n’est envoyé.
+- **Limites** : un serveur auquel on s’est connecté peut toujours afficher le texte attendu pour
+  obtenir le secret ; c’est le principe de la fonction, donc ne mettre de secret que sur des
+  hôtes de confiance. Les octets envoyés passent par russh, dont les tampons ne sont pas effacés
+  (même limite que les mots de passe). Une version plus ancienne de SSHRUST ouvre un trousseau
+  qui contient des secrets d’action, mais les perd si elle l’enregistre.
+
+Tests : `logon::tests` (écho ignoré, ancienne invite ignorée, délai, regex, secret demandé une
+fois et envoyé à sa seule session, annulation et arrêt), `hosts::tests` (identifiants,
+héritage, copie), tests du coffre (stockage séparé, ancien trousseau) et
+`crates/app/tests/logon_docker.rs` (deux actions sur une vraie session, secret jamais affiché,
+texte jamais vu qui arrête la chaîne).
+
+## Telnet (24a) — 2026-12-16, à relire
+
+Code : `crates/core/src/telnet.rs` (codec), `crates/app/src/session.rs` (`run_telnet`),
+`crates/core/src/hosts.rs` (`Protocol`).
+
+Menace : Telnet envoie tout **en clair**, mots de passe compris, et n’authentifie rien :
+n’importe qui sur le chemin peut lire et modifier le trafic. SSHRUST ne le propose que pour les
+équipements qui ne connaissent pas SSH, et ne le fait jamais passer pour une session protégée.
+
+- **Avertissement impossible à masquer** : pastille rouge « Telnet · non chiffré » dans
+  l’en-tête de session, dans la barre d’état et sur la carte de l’hôte, plus un encadré rouge
+  dans le formulaire. Aucun réglage ne les retire.
+- **Rien de SSH n’est simulé** : ni clé d’hôte, ni authentification SSH, ni SFTP, tunnels ou
+  rebonds (un rebond hérité d’un dossier est ignoré, jamais utilisé pour joindre
+  l’équipement). Le formulaire masque ces sections ; demander SFTP ou un tunnel pour un hôte
+  Telnet est refusé.
+- **Aucun secret enregistré** : l’identifiant et le mot de passe se tapent dans le terminal.
+  Une action à la connexion qui envoie un secret le demande **à chaque fois** : le trousseau et
+  « Mémoriser pour cette session » ne servent jamais pour une session Telnet, même si la même
+  action a déjà un secret enregistré, et l’invite rappelle que le secret passera en clair.
+- **Pas de reconnexion automatique** : seulement le bouton « Reconnecter », pour que rien ne se
+  reconnecte en clair tout seul.
+- **Négociation minimale** (RFC 854, NAWS RFC 1073, type de terminal RFC 1091) : le client
+  n’accepte du serveur que ECHO et SUPPRESS-GO-AHEAD et ne propose que NAWS, TERMINAL-TYPE
+  (`XTERM-256COLOR`) et SUPPRESS-GO-AHEAD ; toute autre option est refusée. Il ne répond qu’à un
+  changement d’état (pas de boucle de négociation), garde au plus 1 Kio d’une
+  sous-négociation et double l’octet 255 dans ce qu’il envoie. Module pur, testé.
+- **Limites** : le journal de session, s’il est activé, enregistre la session Telnet comme une
+  session SSH (les mots de passe n’y sont pas tant que le serveur ne les affiche pas). Un
+  serveur, ou quelqu’un sur le chemin, peut afficher le texte attendu d’une action pour obtenir
+  son secret : en Telnet, celui-ci se lit aussi sur le réseau, d’où l’invite à chaque fois.
+
+Tests : `telnet::tests` (négociation, échappement, `CR NUL`, sous-négociation trop longue),
+`chain::tests::a_telnet_host_opens_directly_and_refuses_sftp_and_tunnels`,
+`logon::tests::in_the_app::a_telnet_session_always_asks_the_secret_and_never_keeps_it`,
+`tab::tests::auto_reconnect_only_after_an_unexpected_loss`, tests du formulaire et du fichier,
+et `crates/app/tests/telnet_local.rs` contre un `telnetd` busybox local (connexion par deux
+actions, taille de fenêtre et redimensionnement, vim, journal sans séquence d’échappement ni
+mot de passe, fin normale sur `exit`).
+
+## Port série (24b) — 2026-12-16, à relire
+
+Code : `crates/core/src/serial.rs` (`SerialLink`), `crates/app/src/session.rs` (`run_serial`),
+`crates/core/src/hosts.rs` (`Host::serial`).
+
+Menace : une console série est un câble local, rien ne passe sur le réseau, mais elle donne un
+accès administrateur à l’équipement, et le port peut être tenu ou lu par un autre programme de
+l’ordinateur.
+
+- **Bibliothèque** : `serialport` 4.10 (MPL-2.0, maintenue), compilée **sans libudev** : sous
+  Linux, la liste des ports est lue dans `/sys/class/tty` (SSHRUST vérifie que le dossier
+  existe, sinon la bibliothèque panique). La MPL-2.0 est une licence par fichier : SSHRUST
+  utilise la crate sans la modifier, ce qui est compatible avec `MIT OR Apache-2.0`.
+- **Accès exclusif** : le port est ouvert en mode exclusif (`TIOCEXCL` et `flock` sous Unix),
+  un autre programme ne peut donc pas le lire ni l’écrire en même temps ; un port occupé donne
+  une erreur claire. Fermer l’onglet attend les fils de lecture et d’écriture : le port est
+  libre quand la session annonce sa fin (« Reconnecter » peut le rouvrir aussitôt ; le test de
+  bout en bout le vérifie).
+- **Mêmes règles que SSH pour le reste** : ni SFTP, ni tunnels, ni rebond (un rebond hérité est
+  ignoré), pas de reconnexion automatique. Les secrets d’action peuvent venir du trousseau (le
+  câble est local), contrairement à Telnet.
+- **Pastille neutre** « Série · 9600 8N1 » dans l’en-tête de session, la barre d’état et la carte
+  de l’hôte : les réglages de la ligne restent visibles.
+- **Droits** : SSHRUST ne change jamais les droits d’un périphérique. Sous Linux, un port refusé
+  donne un message qui suggère le groupe `dialout`.
+- **Limites** : des réglages hors 5 à 8 bits de données ou 1 à 2 bits d’arrêt sont refusés
+  (fichier modifié à la main). Le journal de session, s’il est activé, enregistre la console
+  comme une session SSH. Pas testé sur du vrai matériel (adaptateurs USB, câble console Cisco),
+  sous Windows (`COM`) ni sous macOS : seulement des paires de pseudo-terminaux ici.
+
+Tests : `serial::tests` (réglages, format du fichier, port absent, port virtuel dans les deux
+sens), `chain::tests::a_serial_host_opens_directly_with_its_line_settings`,
+`form::tests::serial_hosts_keep_the_port_name_and_line_settings`,
+`errors::tests::serial_errors_say_what_to_do` et `crates/app/tests/serial_local.rs` (la vraie
+tâche de session sur une paire de pseudo-terminaux : deux sens, journal sans séquence
+d’échappement, fin normale avec port rendu, port absent, câble débranché ; tourne en CI sous
+Linux et macOS).
+
+## Mots de passe de serveur à la demande (25) — 2026-12-18, à relire
+
+Code : `crates/app/src/passwords.rs` (repérage de l’invite, encodage, envoi),
+`crates/core/src/hosts.rs` (`SessionPassword`), `crates/vault/src/lib.rs` (`action_secrets`).
+
+Menace : un mot de passe tapé dans une session (`sudo`, `su`, `enable`) envoyé à la mauvaise
+session, envoyé à l’insu de l’utilisateur, affiché à l’écran ou écrit en clair sur le disque.
+
+- **Stockage** : `hosts.toml` ne garde que le nom, le texte d’invite éventuel et « appuyer sur
+  Entrée » (`[[hosts.password]]` / `[[folder.password]]`). Le secret va dans le trousseau
+  chiffré, dans la même liste que les secrets d’action (une seule suite d’identifiants pour les
+  deux). Trousseau verrouillé : rien n’est enregistré, le mot de passe est demandé au premier
+  envoi. Un hôte sans mot de passe prend ceux de son dossier le plus proche.
+- **Jamais sans geste** : rien ne part tout seul. L’envoi demande Ctrl+Maj+P, le bouton « Mot
+  de passe » de l’en-tête, une entrée de la palette ou un clic sur la barre de proposition. La
+  barre ne fait que *proposer* (désactivable dans Réglages › Terminal).
+- **Sa session seulement** : les octets vont à l’onglet où le geste a été fait, connecté, et
+  seulement si le mot de passe appartient à l’hôte de cet onglet (ou à son dossier). Jamais aux
+  autres volets, même avec la saisie partagée : `Tab::send_password` écrit directement, hors de
+  `broadcast_key`.
+- **Repérage de l’invite** (pour la barre et le raccourci) : la ligne du curseur, jusqu’au
+  curseur, seulement quand la vue est en bas ; elle doit finir par `:` et contenir *password*,
+  *passphrase*, *mot de passe* ou *passcode* (200 caractères au plus), ou contenir le texte
+  d’invite propre à l’entrée. La proposition est écartée après un envoi ou « Ignorer », et
+  revient à la ligne suivante (nouvelle invite après « Sorry, try again. »).
+- **Octets envoyés** : le mot de passe sans aucun caractère de contrôle (donc ni `ESC` ni saut
+  de ligne caché), puis `\r` si demandé, dans un tampon effacé après usage
+  (`Command::WriteSecret`, `Zeroizing`).
+- **Telnet** : le mot de passe passe en clair sur le réseau ; il est demandé à **chaque** envoi,
+  jamais pris dans le trousseau ni mémorisé, et l’invite affiche l’avertissement « en clair ».
+- **Limites** : SSHRUST ne peut pas savoir si le serveur affiche ce qui est tapé ; si c’est le
+  cas (une fausse invite affichée par un programme), le mot de passe apparaît à l’écran. Un
+  serveur peut afficher une invite exprès : il obtient alors une *proposition*, jamais le mot
+  de passe sans clic. Le repérage ignore une invite dessinée par des déplacements du curseur
+  qui le laissent ailleurs. Une copie du mot de passe vit dans les tampons de russh jusqu’à
+  l’envoi (voir « Limites connues »).
+
+Tests : `passwords::tests` (invites reconnues sans fausse alerte, choix de la proposition,
+encodage, édition dans le formulaire ; dans l’app : envoi seulement après un geste et à sa
+session, ni à la session d’un autre hôte ni à une session déconnectée, Telnet demande toujours
+et ne garde jamais, raccourci = proposition / seul / palette / formulaire, barre désactivée),
+`hosts::tests::session_passwords_share_secret_ids_and_are_inherited`, et
+`crates/app/tests/passwords_docker.rs` (vraie session : `sudo -k; sudo true` avec un mauvais
+puis le mot de passe enregistré, `code=0`, mot de passe ni à l’écran, ni dans le journal de
+session, ni dans `hosts.toml`). Le conteneur de test n’a pas de vrai `sudo` :
+`docker/sudo/fake-sudo` imite son invite et lance la commande sans privilège ; l’image Docker
+de référence en a un vrai (`SUDO_ACCESS=true`), non lancée ici.
+
+## Dossiers et réglages hérités (22) — 2026-12-15
+
+Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
+
+- **Aucun secret dans un dossier** : un dossier contient un nom d’utilisateur, une *méthode*
+  d’authentification (mot de passe, chemin de clé ou agent), un rebond, des couleurs, des
+  boutons, du surlignage et l’interrupteur de journal. Mots de passe et passphrases restent dans
+  le trousseau ou sont demandés, comme avant.
+- **Un rebond hérité est vérifié comme les autres** : la clé d’hôte de chaque saut est
+  contrôlée (confirmation, blocage si elle a changé). Un rebond de dossier qui créerait une
+  boucle, ou un hôte qui rebondirait par lui-même, est refusé à l’enregistrement du dossier ;
+  un hôte n’hérite jamais de lui-même comme rebond.
+- **Le journal ne fait qu’ajouter** : un hôte est journalisé si le réglage global, l’hôte ou
+  l’un de ses dossiers le demande. Un hôte ne peut pas couper un journal demandé par son
+  dossier (pas de moyen discret d’y échapper).
+- **Les anciens fichiers s’ouvrent sans perte** : un `hosts.toml` sans dossiers s’ouvre tel
+  quel ; l’ancien groupe d’import `~/.ssh/config` devient le dossier `SSH config` (sinon le
+  `/` créerait un sous-dossier `~/.ssh`).
+
+Tests : `hosts::tests` (chemins normalisés, ancien fichier enregistré sans perte, héritage où
+la valeur de l’hôte l’emporte, boucles de rebond refusées, snippet supprimé retiré des barres
+de dossier) et `home::tests` (réglages de dossier enregistrés, boucle refusée depuis
+l’interface).
 
 ## Secrets (état actuel)
 
