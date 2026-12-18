@@ -6,6 +6,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+### Ajouté
+
+- **Fenêtre des snippets** (Ctrl+Maj+S) : la palette de commandes réduite aux snippets, par-dessus le terminal ; la frappe filtre, Entrée envoie le snippet dans la session affichée seulement (avec Entrée à la fin seulement si le snippet est réglé sur « exécuter »), Échap ferme, « Gérer les snippets » ouvre la page Snippets.
+
+### Modifié
+
+- La **barre de boutons** ne coupe plus jamais un bouton : dans un volet étroit, elle montre les boutons qui tiennent entiers, puis « ⋯ », qui ouvre la fenêtre des snippets sur les boutons de la barre (dans leur ordre, envoyés à la session de ce volet).
+- Pendant un gros flot de sortie, ce qui est déjà arrivé est remis à l’interface d’un coup (jusqu’à 64 Kio) au lieu de paquet par paquet : beaucoup moins de messages pour l’interface, les mêmes octets dans le même ordre, aucune attente ajoutée.
+- Un gros collage part en morceaux de 64 Kio : la session continue de lire la sortie et applique un redimensionnement ou une fermeture entre deux morceaux ; les touches tapées pendant ce temps passent après le collage, jamais au milieu.
+
 ## [0.3.0] — 2026-12-18
 
 ### Ajouté
