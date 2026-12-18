@@ -248,6 +248,7 @@ palette-snippets-to = to { $title }
 palette-snippets-no-session = no connected session: Enter opens the snippet in its page
 palette-snippets-help = ↑ ↓ choose      ↵ send      { key-escape } close
 palette-snippets-manage = Manage snippets
+palette-snippets-search = Search a snippet…
 common-save = Save
 
 ## Host form

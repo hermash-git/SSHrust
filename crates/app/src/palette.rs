@@ -542,7 +542,13 @@ impl App {
         let f = Message::Palette;
         let results = self.palette_results();
 
-        let input = text_input(&t!("palette-search"), &state.query)
+        let snippets_only = state.mode != Mode::Full;
+        let placeholder = if snippets_only {
+            t!("palette-snippets-search")
+        } else {
+            t!("palette-search")
+        };
+        let input = text_input(&placeholder, &state.query)
             .id(PALETTE_INPUT)
             .on_input(|q| Message::Palette(PaletteMsg::Query(q)))
             .on_submit(f(PaletteMsg::Submit))
@@ -566,7 +572,6 @@ impl App {
             .align_y(Alignment::Center)
             .padding([t.spacing.x(2.5), t.spacing.x(4.0)]);
 
-        let snippets_only = state.mode != Mode::Full;
         let mut filters = row![].spacing(t.spacing.x(1.0));
         if snippets_only {
             let to = match self.palette_target() {
@@ -614,7 +619,8 @@ impl App {
         let mut list = column![].spacing(t.spacing.x(0.25));
         let mut group = None;
         for (i, item) in results.iter().enumerate() {
-            if group != Some(item.group) {
+            // Fenêtre des snippets : un seul groupe, déjà nommé dans le titre.
+            if group != Some(item.group) && !snippets_only {
                 group = Some(item.group);
                 list = list.push(
                     container(

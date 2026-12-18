@@ -92,25 +92,7 @@ pub fn bar<'a, M: Clone + 'a>(
         )
         .padding([t.spacing.x(0.5), t.spacing.x(1.5)])
         .on_press_maybe(connected.then(|| on_press(snippet.id)))
-        .style(move |_, status| {
-            let (background, border, text_color) = match status {
-                button::Status::Active => (c.surface_2, c.border_strong, c.text),
-                button::Status::Hovered | button::Status::Pressed => {
-                    (c.surface_2, c.primary, c.text)
-                }
-                button::Status::Disabled => (c.surface, c.border, c.text_subtle),
-            };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color,
-                border: Border {
-                    color: border,
-                    width: 1.0,
-                    radius: radius.into(),
-                },
-                ..button::Style::default()
-            }
-        });
+        .style(move |_, status| bar_style(&c, radius, status));
         // Bulle : la commande envoyée (première ligne, sans la révéler en entier).
         let command = snippet.command.lines().next().unwrap_or_default();
         let more = snippet.command.lines().count() > 1;
@@ -128,8 +110,13 @@ pub fn bar<'a, M: Clone + 'a>(
         .style(move |_| ui::surface(c.surface_2, Some(c.border_strong)));
         buttons.push(tooltip(label, tip, tooltip::Position::Top).gap(6).into());
     }
+    // « ⋯ » a le cadre des boutons de la barre : on voit que c'est un bouton.
+    let more = button(text("⋯").size(t.text.md).font(ui::SEMIBOLD))
+        .padding([t.spacing.x(0.5), t.spacing.x(1.25)])
+        .on_press(on_more)
+        .style(move |_, status| bar_style(&c, radius, status));
     let more = tooltip(
-        ui::ghost_button(t, "⋯", Some(on_more)),
+        more,
         container(text(t!("buttons-more")).size(t.text.sm).color(c.text))
             .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
             .style(move |_| ui::surface(c.surface_2, Some(c.border_strong))),
@@ -156,6 +143,25 @@ pub fn bar<'a, M: Clone + 'a>(
         ..iced::widget::container::Style::default()
     })
     .into()
+}
+
+/// Cadre des boutons de la barre (et de « ⋯ »).
+fn bar_style(c: &crate::theme::Colors, radius: f32, status: button::Status) -> button::Style {
+    let (background, border, text_color) = match status {
+        button::Status::Active => (c.surface_2, c.border_strong, c.text),
+        button::Status::Hovered | button::Status::Pressed => (c.surface_2, c.primary, c.text),
+        button::Status::Disabled => (c.surface, c.border, c.text_subtle),
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        ..button::Style::default()
+    }
 }
 
 /// Section « Boutons » du formulaire d'hôte : boutons choisis (ordre, suppression) et liste

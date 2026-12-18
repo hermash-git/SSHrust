@@ -248,6 +248,7 @@ palette-snippets-to = vers { $title }
 palette-snippets-no-session = aucune session connectée : Entrée ouvre le snippet dans sa page
 palette-snippets-help = ↑ ↓ choisir      ↵ envoyer      { key-escape } fermer
 palette-snippets-manage = Gérer les snippets
+palette-snippets-search = Rechercher un snippet…
 common-save = Enregistrer
 
 ## Formulaire d'hôte
