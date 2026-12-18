@@ -325,7 +325,10 @@ mod tests {
     }
 
     /// Port série virtuel (paire de pseudo-terminaux) : échange dans les deux sens.
-    #[cfg(unix)]
+    /// Linux seulement : sous macOS, `serialport` règle le débit par l'ioctl `IOSSIOSPEED`,
+    /// qui échoue sur un pseudo-terminal (`ENOTTY`, noté dans ses sources) ; un vrai
+    /// adaptateur n'est pas concerné.
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_virtual_port_exchanges_both_ways() {
         use serialport::{SerialPort, TTYPort};

@@ -497,7 +497,7 @@ Tests: `serial::tests` (settings, file format, missing port, virtual port both w
 `form::tests::serial_hosts_keep_the_port_name_and_line_settings`,
 `errors::tests::serial_errors_say_what_to_do`, and `crates/app/tests/serial_local.rs` (the
 real session task on a pseudo-terminal pair: both ways, log without escape sequence, normal end
-with the port released, missing port, cable unplugged; runs in CI on Linux and macOS).
+with the port released, missing port, cable unplugged; runs in CI on Linux only: on macOS, `serialport` sets the speed with the `IOSSIOSPEED` ioctl, which fails on a pseudo-terminal, so these tests cannot run there; real adapters are not affected, but macOS serial remains untested).
 
 ## Server passwords on demand (25) — 2026-12-18, to be reviewed
 
