@@ -377,8 +377,8 @@ Code : `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadca
   indique combien de volets reçoivent la saisie, avec un bouton « Arrêter », et chaque volet a
   un cadre rouge. Rien ne les masque.
 - **Seulement les touches tapées et les collages** : les raccourcis (copier, défiler, chercher,
-  raccourcis de l’application), les snippets et la barre de boutons restent envoyés à une seule
-  session. La souris reste locale.
+  raccourcis de l’application), les snippets, la barre de boutons et la fenêtre des snippets
+  (Ctrl+Maj+S, « ⋯ ») restent envoyés à une seule session. La souris reste locale.
 - **Chaque terminal encode ses touches** (mode curseur applicatif de vim, collage encadré) : les
   octets d’une session ne sont pas recopiés tels quels dans une autre.
 - Seules les sessions **connectées** et **affichées dans un volet** reçoivent la saisie ; une

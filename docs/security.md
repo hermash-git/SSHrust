@@ -383,7 +383,8 @@ Code: `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcas
 - **Visible all the time**: while it is on, a red banner on the tab bar says how many panes
   receive the input, with a "Stop" button, and every pane has a red frame. Nothing hides them.
 - **Only typed keys and pastes**: shortcuts (copy, scrolling, search, application shortcuts),
-  snippets and the button bar still go to one session only. Mouse events stay local.
+  snippets, the button bar and the snippets window (Ctrl+Shift+S, "⋯") still go to one
+  session only. Mouse events stay local.
 - **Each terminal encodes its own keys** (application cursor mode of vim, bracketed paste):
   the same key is not blindly copied as bytes from one session to another.
 - Only the **connected** sessions **shown in a pane** receive the input; a session hidden in a
