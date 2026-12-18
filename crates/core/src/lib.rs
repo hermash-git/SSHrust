@@ -28,6 +28,6 @@ pub use session::{
 pub use sftp::{
     BatchProgress, BatchSummary, CancelFlag, Entry, EntryKind, Plan, PlanFile, Progress, Sftp,
 };
-pub use shell::{CloseReason, LostReason, Shell, ShellEvent};
+pub use shell::{CloseReason, LostReason, OUTPUT_BATCH, Shell, ShellEvent};
 pub use tunnel::{ForwardError, Tunnel, TunnelKind, TunnelSpec, TunnelStats};
 pub use zeroize::Zeroizing;

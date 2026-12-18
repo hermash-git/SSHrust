@@ -260,6 +260,11 @@ impl SerialLink {
         self.events.recv().await
     }
 
+    /// Événement déjà arrivé, sans attendre (regroupement des sorties, étape 26).
+    pub fn try_next(&mut self) -> Option<SerialEvent> {
+        self.events.try_recv().ok()
+    }
+
     /// Envoie des octets (sans attendre : le fil d'écriture suit au débit de la ligne).
     pub fn write(&self, bytes: &[u8]) {
         if let Some(writes) = &self.writes {
