@@ -26,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 27] = [
+pub const SCENES: [&str; 28] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -54,6 +54,7 @@ pub const SCENES: [&str; 27] = [
     "25-formulaire-telnet",
     "26-serie",
     "27-formulaire-serie",
+    "28-mots-de-passe",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -824,6 +825,33 @@ impl App {
                     form.serial_ports = vec!["/dev/ttyUSB0".into(), "/dev/ttyUSB1".into()];
                     form.address = "/dev/ttyUSB0".into();
                     self.form = Some(form);
+                }
+            }
+            "28-mots-de-passe" => {
+                // Deux mots de passe à la demande sur web-01 : sudo (invites habituelles,
+                // dans le trousseau) et enable (invite propre, demandé au premier envoi).
+                if let Ok(store) = &mut self.store {
+                    store.update(1, |h| {
+                        h.passwords = vec![
+                            sshrust_core::SessionPassword {
+                                id: 9001,
+                                name: "sudo".into(),
+                                prompt: String::new(),
+                                enter: true,
+                            },
+                            sshrust_core::SessionPassword {
+                                id: 9002,
+                                name: "enable".into(),
+                                prompt: "Password:".into(),
+                                enter: true,
+                            },
+                        ];
+                    });
+                }
+                let _ = self.update(Message::EditHost(1));
+                if let Some(form) = &mut self.form {
+                    form.section = crate::form::FormSection::Passwords;
+                    form.stored_secrets.insert(9001);
                 }
             }
             "22-reglages-dossier" => {
