@@ -1,0 +1,201 @@
+//! Bout en bout avec le VRAI plugin d'exemple (`examples/plugin-hello`) compilé depuis Rust :
+//! chargement, page, permissions accordées et refusées, stockage gardé entre deux lancements.
+//!
+//! Demande la cible WebAssembly : `rustup target add wasm32-unknown-unknown`.
+//! `cargo test -p sshrust-plugin --test example -- --ignored --nocapture`
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use sshrust_plugin::api::{Event, HostInfo, Permission, UiEvent, View};
+use sshrust_plugin::runtime::FUEL_PER_EVENT;
+use sshrust_plugin::worker::Start;
+use sshrust_plugin::{Manifest, Output, Plugin, Storage, Worker};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Compile l'exemple (dossier de compilation à part : celui des tests reste libre).
+fn build() -> Vec<u8> {
+    let target_dir = root().join("target/plugin-example");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "build",
+            "-p",
+            "sshrust-plugin-hello",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .status()
+        .expect("cargo");
+    assert!(status.success(), "the example plugin did not build");
+    std::fs::read(target_dir.join("wasm32-unknown-unknown/release/sshrust_plugin_hello.wasm"))
+        .unwrap()
+}
+
+fn texts(view: &View, out: &mut Vec<String>) {
+    match view {
+        View::Column { children } | View::Row { children } | View::Card { children } => {
+            children.iter().for_each(|c| texts(c, out));
+        }
+        View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
+        View::Log { lines } => out.extend(lines.iter().cloned()),
+        View::Table { rows, .. } => out.extend(rows.iter().flat_map(|r| r.cells.clone())),
+        _ => {}
+    }
+}
+
+struct Running {
+    worker: Worker,
+    outputs: mpsc::Receiver<Output>,
+}
+
+impl Running {
+    fn start(wasm: &[u8], granted: Vec<Permission>, storage: &Path) -> Self {
+        let (tx, outputs) = mpsc::channel();
+        let hosts = vec![HostInfo {
+            id: 1,
+            name: "web-01".into(),
+            address: "10.0.0.11".into(),
+            port: 22,
+            user: "deploy".into(),
+            folder: Some("Prod".into()),
+            protocol: "ssh".into(),
+        }];
+        let worker = Worker::spawn(
+            Start {
+                id: "hello".into(),
+                wasm: wasm.to_vec(),
+                lang: "fr".into(),
+                granted,
+                storage: Storage::open(storage),
+                hosts: Arc::new(Mutex::new(hosts)),
+                fuel: FUEL_PER_EVENT,
+            },
+            move |o| {
+                let _ = tx.send(o);
+            },
+        )
+        .unwrap();
+        Self { worker, outputs }
+    }
+
+    /// Textes de la dernière page reçue avant un silence de 300 ms (réponses aux demandes
+    /// comprises), et les refus vus.
+    fn settle(&self) -> (Vec<String>, Vec<&'static str>) {
+        let mut page = Vec::new();
+        let mut refused = Vec::new();
+        let first = self
+            .outputs
+            .recv_timeout(Duration::from_secs(30))
+            .expect("output");
+        let mut next = Some(first);
+        while let Some(output) = next {
+            match output {
+                Output::View(view) => {
+                    page.clear();
+                    texts(&view, &mut page);
+                }
+                Output::Refused { request, .. } => refused.push(request),
+                Output::Stopped(stop) => panic!("plugin stopped: {stop}"),
+            }
+            next = self.outputs.recv_timeout(Duration::from_millis(300)).ok();
+        }
+        (page, refused)
+    }
+
+    fn click(&self, id: &str) {
+        self.worker
+            .send(Event::Ui(UiEvent::Click { id: id.into() }));
+    }
+}
+
+#[test]
+#[ignore = "builds the example plugin (wasm32-unknown-unknown target needed)"]
+fn the_example_plugin_runs_keeps_its_counter_and_respects_permissions() {
+    let wasm = build();
+    println!("plugin.wasm: {} KiB", wasm.len() / 1024);
+
+    // Manifeste de l'exemple accepté tel quel.
+    let manifest = Manifest::parse(
+        &std::fs::read_to_string(root().join("examples/plugin-hello/plugin.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        manifest.permissions,
+        vec![Permission::HostsRead, Permission::Storage]
+    );
+
+    let started = Instant::now();
+    let plugin = Plugin::load(&wasm).expect("the example loads: no import, right exports");
+    println!("loaded in {:?}", started.elapsed());
+    drop(plugin);
+
+    let dir = std::env::temp_dir().join(format!("sshrust-example-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let storage = dir.join("storage.json");
+
+    // Toutes les permissions : compteur enregistré, hôtes affichés.
+    let run = Running::start(
+        &wasm,
+        vec![Permission::HostsRead, Permission::Storage],
+        &storage,
+    );
+    let (page, _) = run.settle();
+    assert!(page.contains(&"Bonjour !".to_owned()), "{page:?}");
+    assert!(page.contains(&"0".to_owned()));
+    run.click("plus");
+    run.click("plus");
+    let (page, _) = run.settle();
+    assert!(page.contains(&"2".to_owned()), "{page:?}");
+    run.click("hosts");
+    let (page, refused) = run.settle();
+    assert!(refused.is_empty());
+    assert!(page.contains(&"web-01".to_owned()), "{page:?}");
+    assert!(page.contains(&"10.0.0.11:22".to_owned()));
+    let started = Instant::now();
+    for _ in 0..50 {
+        run.click("plus");
+    }
+    let (page, _) = run.settle();
+    println!(
+        "50 clicks handled and saved in {:?} (with the 300 ms settle)",
+        started.elapsed()
+    );
+    assert!(page.contains(&"52".to_owned()));
+    drop(run);
+
+    // Relancé : le compteur est revenu du stockage.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(Storage::open(&storage).get("count"), Some("52"));
+    let run = Running::start(
+        &wasm,
+        vec![Permission::HostsRead, Permission::Storage],
+        &storage,
+    );
+    let (page, _) = run.settle();
+    assert!(page.contains(&"52".to_owned()), "{page:?}");
+    drop(run);
+
+    // Aucune permission : la liste des hôtes est refusée, rien n'est écrit.
+    let empty = dir.join("none.json");
+    let run = Running::start(&wasm, vec![], &empty);
+    let _ = run.settle();
+    run.click("plus");
+    run.click("hosts");
+    let (page, refused) = run.settle();
+    assert_eq!(refused, vec!["hosts"]);
+    assert!(!page.contains(&"web-01".to_owned()));
+    assert!(
+        page.iter().any(|t| t.starts_with("refusé : hosts")),
+        "{page:?}"
+    );
+    assert!(!empty.exists());
+}

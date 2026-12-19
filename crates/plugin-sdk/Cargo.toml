@@ -1,0 +1,20 @@
+[package]
+name = "sshrust-plugin-sdk"
+description = "Écrire un plugin SSHRUST en Rust (provisoire : dépôt à part à l’étape 27b)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sshrust-plugin-api.workspace = true
+serde_json.workspace = true
+
+# Pas les lints du workspace : les exports du module demandent `#[unsafe(no_mangle)]`, que
+# `unsafe_code = "forbid"` interdit. Rien d'autre n'est `unsafe` (voir `lib.rs`).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

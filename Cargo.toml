@@ -7,6 +7,8 @@ members = [
     "crates/app",
     "crates/plugin-api",
     "crates/plugin",
+    "crates/plugin-sdk",
+    "examples/plugin-hello",
 ]
 
 [workspace.package]

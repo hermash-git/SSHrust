@@ -5188,6 +5188,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sshrust-plugin-hello"
+version = "0.1.0"
+dependencies = [
+ "sshrust-plugin-sdk",
+]
+
+[[package]]
+name = "sshrust-plugin-sdk"
+version = "0.3.0"
+dependencies = [
+ "serde_json",
+ "sshrust-plugin-api",
+]
+
+[[package]]
 name = "sshrust-terminal"
 version = "0.3.0"
 dependencies = [
