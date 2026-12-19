@@ -83,11 +83,29 @@ impl App {
         ]
         .spacing(t.spacing.x(0.5));
 
+        // Sections des plugins : sous leur propre séparateur, jamais mêlées aux pages de
+        // SSHRUST (un plugin ne doit pas pouvoir passer pour l'une d'elles).
+        let mut plugins = column![].spacing(t.spacing.x(0.5));
+        let sections = self.plugins.sections();
+        if !sections.is_empty() {
+            plugins = plugins.push(ui::section_label(t, &t!("nav-plugins")));
+            for (section, title) in sections {
+                plugins = plugins.push(ui::nav_item(
+                    t,
+                    title,
+                    None,
+                    page == Page::Plugin(section),
+                    Message::ShowPage(Page::Plugin(section)),
+                ));
+            }
+        }
+
         let content = column![
             container(ui::logo(t, 30.0, true)).padding([t.spacing.x(0.5), t.spacing.x(0.75)]),
             workspace,
             tools,
             security,
+            plugins,
             Space::new().height(Length::Fill),
             // Carte « mise à jour disponible » (rien quand il n'y en a pas).
             self.update_card(),

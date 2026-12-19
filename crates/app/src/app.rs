@@ -131,6 +131,8 @@ pub enum Page {
     Tunnels,
     Snippets,
     Settings,
+    /// Section d'un plugin (barre latérale, groupe « Plugins »).
+    Plugin(crate::plugins::PluginPage),
 }
 
 pub struct App {
@@ -201,6 +203,8 @@ pub struct App {
     pub(crate) chain: Option<Chain>,
     /// Page Terminal divisée en volets (`None` = une seule session affichée).
     pub(crate) panes: Option<crate::panes::Panes>,
+    /// Plugins trouvés, accords et fils lancés.
+    pub(crate) plugins: crate::plugins::PluginsState,
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +220,7 @@ pub enum Message {
     OpenSettingsAt(crate::settings_view::Section),
     Update(crate::update_view::UpdateMsg),
     Settings(SettingsMsg),
+    Plugin(crate::plugins::PluginMsg),
     Select(TabId),
     Close(TabId),
     /// Recherche dans l'historique d'un onglet de terminal.
@@ -330,6 +335,8 @@ impl App {
         crate::i18n::set(settings.language.resolve());
         let mut app = Self::with(paths, settings, settings_path);
         app.count_ssh_config_hosts();
+        app.plugins = crate::plugins::PluginsState::detect(app.paths.as_ref());
+        app.refresh_plugin_hosts();
         app
     }
 
@@ -396,6 +403,7 @@ impl App {
             tunnel_opening: HashSet::new(),
             chain: None,
             panes: None,
+            plugins: crate::plugins::PluginsState::empty(),
         }
     }
 
@@ -476,6 +484,12 @@ impl App {
                 }
                 self.active = None;
                 self.page = page;
+                return Task::none();
+            }
+            Page::Plugin(plugin) => {
+                self.active = None;
+                self.page = page;
+                self.plugin_opened(plugin);
                 return Task::none();
             }
             Page::Terminal => self.tabs.last().map(|t| t.id),
@@ -616,7 +630,11 @@ impl App {
     /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
     pub(crate) fn save_store(&mut self) -> Result<(), String> {
         match &self.store {
-            Ok(store) => store.save().map_err(|e| errors::store(&e)),
+            Ok(store) => {
+                store.save().map_err(|e| errors::store(&e))?;
+                self.refresh_plugin_hosts();
+                Ok(())
+            }
             Err(e) => Err(e.clone()),
         }
     }
@@ -1218,6 +1236,7 @@ impl App {
                 return task;
             }
             Message::Settings(message) => return self.settings_update(message),
+            Message::Plugin(message) => return self.plugin_update(message),
             Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
@@ -2079,6 +2098,7 @@ impl App {
             Page::Keychain => self.keychain_view(),
             Page::Tunnels => self.tunnels_view(),
             Page::Snippets => self.snippets_view(),
+            Page::Plugin(page) => self.plugin_view(page),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -2590,6 +2610,13 @@ impl App {
             Page::Settings => ui::caption(t, t!("status-settings")),
             Page::Keychain => ui::caption(t, t!("status-keychain")),
             Page::Snippets => ui::caption(t, t!("status-snippets")),
+            Page::Plugin(page) => match self.plugins.page(page) {
+                Some((entry, _)) => ui::caption(
+                    t,
+                    t!("status-plugin", name = entry.found.manifest.name.as_str()),
+                ),
+                None => ui::caption(t, ""),
+            },
             Page::Tunnels => {
                 let running = self
                     .tunnels
@@ -2689,6 +2716,8 @@ impl App {
         if self.tabs.iter().any(Tab::is_stale) {
             subscriptions.push(window::frames().map(|_| Message::Frame));
         }
+        // Un fil par plugin accordé et activé.
+        subscriptions.extend(self.plugins.subscriptions());
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {
             subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));

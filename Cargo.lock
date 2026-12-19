@@ -5136,6 +5136,7 @@ dependencies = [
  "serde_json",
  "serialport",
  "sshrust-core",
+ "sshrust-plugin",
  "sshrust-terminal",
  "sshrust-vault",
  "sys-locale",

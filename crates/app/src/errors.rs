@@ -309,6 +309,88 @@ pub fn master(problem: MasterProblem) -> String {
     }
 }
 
+/// Plugin refusé à la lecture de son dossier.
+pub fn plugin_find(error: &sshrust_plugin::FindError) -> String {
+    use sshrust_plugin::FindError as E;
+    match error {
+        E::Manifest(e) => manifest(e),
+        E::FolderName { folder, id } => {
+            t!(
+                "err-plugin-folder",
+                folder = folder.as_str(),
+                id = id.as_str()
+            )
+        }
+        E::Missing(file) => t!("err-plugin-missing", file = *file),
+        E::TooLarge(size) => t!("err-plugin-too-large", size = size / (1024 * 1024)),
+        E::Changed => t!("err-plugin-changed"),
+        E::Io(detail) => t!("err-plugin-io", error = detail.as_str()),
+    }
+}
+
+/// Manifeste (`plugin.toml`) refusé.
+pub fn manifest(error: &sshrust_plugin::ManifestError) -> String {
+    use sshrust_plugin::ManifestError as E;
+    match error {
+        E::Syntax(detail) => t!("err-manifest-syntax", error = detail.as_str()),
+        E::Id(id) => t!("err-manifest-id", id = id.as_str()),
+        E::Version(v) => t!("err-manifest-version", version = v.as_str()),
+        E::Api { found, supported } => t!(
+            "err-plugin-api",
+            found = found.as_str(),
+            supported = supported.as_str()
+        ),
+        E::Name(name) => t!("err-manifest-name", name = name.as_str()),
+        E::Reserved(name) => t!("err-manifest-reserved", name = name.as_str()),
+        E::TooManySections(n) => t!("err-manifest-sections", count = *n),
+        E::SectionId(id) => t!("err-manifest-section-id", id = id.as_str()),
+        E::DuplicatePermission(p) => t!("err-manifest-duplicate", permission = *p),
+    }
+}
+
+/// Plugin arrêté (chargement impossible, limite dépassée, plantage).
+pub fn plugin_stop(stop: &sshrust_plugin::Stop) -> String {
+    use sshrust_plugin::{LoadError as L, RunError as R, Stop};
+    match stop {
+        Stop::Load(L::TooLarge(size)) => {
+            t!("err-plugin-too-large", size = size / (1024 * 1024))
+        }
+        Stop::Load(L::Invalid(detail)) => t!("err-plugin-invalid", error = detail.as_str()),
+        Stop::Load(L::Imports(list)) => t!("err-plugin-imports", imports = list.as_str()),
+        Stop::Load(L::Export(export)) => t!("err-plugin-export", export = *export),
+        Stop::Load(L::Api { found, supported }) => t!(
+            "err-plugin-api",
+            found = found.to_string(),
+            supported = supported.to_string()
+        ),
+        Stop::Load(L::Start(detail)) => t!("err-plugin-start", error = detail.as_str()),
+        Stop::Run(R::TooLong) => t!("err-plugin-too-long"),
+        Stop::Run(R::TooMuchMemory) => t!("err-plugin-memory"),
+        Stop::Run(R::Crashed(detail)) => t!("err-plugin-crashed", error = detail.as_str()),
+        Stop::Run(R::BadResponse(detail)) => {
+            t!("err-plugin-bad-response", error = detail.as_str())
+        }
+        Stop::Run(R::Stopped) => t!("err-plugin-stopped"),
+        Stop::RequestLoop => t!("err-plugin-loop"),
+    }
+}
+
+/// Demande d'un plugin refusée par SSHRUST.
+pub fn plugin_refusal(reason: &sshrust_plugin::Refusal) -> String {
+    use sshrust_plugin::{Refusal, StorageError};
+    match reason {
+        Refusal::NotGranted(permission) => t!(
+            "err-plugin-not-granted",
+            permission = crate::plugin_view::permission_label(*permission)
+        ),
+        Refusal::Storage(StorageError::Key) => t!("err-plugin-storage-key"),
+        Refusal::Storage(StorageError::Full) => t!("err-plugin-storage-full"),
+        Refusal::Storage(StorageError::Io(detail)) => {
+            t!("err-plugin-storage-io", error = detail.as_str())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

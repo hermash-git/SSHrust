@@ -301,6 +301,20 @@ impl App {
                 Action::Page(page),
             ));
         }
+        // Sections des plugins, présentées comme telles (nom du plugin dans le détail).
+        for (section, title) in self.plugins.sections() {
+            let plugin = self
+                .plugins
+                .page(section)
+                .map(|(entry, _)| entry.found.manifest.name.clone())
+                .unwrap_or_default();
+            items.push(action(
+                t!("palette-plugin-section", name = title.as_str()),
+                &t!("palette-plugin-detail", plugin = plugin.as_str()),
+                "",
+                Action::Page(Page::Plugin(section)),
+            ));
+        }
         // SFTP : hôtes SSH seulement.
         for host in hosts.iter().filter(|h| h.protocol.is_ssh()) {
             items.push(action(

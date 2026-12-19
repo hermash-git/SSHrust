@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use sshrust_plugin_api::{API, Event, HostInfo, Permission, Request, View};
 
-use crate::{LoadError, Plugin, RunError, Storage};
+use crate::{LoadError, Plugin, RunError, Storage, StorageError};
 
 /// Liste des hôtes telle que les plugins la voient (sans secret), tenue à jour par l'app.
 pub type SharedHosts = Arc<Mutex<Vec<HostInfo>>>;
@@ -33,13 +33,22 @@ pub enum Stop {
 pub enum Output {
     /// Nouvelle page à afficher.
     View(View),
-    /// Demande refusée (affichée dans le journal du plugin).
+    /// Demande refusée (affichée sur la page du plugin).
     Refused {
         request: &'static str,
-        reason: String,
+        reason: Refusal,
     },
     /// Le plugin est arrêté ; plus aucun message ne suivra.
     Stopped(Stop),
+}
+
+/// Pourquoi une demande a été refusée.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Refusal {
+    #[error("permission {:?} not granted", .0.name())]
+    NotGranted(Permission),
+    #[error(transparent)]
+    Storage(#[from] StorageError),
 }
 
 /// Ce qu'il faut pour lancer un plugin.
@@ -58,6 +67,7 @@ pub struct Start {
 
 /// Fil d'un plugin. Le lâcher arrête le plugin après l'événement en cours (au plus le temps
 /// de calcul permis), sans attendre.
+#[derive(Debug, Clone)]
 pub struct Worker {
     events: mpsc::Sender<Event>,
 }
@@ -153,11 +163,7 @@ impl Host<'_> {
     fn execute(&mut self, request: Request, out: &mut dyn FnMut(Output)) -> Option<Event> {
         let name = request.name();
         if !self.granted.contains(&request.permission()) {
-            return Some(refuse(
-                name,
-                format!("permission {:?} not granted", request.permission().name()),
-                out,
-            ));
+            return Some(refuse(name, Refusal::NotGranted(request.permission()), out));
         }
         match request {
             Request::Hosts => {
@@ -175,18 +181,17 @@ impl Host<'_> {
                 .storage
                 .set(&key, value.as_deref())
                 .err()
-                .map(|e| refuse(name, e.to_string(), out)),
+                .map(|e| refuse(name, e.into(), out)),
         }
     }
 }
 
-fn refuse(request: &'static str, reason: String, out: &mut dyn FnMut(Output)) -> Event {
-    out(Output::Refused {
-        request,
-        reason: reason.clone(),
-    });
+/// Le plugin reçoit la raison en anglais (protocole) ; l'interface la traduit.
+fn refuse(request: &'static str, reason: Refusal, out: &mut dyn FnMut(Output)) -> Event {
+    let text = reason.to_string();
+    out(Output::Refused { request, reason });
     Event::Refused {
         request: request.into(),
-        reason,
+        reason: text,
     }
 }

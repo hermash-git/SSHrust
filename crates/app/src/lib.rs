@@ -19,6 +19,8 @@ pub mod overflow;
 pub mod palette;
 pub mod panes;
 pub mod passwords;
+pub mod plugin_view;
+pub mod plugins;
 pub mod session;
 pub mod session_log;
 pub mod settings;

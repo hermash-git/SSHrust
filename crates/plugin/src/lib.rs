@@ -22,4 +22,4 @@ pub use manifest::{Manifest, ManifestError};
 pub use runtime::{LoadError, Plugin, RunError};
 pub use sshrust_plugin_api as api;
 pub use storage::{Storage, StorageError};
-pub use worker::{Output, SharedHosts, Start, Stop, Worker};
+pub use worker::{Output, Refusal, SharedHosts, Start, Stop, Worker};

@@ -20,6 +20,7 @@ publish = false
 sshrust-core = { path = "crates/core" }
 sshrust-terminal = { path = "crates/terminal" }
 sshrust-plugin-api = { path = "crates/plugin-api" }
+sshrust-plugin = { path = "crates/plugin" }
 iced = { version = "=0.14.0", features = ["advanced", "canvas", "tokio"] }
 # `kex-sntrup` : échange hybride sntrup761x25519 (post-quantique), absent des features par
 # défaut ; ML-KEM (`kex-mlkem`) y est déjà.

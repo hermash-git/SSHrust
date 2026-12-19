@@ -27,6 +27,7 @@ pub enum Section {
     Logging,
     Security,
     Updates,
+    Plugins,
 }
 
 #[derive(Debug, Clone)]
@@ -337,6 +338,7 @@ impl App {
             item(t!("settings-section-logging"), Section::Logging),
             item(t!("settings-section-security"), Section::Security),
             item(t!("settings-section-updates"), Section::Updates),
+            item(t!("settings-section-plugins"), Section::Plugins),
         ]
         .spacing(t.spacing.x(0.5))
         .width(216);
@@ -348,6 +350,7 @@ impl App {
             Section::Logging => self.logging_section(),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
+            Section::Plugins => self.plugins_section(),
         };
         let header = column![
             text(t!("page-settings")).size(t.text.h1).color(c.text),

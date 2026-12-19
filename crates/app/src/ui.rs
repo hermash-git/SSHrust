@@ -342,7 +342,7 @@ pub fn submit_field<'a, M: Clone + 'a>(
     styled_input(t, input, false).into()
 }
 
-fn styled_input<'a, M: Clone + 'a>(
+pub(crate) fn styled_input<'a, M: Clone + 'a>(
     t: &Theme,
     input: text_input::TextInput<'a, M>,
     invalid: bool,
