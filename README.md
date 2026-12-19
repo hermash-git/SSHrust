@@ -38,6 +38,8 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Serial host form](docs/captures/en/27-formulaire-serie.png) | ![Passwords section of the host form](docs/captures/en/28-mots-de-passe.png) |
 | **Password proposal on a sudo prompt** | **Snippets window (Ctrl+Shift+S)** |
 | ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | ![Snippets window](docs/captures/en/30-fenetre-snippets.png) |
+| **Plugin page (example plugin)** | **Allowing a plugin (Settings › Plugins)** |
+| ![Plugin page with the SSHRUST header](docs/captures/en/31-plugin.png) | ![Plugin approval with one switch per permission](docs/captures/en/32-reglages-plugins.png) |
 
 ## Features
 
@@ -60,6 +62,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X to close a pane; the session stays open in its tab). Each session gets the size of its pane; drag the separators, click a tab or drag it onto a pane. **Shared typing** (Ctrl+Shift+I) sends what you type to every pane, with a red banner and red frames that cannot be hidden while it is on; it is always off at start.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
+- **Plugins** (API 0.1, unstable): WebAssembly plugins add up to two sections under "PLUGINS" in the sidebar. Each runs in a sandbox without any access of its own (no files, no network, never a secret), with memory and computing limits; it only runs once you allow it, with the permissions you choose, and again after any change to its file. Every page shows a header from SSHRUST that the plugin cannot hide. For now plugins are copied by hand (installing from GitHub comes next); see [docs/plugins.md](docs/plugins.md) and the example in `examples/plugin-hello`.
 - **Settings**: interface language (English, French, or the system language), dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.
 
 ## Installation
@@ -123,8 +126,11 @@ On Linux in `~/.config/sshrust/`, on Windows in `%APPDATA%\sshrust\config\`, on 
 | `known_hosts` | Host keys approved in SSHRUST (OpenSSH format) |
 | `vault.age` | Encrypted keychain (passwords, passphrases), if created |
 | `settings.toml` | Settings |
+| `plugins.toml` | Plugins you allowed: file hash, permissions, on/off |
 
-Test variables (to leave your real configuration untouched): `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`.
+Plugins live in the data folder: `~/.local/share/sshrust/plugins/` on Linux, `%APPDATA%\sshrust\data\plugins\` on Windows, `~/Library/Application Support/sshrust/plugins/` on macOS (their storage in `plugin-data/` next to it).
+
+Test variables (to leave your real configuration untouched): `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`, `SSHRUST_PLUGINS_DIR`, `SSHRUST_PLUGIN_DATA_DIR`.
 
 ## Development
 
@@ -150,6 +156,7 @@ Other tools:
 - terminal rendering speed: `cargo run --release -p sshrust-app --example flood`;
 - keychain key-derivation cost: `cargo run --release -p sshrust-vault --example kdf_timing`;
 - icon: `cargo run -p sshrust-app --example icon`;
+- example plugin (needs `rustup target add wasm32-unknown-unknown`): `cargo test -p sshrust-plugin --test example -- --ignored`;
 - README screenshots (fake data, no connection): `SSHRUST_SCREENSHOT=docs/captures/en SSHRUST_SCREENSHOT_LANG=en cargo run --release -p sshrust-app` (French: `SSHRUST_SCREENSHOT=docs/captures`).
 
 | Folder | Role |
@@ -158,6 +165,8 @@ Other tools:
 | `crates/vault` | Encrypted keychain (age) |
 | `crates/terminal` | Terminal engine, keyboard input, iced widget |
 | `crates/app` | iced application (screens, theme, fonts, settings) |
+| `crates/plugin-api`, `crates/plugin` | Plugin protocol, then sandbox, manifest, approvals and storage (no iced dependency) |
+| `crates/plugin-sdk`, `examples/plugin-hello` | Library to write a plugin in Rust (temporary) and the example plugin |
 | `docs/` | Screen specification, security document, screenshots (English in `docs/captures/en`, French in `docs/captures`) |
 | `docker/` | Local SSH test server (throwaway credentials) |
 

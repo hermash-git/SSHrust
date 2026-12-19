@@ -69,6 +69,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - [v0.3] Surlignage : préréglages réseau (désactivés par défaut, chacun avec un exemple dans sa couleur) et règles personnelles pour toutes les sessions (mot ou expression, couleur du thème, ordre = priorité).
 - [v0.3] Terminal : afficher ou masquer la barre de boutons.
 - [v0.3] Journaux : avertissement, interrupteur « Journaliser toutes les sessions », dossier (Choisir…, Par défaut), modèle de nom avec un exemple, horodatage, nouveau fichier après 10 / 50 / 100 / 500 Mo.
+- [v0.4] Plugins : avertissement (un plugin est le programme de quelqu’un d’autre, isolé, qui ne voit aucun secret), dossier des plugins avec « Actualiser », une carte par plugin (nom, version, auteur, description, pastille « Plugin non officiel », statut : à autoriser, modifié, demande de nouvelles permissions, désactivé, arrêté, actif), accord en ligne avec un encadré rouge « non officiel » et un interrupteur par permission, interrupteur « Activé », révocation par permission, « Retirer l’autorisation » ; dossiers refusés listés avec leur raison.
 - [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
 - Présentation : page avec sections à gauche.
 
@@ -91,6 +92,14 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 9. Snippets de commandes [final]
 
 - Liste : nom, commande, bouton « Exécuter dans la session active ».
+
+## 10. Page de plugin [v0.4]
+
+- Barre latérale : un groupe « PLUGINS » sous « SÉCURITÉ », jusqu’à deux sections par plugin (titre pris dans son manifeste, dans la langue de l’interface) ; aussi dans la palette de commandes.
+- En-tête dessiné par SSHRUST, impossible à masquer par le plugin : nom · version · pastille « Plugin non officiel » · section · auteur · « SSHRUST n’en est pas responsable » · lien vers ses réglages.
+- Dessous : la page décrite par le plugin (colonnes, rangées, cartes, textes, boutons, champs, interrupteurs, listes, tableaux, journal, pastilles), dessinée avec le thème de SSHRUST. Pas de champ de mot de passe.
+- Plugin arrêté : la raison (trop long, trop de mémoire, plantage, réponse invalide) et « Redémarrer ». Demande refusée : message sur la page.
+- Barre d’état : « Plugin … · non officiel · ne voit aucun secret ».
 
 ## Transverse
 

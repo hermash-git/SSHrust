@@ -25,6 +25,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
 | Console série utilisée en même temps par un autre programme | Port ouvert en exclusif, rendu seulement quand les deux fils sont arrêtés ; aucun changement des droits du périphérique |
 | Mot de passe de session (sudo, enable) envoyé à l’insu de l’utilisateur ou à un autre serveur | Seulement dans le trousseau, envoyé seulement après un geste (raccourci, bouton, palette, clic sur la proposition), à la session où il a été fait, sans caractère de contrôle ; Telnet le demande à chaque fois |
+| Plugin qui lit des secrets, fige l’app ou imite une page de SSHRUST | WebAssembly sans aucun import, limites de mémoire et de calcul, fil dédié, permissions vérifiées par SSHRUST (jamais un secret), accord lié à l’empreinte du fichier, noms réservés et en-tête impossible à masquer |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -553,6 +554,64 @@ puis le mot de passe enregistré, `code=0`, mot de passe ni à l’écran, ni da
 session, ni dans `hosts.toml`). Le conteneur de test n’a pas de vrai `sudo` :
 `docker/sudo/fake-sudo` imite son invite et lance la commande sans privilège ; l’image Docker
 de référence en a un vrai (`SUDO_ACCESS=true`), non lancée ici.
+
+## Plugins (27a) — 2026-12-19, à relire
+
+Code : `crates/plugin-api` (protocole), `crates/plugin` (bac à sable, manifeste, accords,
+stockage, fil dédié), `crates/app/src/plugins.rs` et `plugin_view.rs` (interface). Guide des
+auteurs : [plugins.fr.md](plugins.fr.md). L’installation depuis GitHub et les signatures
+arrivent à l’étape 27b : pour l’instant un plugin est copié à la main dans le dossier des
+plugins et **tous les plugins sont affichés « non officiels »**.
+
+Menaces : un plugin qui lit des secrets, touche aux fichiers ou au réseau, fige ou remplit
+l’app, ou imite une page de SSHRUST pour faire taper un mot de passe.
+
+- **Bac à sable** : un plugin est un module WebAssembly exécuté par l’interpréteur `wasmi`. Un
+  module avec **le moindre import** est refusé : il n’a aucune fonction à appeler hors de
+  lui-même (ni fichier, ni réseau, ni horloge, ni hasard, ni processus). Refusés aussi : une
+  fonction de démarrage, plusieurs mémoires, un module de plus de 32 Mo ; SIMD et mémoire
+  64 bits ne sont pas compilés.
+- **Machine à messages** : SSHRUST envoie un événement, le plugin répond par une page *décrite*
+  en JSON et des demandes. SSHRUST vérifie chaque demande contre les permissions accordées puis
+  l’exécute lui-même ; une demande refusée est répondue « refusée » au plugin et affichée sur sa
+  page.
+- **Limites** (en dépasser une arrête le plugin, raison affichée sur sa page) : 64 Mio de
+  mémoire, compteur de calcul d’environ 1 s par événement sur un Raspberry Pi 5 (boucle sans
+  fin arrêtée en 0,77 s), 4 Mio par message, pages de 5 000 éléments / 32 niveaux / 64 Kio par
+  texte, 64 demandes par réponse, 32 événements enchaînés. Chaque plugin tourne dans son propre
+  fil : un plugin occupé ne fige pas l’interface.
+- **Permissions (0.1)** : `hosts.read` (identifiant, nom, adresse, port, utilisateur, dossier,
+  protocole : **jamais** un secret, un chemin de clé, une méthode d’authentification ni une
+  empreinte) et `storage` (1 Mio, son propre fichier JSON en 0600). Rien d’autre en 0.1 : ni
+  session, ni trousseau, ni réseau.
+- **Accord** : un nouveau plugin ne tourne pas. L’utilisateur l’autorise dans Réglages ›
+  Plugins, avec un interrupteur par permission et un encadré rouge « non officiel, SSHRUST n’en
+  est pas responsable ». L’accord est gardé dans `plugins.toml` (0600, à côté de `hosts.toml`)
+  **avec le SHA-256 de `plugin.wasm`** : un fichier modifié arrête le plugin jusqu’à un nouvel
+  accord, et le fichier est relu et son empreinte revérifiée juste avant le chargement. Une
+  permission retirée par l’utilisateur n’est pas redemandée ; une nouvelle permission demandée
+  par le plugin exige un nouvel accord. Un plugin peut être désactivé ou oublié.
+- **Contre l’imitation** : les sections de plugin sont sous un libellé « PLUGINS » dans la barre
+  latérale (2 par plugin au plus) ; les noms des pages de SSHRUST et des mots comme Coffre /
+  Trousseau / Mot de passe sont réservés (casse et accents ignorés) pour les noms de plugin et
+  les titres de section ; chaque page de plugin a un en-tête dessiné par SSHRUST, hors de la
+  zone du plugin, qu’il ne peut pas masquer : nom, version, « Plugin non officiel », auteur,
+  « SSHRUST n’en est pas responsable », lien vers ses réglages. La barre d’état dit que le
+  plugin ne voit aucun secret. Il n’y a **pas de champ de mot de passe** en 0.1.
+- **Limites** : un plugin peut encore dessiner une fausse boîte de dialogue *dans* sa page
+  (l’en-tête reste au-dessus). La limite de calcul est comptée en instructions : sur un
+  ordinateur plus rapide, un plugin calcule plus longtemps par événement, jusqu’à environ une
+  seconde du travail du Pi. La mémoire utilisée par `wasmi` lui-même pour charger un module
+  n’est pas comptée dans les 64 Mio (bornée par la limite de 32 Mo du module). Jusqu’à
+  l’étape 27b, rien ne prouve qui a écrit un plugin.
+
+Tests : `crates/plugin/tests/runtime.rs` (10 modules WAT écrits à la main : imports, fonction
+de démarrage, boucle et récursion sans fin, mémoire, réponses invalides, pages trop grandes),
+`tests/worker.rs` (demandes accordées et refusées, boucle de demandes), tests unitaires du
+manifeste (noms réservés), des accords (empreinte, permissions) et du stockage,
+`plugins::tests` dans l’app, et `tests/example.rs` (le vrai plugin d’exemple compilé depuis
+Rust : page, hôtes, stockage gardé entre deux lancements, tout refusé sans permission ;
+`--ignored`, demande la cible `wasm32-unknown-unknown`).
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 

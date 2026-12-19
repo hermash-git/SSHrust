@@ -25,6 +25,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Telnet session read or changed on the network | Red "unencrypted" pill that cannot be hidden, no stored secret (action secrets asked every time), no SFTP, tunnels, jump host or automatic reconnection |
 | Serial console used by another program at the same time | Port opened in exclusive mode, released only once both threads have stopped; no change to device rights |
 | Session password (sudo, enable) sent without the user knowing or to another server | Only in the keychain, sent after a gesture only (shortcut, button, palette, click on the proposal), to the session it was made in, without control characters; Telnet asks every time |
+| Plugin that reads secrets, freezes the app or imitates a SSHRUST page | WebAssembly without any import, limits on memory and computing, its own thread, permissions checked by SSHRUST (never a secret), approval tied to the file hash, reserved names and a header it cannot hide |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -543,6 +544,56 @@ secret_ids_and_are_inherited`, and `crates/app/tests/passwords_docker.rs` (real 
 nor in the session log, nor in `hosts.toml`). The test container has no real `sudo`:
 `docker/sudo/fake-sudo` imitates its prompt and runs the command without privileges; the
 reference Docker image has a real one (`SUDO_ACCESS=true`), not run here.
+
+## Plugins (27a) — 2026-12-19, to be reviewed
+
+Code: `crates/plugin-api` (protocol), `crates/plugin` (sandbox, manifest, approvals, storage,
+worker thread), `crates/app/src/plugins.rs` and `plugin_view.rs` (interface). Plugin authors'
+guide: [plugins.md](plugins.md). Installing from GitHub and signatures come in step 27b: for now
+a plugin is copied by hand into the plugin folder and **every plugin is shown as unofficial**.
+
+Threats: a plugin that reads secrets, touches files or the network, freezes or fills the app,
+or imitates a SSHRUST page to make the user type a password.
+
+- **Sandbox**: a plugin is a WebAssembly module run by the `wasmi` interpreter. A module with
+  **any import** is refused: it has no function to call outside itself (no file, network,
+  clock, randomness, process). Also refused: a start function, several memories, a module over
+  32 MB; SIMD and 64-bit memory are not compiled in.
+- **Message machine**: SSHRUST sends an event, the plugin answers with a page *described* in
+  JSON and requests. SSHRUST checks each request against the granted permissions, then runs it
+  itself; a refused request is answered "refused" to the plugin and shown on its page.
+- **Limits** (going past one stops the plugin, with the reason on its page): 64 MiB of memory,
+  a fuel count of about 1 s of computing per event on a Raspberry Pi 5 (an endless loop is
+  stopped in 0.77 s), 4 MiB per message, pages of 5,000 elements / 32 levels / 64 KiB per text,
+  64 requests per answer, 32 chained events. Each plugin runs in its own thread: a busy plugin
+  does not freeze the interface.
+- **Permissions (0.1)**: `hosts.read` (id, name, address, port, user, folder, protocol: **never**
+  a secret, a key path, an authentication method nor a fingerprint) and `storage` (1 MiB, its
+  own JSON file in 0600). Nothing else exists in 0.1: no session, no keychain, no network.
+- **Approval**: a new plugin does not run. The user allows it in Settings › Plugins, with one
+  switch per permission and a red "unofficial, SSHRUST is not responsible" box. The approval is
+  kept in `plugins.toml` (0600, next to `hosts.toml`) **with the SHA-256 of `plugin.wasm`**: a
+  changed file stops the plugin until it is allowed again, and the file is re-read and its hash
+  re-checked right before loading. A permission the user removed is not asked again; a new one
+  asked by the plugin needs a new approval. A plugin can be disabled or forgotten.
+- **Against imitation**: plugin sections sit under a "PLUGINS" label in the sidebar (2 per
+  plugin at most); names of SSHRUST pages and words like Vault / Keychain / Password are
+  reserved (case and accents ignored) for plugin names and section titles; each plugin page has
+  a header drawn by SSHRUST, outside the plugin's area, that the plugin cannot hide: name,
+  version, "Unofficial plugin", author, "SSHRUST is not responsible", link to its settings. The
+  status bar says the plugin sees no secret. There is **no password field** in 0.1.
+- **Limits**: a plugin can still draw a look-alike dialog *inside* its page (the header stays
+  above it). The computing limit is counted in instructions: on a faster computer a plugin
+  computes longer per event, up to about one second of the Pi's work. Memory used by `wasmi`
+  itself to load a module is not counted in the 64 MiB (bounded by the 32 MB module limit).
+  Until step 27b nothing proves who wrote a plugin.
+
+Tests: `crates/plugin/tests/runtime.rs` (10 hand-written WAT modules: imports, start function,
+endless loop and recursion, memory, bad answers, oversized pages), `tests/worker.rs` (requests
+granted and refused, request loop), unit tests of the manifest (reserved names), approvals
+(hash, permissions) and storage, `plugins::tests` in the app, and `tests/example.rs` (the real
+example plugin built from Rust: page, hosts, storage kept across launches, everything refused
+without permissions; `--ignored`, needs the `wasm32-unknown-unknown` target).
 
 ## Folders and inherited settings (22) — 2026-12-15
 

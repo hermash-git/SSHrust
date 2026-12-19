@@ -69,6 +69,7 @@ Goal: the main screen, the one used most.
 - [v0.3] Highlighting: network presets (off by default, each with a sample in its colour) and personal rules for all sessions (word or regex, theme colour, order = priority).
 - [v0.3] Terminal: show or hide the button bar.
 - [v0.3] Session logs: warning, "Log every session" switch, folder (Choose…, Default), file name template with an example, timestamps, new file after 10 / 50 / 100 / 500 MB.
+- [v0.4] Plugins: warning (a plugin is someone else’s program, isolated, sees no secret), plugin folder with "Refresh", one card per plugin (name, version, author, description, "Unofficial plugin" pill, status: to allow, changed, asks for new permissions, disabled, stopped, active), approval inline with a red "unofficial" box and one switch per permission, "Enabled" switch, per-permission revocation, "Remove approval"; refused folders listed with their reason.
 - [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
 - Layout: page with sections on the left.
 
@@ -91,6 +92,14 @@ Goal: the main screen, the one used most.
 ## 9. Command snippets [final]
 
 - List: name, command, "Run in the active session" button.
+
+## 10. Plugin page [v0.4]
+
+- Sidebar: a "PLUGINS" group under "SECURITY", up to two sections per plugin (title from its manifest, in the interface language); also in the command palette.
+- Header drawn by SSHRUST that the plugin cannot hide: name · version · "Unofficial plugin" pill · section · author · "SSHRUST is not responsible for it" · link to its settings.
+- Below: the page described by the plugin (columns, rows, cards, texts, buttons, fields, switches, lists, tables, log, badges), drawn with the SSHRUST theme. No password field.
+- Stopped plugin: the reason (too long, too much memory, crash, invalid answer) and "Restart". Refused request: message on the page.
+- Status bar: "Plugin … · unofficial · sees no secret".
 
 ## Cross-cutting
 

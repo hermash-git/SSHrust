@@ -8,6 +8,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ### Ajouté
 
+- **Plugins** (API 0.1, instable) : des plugins WebAssembly copiés dans le dossier des plugins ajoutent jusqu’à deux sections sous « PLUGINS » dans la barre latérale. Bac à sable sans aucun import (ni fichiers, ni réseau, ni secrets), 64 Mio de mémoire, environ une seconde de calcul par événement, fil dédié ; ne tourne qu’une fois autorisé dans Réglages › Plugins, avec un interrupteur par permission (`hosts.read` sans aucun secret, `storage`), et à nouveau après toute modification de son fichier. Chaque page de plugin a un en-tête de SSHRUST qu’il ne peut pas masquer ; les noms des pages de SSHRUST sont réservés. Guide dans `docs/plugins.fr.md`, plugin d’exemple dans `examples/plugin-hello`, bibliothèque Rust provisoire `crates/plugin-sdk`.
 - **Fenêtre des snippets** (Ctrl+Maj+S) : la palette de commandes réduite aux snippets, par-dessus le terminal ; la frappe filtre, Entrée envoie le snippet dans la session affichée seulement (avec Entrée à la fin seulement si le snippet est réglé sur « exécuter »), Échap ferme, « Gérer les snippets » ouvre la page Snippets.
 
 ### Modifié
