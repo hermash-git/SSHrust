@@ -23,7 +23,7 @@ pub mod worker;
 
 pub use approvals::{Approval, Approvals, Installed, Status};
 pub use discovery::{FindError, Found, scan};
-pub use manifest::{Manifest, ManifestError};
+pub use manifest::{Manifest, ManifestError, SectionDisplay};
 pub use runtime::{LoadError, Plugin, RunError};
 pub use sshrust_plugin_api as api;
 pub use storage::{Storage, StorageError};

@@ -93,6 +93,8 @@ pub enum Action {
     SplitPane(iced::widget::pane_grid::Axis),
     ClosePane,
     ToggleBroadcast,
+    /// Page Plugins, champ « auteur/dépôt » prêt à la saisie.
+    InstallPlugin,
 }
 
 /// Un résultat affiché.
@@ -292,6 +294,7 @@ impl App {
             (Page::Tunnels, t!("page-tunnels")),
             (Page::Snippets, t!("page-snippets")),
             (Page::Keychain, t!("page-keychain")),
+            (Page::Plugins, t!("page-plugins")),
             (Page::Settings, t!("page-settings")),
         ] {
             items.push(action(
@@ -301,6 +304,12 @@ impl App {
                 Action::Page(page),
             ));
         }
+        items.push(action(
+            t!("palette-install-plugin"),
+            "",
+            "",
+            Action::InstallPlugin,
+        ));
         // Sections des plugins, présentées comme telles (nom du plugin dans le détail).
         for (section, title) in self.plugins.sections() {
             let plugin = self
@@ -488,6 +497,10 @@ impl App {
             Action::Sftp(id) => self.update(Message::OpenSftp(id)),
             Action::Tab(id) => self.update(Message::Select(id)),
             Action::Page(page) => self.update(Message::ShowPage(page)),
+            Action::InstallPlugin => Task::batch([
+                self.update(Message::ShowPage(Page::Plugins)),
+                iced::widget::operation::focus(crate::plugin_view::PLUGIN_REPO_INPUT),
+            ]),
             Action::NewHost => self.update(Message::NewHost),
             Action::Import => self.update(Message::ImportSshConfig),
             Action::Lock => self.lock(),
@@ -1031,5 +1044,27 @@ mod tests {
         let _ = app.update(Message::Palette(PaletteMsg::Manage));
         assert!(app.palette.is_none());
         assert_eq!(app.current_page(), Page::Snippets);
+    }
+
+    #[test]
+    fn the_plugins_page_opens_from_the_palette_and_hides_the_host_list_keys() {
+        let mut app = app();
+        ctrl_k(&mut app, true);
+        query(&mut app, "installer un plugin");
+        assert_eq!(titles(&app)[0], "Installer un plugin depuis GitHub");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        assert_eq!(app.current_page(), Page::Plugins);
+        let _ = app.view();
+
+        // Un hôte sélectionné dans la liste cachée : Suppr ne propose pas de le supprimer,
+        // Entrée ne le connecte pas.
+        app.selected = app.store.as_ref().unwrap().hosts().first().map(|h| h.id);
+        press(&mut app, Key::Named(Named::Delete), Modifiers::empty());
+        press(&mut app, Key::Named(Named::Enter), Modifiers::empty());
+        assert!(app.modal.is_none());
+        assert!(app.tabs.is_empty());
+        let _ = app.update(Message::ShowPage(Page::Hosts));
+        press(&mut app, Key::Named(Named::Delete), Modifiers::empty());
+        assert!(app.modal.is_some());
     }
 }

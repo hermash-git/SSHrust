@@ -131,6 +131,9 @@ pub enum Page {
     Tunnels,
     Snippets,
     Settings,
+    /// Gestion des plugins (installation, accords, mises à jour), en tête du groupe
+    /// « Plugins » de la barre latérale.
+    Plugins,
     /// Section d'un plugin (barre latérale, groupe « Plugins »).
     Plugin(crate::plugins::PluginPage),
 }
@@ -187,7 +190,7 @@ pub struct App {
     /// `None` = verrouillage automatique désactivé.
     pub(crate) auto_lock_after: Option<Duration>,
     pub(crate) settings: Settings,
-    settings_path: Option<PathBuf>,
+    pub(crate) settings_path: Option<PathBuf>,
     /// Modificateurs tenus (Maj+Entrée dans la barre de recherche, que le champ ne distingue
     /// pas d'Entrée).
     modifiers: keyboard::Modifiers,
@@ -205,6 +208,8 @@ pub struct App {
     pub(crate) panes: Option<crate::panes::Panes>,
     /// Plugins trouvés, accords et fils lancés.
     pub(crate) plugins: crate::plugins::PluginsState,
+    /// Section de plugin ouverte en fenêtre surgissante, au-dessus de la page affichée.
+    pub(crate) plugin_popup: Option<crate::plugins::PluginPage>,
 }
 
 #[derive(Debug, Clone)]
@@ -404,6 +409,7 @@ impl App {
             chain: None,
             panes: None,
             plugins: crate::plugins::PluginsState::empty(),
+            plugin_popup: None,
         }
     }
 
@@ -477,7 +483,7 @@ impl App {
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
-            Page::Keychain | Page::Tunnels | Page::Snippets => {
+            Page::Keychain | Page::Tunnels | Page::Snippets | Page::Plugins => {
                 if page == Page::Snippets {
                     let last = self.active.or(self.tabs.last().map(|t| t.id));
                     self.snippets_opened(last.filter(|id| self.tabs.iter().any(|t| t.id == *id)));
@@ -487,6 +493,20 @@ impl App {
                 return Task::none();
             }
             Page::Plugin(plugin) => {
+                // Fenêtre surgissante : la page affichée reste derrière.
+                if self.section_display(plugin) == sshrust_plugin::SectionDisplay::Popup {
+                    // Un plugin ne dessine qu’une page à la fois (API 0.1) : sa propre page
+                    // derrière la fenêtre montrerait la même chose.
+                    if let Page::Plugin(behind) = self.page
+                        && behind.entry == plugin.entry
+                    {
+                        self.page = Page::Plugins;
+                    }
+                    self.plugin_popup = Some(plugin);
+                    self.plugin_opened(plugin);
+                    return Task::none();
+                }
+                self.plugin_popup = None;
                 self.active = None;
                 self.page = page;
                 self.plugin_opened(plugin);
@@ -1855,6 +1875,13 @@ impl App {
         if self.palette.is_some() {
             return self.palette_key(key, modifiers.shift());
         }
+        // Fenêtre d’un plugin : Échap la ferme ; aucune touche n’atteint la session derrière.
+        if self.plugin_popup.is_some() {
+            if *key == Key::Named(Named::Escape) {
+                self.plugin_popup = None;
+            }
+            return Task::none();
+        }
         // Palette : Ctrl+Maj+K partout ; Ctrl+K seul hors terminal (il efface la fin de
         // ligne dans bash et emacs).
         if is("k")
@@ -1937,8 +1964,9 @@ impl App {
             return Task::none();
         }
         let Some(id) = self.active else {
-            // Volet vide de la page Terminal : la liste d'hôtes cachée ne reçoit rien.
-            if self.current_page() == Page::Terminal {
+            // La liste d'hôtes ne reçoit les touches que si elle est affichée (sinon Entrée
+            // connecterait, et Suppr proposerait de supprimer, un hôte caché).
+            if self.current_page() != Page::Hosts {
                 return Task::none();
             }
             return self.home_key(key);
@@ -2099,6 +2127,7 @@ impl App {
             Page::Tunnels => self.tunnels_view(),
             Page::Snippets => self.snippets_view(),
             Page::Plugin(page) => self.plugin_view(page),
+            Page::Plugins => self.plugins_page_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -2111,6 +2140,8 @@ impl App {
             .height(Length::Fill)
             .style(move |_| ui::surface(c.border, None));
         let base = self.form_overlay(row![self.sidebar(), divider, main].into());
+        // Fenêtre d’un plugin : sous les invites de SSHRUST (secret, palette, verrouillage).
+        let base = self.plugin_popup_overlay(base);
         let base = match &self.modal {
             Some(modal) => self.modal_view(base, modal),
             None => base,
@@ -2608,6 +2639,7 @@ impl App {
             },
             Page::Hosts => ui::caption(t, t!("status-hosts")),
             Page::Settings => ui::caption(t, t!("status-settings")),
+            Page::Plugins => ui::caption(t, t!("status-plugins")),
             Page::Keychain => ui::caption(t, t!("status-keychain")),
             Page::Snippets => ui::caption(t, t!("status-snippets")),
             Page::Plugin(page) => match self.plugins.page(page) {

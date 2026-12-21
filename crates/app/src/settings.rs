@@ -97,6 +97,10 @@ pub struct Settings {
     pub log_timestamps: bool,
     /// Taille d’un fichier avant de passer au suivant (Mo, une des `SIZE_CHOICES_MB`).
     pub log_max_mb: u32,
+    /// Affichage choisi par l’utilisateur pour une section de plugin (`"<plugin>/<section>"`),
+    /// s’il diffère de celui que demande le plugin.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plugin_display: std::collections::BTreeMap<String, sshrust_plugin::SectionDisplay>,
     /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
     #[serde(rename = "highlight")]
     pub highlights: Vec<HighlightRule>,
@@ -122,6 +126,7 @@ impl Default for Settings {
             log_timestamps: false,
             log_max_mb: crate::session_log::DEFAULT_SIZE_MB,
             highlight_presets: Vec::new(),
+            plugin_display: std::collections::BTreeMap::new(),
             highlights: Vec::new(),
         }
     }
@@ -235,6 +240,7 @@ mod tests {
             log_timestamps: true,
             log_max_mb: 100,
             highlight_presets: vec![Preset::Interface, Preset::Negative],
+            plugin_display: [("hello/main".into(), sshrust_plugin::SectionDisplay::Popup)].into(),
             highlights: vec![HighlightRule {
                 pattern: r"\bcore\d+".into(),
                 regex: true,

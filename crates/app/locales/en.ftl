@@ -959,3 +959,15 @@ plugins-uninstall-yes = Uninstall
 plugins-action-failed = Operation failed: { $error }
 plugins-rolled-back = Plugin “{ $name }” rolled back to version { $version }
 plugins-uninstalled = Plugin “{ $name }” uninstalled
+
+# Plugins page (27b-1b)
+page-plugins = Plugins
+plugins-subtitle = Install, approve and update plugins. Each one runs isolated and only does what you allow.
+status-plugins = Plugins: installation, approvals and updates
+plugins-moved = Plugins are managed on their own page, in the left sidebar.
+plugins-open-page = Open the Plugins page
+plugins-section-display = “{ $section }” section: open as
+plugins-display-page = Page
+plugins-display-popup = Window
+plugin-popup-close = Close
+palette-install-plugin = Install a plugin from GitHub

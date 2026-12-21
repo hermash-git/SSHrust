@@ -2,18 +2,25 @@
 //! décrite par le plugin, dessinée avec le thème) et Réglages › Plugins (accords).
 
 use iced::widget::{
-    Space, button, column, container, pick_list, row, scrollable, text, text_input,
+    Space, button, column, container, opaque, pick_list, row, scrollable, stack, text, text_input,
 };
-use iced::{Alignment, Background, Border, Element, Length};
-use sshrust_plugin::Status;
+use iced::{Alignment, Background, Border, Color, Element, Length};
 use sshrust_plugin::api::{ButtonStyle, Permission, TextStyle, Tone, UiEvent, View};
+use sshrust_plugin::{SectionDisplay, Status};
 
-use crate::app::{App, Message};
+use crate::app::{App, Message, Page};
 use crate::plugins::{InstallState, Pending, PluginMsg, PluginPage, Run};
-use crate::settings_view::Section;
 use crate::theme::Theme;
 use crate::{fonts, t, ui};
 use sshrust_plugin::package::key_id;
+
+/// Taille maximale d’une fenêtre surgissante de plugin (bornée par la fenêtre de l’app).
+const POPUP_WIDTH: f32 = 760.0;
+const POPUP_HEIGHT: f32 = 600.0;
+/// Largeur maximale du contenu de la page Plugins.
+const PAGE_WIDTH: f32 = 820.0;
+/// Champ « auteur/dépôt » (focus donné par la palette).
+pub const PLUGIN_REPO_INPUT: &str = "plugin-repo-input";
 
 /// Texte d'une permission pour l'utilisateur.
 pub fn permission_label(permission: Permission) -> String {
@@ -26,6 +33,46 @@ pub fn permission_label(permission: Permission) -> String {
 impl App {
     /// Page d'une section de plugin.
     pub(crate) fn plugin_view(&self, page: PluginPage) -> Element<'_, Message> {
+        let t = &self.theme;
+        container(self.plugin_frame(page, false))
+            .padding([t.spacing.x(3.0), t.spacing.x(4.0)])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    /// Section ouverte en fenêtre surgissante, au-dessus de la page affichée.
+    pub(crate) fn plugin_popup_overlay<'a>(
+        &'a self,
+        base: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Some(page) = self.plugin_popup else {
+            return base;
+        };
+        let t = &self.theme;
+        let c = t.colors;
+        let card = container(self.plugin_frame(page, true))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .max_width(POPUP_WIDTH)
+            .max_height(POPUP_HEIGHT)
+            .padding(t.spacing.x(2.0))
+            .style(move |_| ui::modal(t));
+        let backdrop = Color { a: 0.7, ..c.veil };
+        stack![
+            base,
+            opaque(
+                container(card)
+                    .center(Length::Fill)
+                    .padding(t.spacing.x(3.0))
+                    .style(move |_| ui::surface(backdrop, None))
+            ),
+        ]
+        .into()
+    }
+
+    /// En-tête de SSHRUST + page décrite par le plugin (page entière ou fenêtre).
+    fn plugin_frame(&self, page: PluginPage, popup: bool) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
         let Some((entry, section)) = self.plugins.page(page) else {
@@ -81,9 +128,19 @@ impl App {
                 ui::link_button(
                     t,
                     t!("plugin-settings-link"),
-                    Some(Message::OpenSettingsAt(Section::Plugins)),
+                    Some(Message::ShowPage(Page::Plugins)),
                 ),
+                if popup {
+                    ui::secondary_button(
+                        t,
+                        t!("plugin-popup-close"),
+                        Some(Message::Plugin(PluginMsg::ClosePopup)),
+                    )
+                } else {
+                    Space::new().into()
+                },
             ]
+            .spacing(t.spacing.x(1.5))
             .align_y(Alignment::Center),
         )
         .width(Length::Fill)
@@ -116,20 +173,65 @@ impl App {
                 None => {}
             }
         }
+        column![
+            header,
+            scrollable(container(body).padding(iced::Padding {
+                right: t.spacing.x(2.0),
+                ..iced::Padding::ZERO
+            }))
+            .height(Length::Fill),
+        ]
+        .spacing(t.spacing.x(2.0))
+        .into()
+    }
+
+    /// Page Plugins : installation, accords, mises à jour (ce qui était dans les Réglages).
+    pub(crate) fn plugins_page_view(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let header = column![
+            text(t!("page-plugins")).size(t.text.h1).color(c.text),
+            text(t!("plugins-subtitle"))
+                .size(t.text.md)
+                .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(0.5));
         container(
             column![
                 header,
-                scrollable(container(body).padding(iced::Padding {
-                    right: t.spacing.x(2.0),
-                    ..iced::Padding::ZERO
-                }))
+                scrollable(
+                    container(self.plugins_section())
+                        .max_width(PAGE_WIDTH)
+                        .padding(iced::Padding {
+                            right: t.spacing.x(2.0),
+                            ..iced::Padding::ZERO
+                        })
+                )
                 .height(Length::Fill),
             ]
-            .spacing(t.spacing.x(2.0)),
+            .spacing(t.spacing.x(3.0)),
         )
         .padding([t.spacing.x(3.0), t.spacing.x(4.0)])
         .width(Length::Fill)
         .height(Length::Fill)
+        .into()
+    }
+
+    /// Réglages › Plugins : la gestion est sur sa propre page.
+    pub(crate) fn plugins_settings_link(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        column![
+            text(t!("plugins-moved"))
+                .size(t.text.base)
+                .color(c.text_muted),
+            ui::primary_button(
+                t,
+                t!("plugins-open-page"),
+                Some(Message::ShowPage(Page::Plugins))
+            ),
+        ]
+        .spacing(t.spacing.x(1.5))
         .into()
     }
 
@@ -330,6 +432,41 @@ impl App {
                             );
                         }
                     }
+                    // Chaque section : page entière ou fenêtre surgissante (choix de
+                    // l’utilisateur, sinon celui du plugin).
+                    for (number, section) in manifest.sections.iter().enumerate() {
+                        let (Ok(entry_number), Ok(number)) =
+                            (u16::try_from(index), u8::try_from(number))
+                        else {
+                            continue;
+                        };
+                        let shown = self.section_display(PluginPage {
+                            entry: entry_number,
+                            section: number,
+                        });
+                        card = card.push(
+                            row![
+                                text(t!(
+                                    "plugins-section-display",
+                                    section = section.title.get(lang)
+                                ))
+                                .size(t.text.md)
+                                .color(c.text_muted)
+                                .width(Length::Fill),
+                                ui::segmented(
+                                    t,
+                                    &[
+                                        (SectionDisplay::Page, t!("plugins-display-page")),
+                                        (SectionDisplay::Popup, t!("plugins-display-popup")),
+                                    ],
+                                    shown,
+                                    move |display| msg(PluginMsg::Display(index, number, display)),
+                                ),
+                            ]
+                            .spacing(t.spacing.x(1.5))
+                            .align_y(Alignment::Center),
+                        );
+                    }
                     if let Some(reason) = entry.run.as_ref().and_then(|r| r.stopped.as_ref()) {
                         card = card.push(ui::danger_box(
                             t,
@@ -384,6 +521,7 @@ impl App {
                 ui::styled_input(
                     t,
                     text_input(&t!("plugins-install-placeholder"), &plugins.repo_input)
+                        .id(PLUGIN_REPO_INPUT)
                         .on_input(move |s| msg(PluginMsg::RepoInput(s)))
                         .on_submit_maybe(can_install.then(|| msg(PluginMsg::Install))),
                     false,

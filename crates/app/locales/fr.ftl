@@ -974,3 +974,15 @@ plugins-uninstall-yes = Désinstaller
 plugins-action-failed = Opération impossible : { $error }
 plugins-rolled-back = Plugin « { $name } » revenu à la version { $version }
 plugins-uninstalled = Plugin « { $name } » désinstallé
+
+# Page Plugins (27b-1b)
+page-plugins = Plugins
+plugins-subtitle = Installez, autorisez et mettez à jour les plugins. Chacun tourne isolé et ne fait que ce que vous lui permettez.
+status-plugins = Plugins : installation, autorisations et mises à jour
+plugins-moved = La gestion des plugins a sa propre page, dans la barre de gauche.
+plugins-open-page = Ouvrir la page Plugins
+plugins-section-display = Section « { $section } » : ouvrir en
+plugins-display-page = Page
+plugins-display-popup = Fenêtre
+plugin-popup-close = Fermer
+palette-install-plugin = Installer un plugin depuis GitHub

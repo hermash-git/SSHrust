@@ -350,7 +350,7 @@ impl App {
             Section::Logging => self.logging_section(),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
-            Section::Plugins => self.plugins_section(),
+            Section::Plugins => self.plugins_settings_link(),
         };
         let header = column![
             text(t!("page-settings")).size(t.text.h1).color(c.text),

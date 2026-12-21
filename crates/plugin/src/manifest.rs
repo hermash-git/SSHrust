@@ -1,6 +1,6 @@
 //! Manifeste d'un plugin (`plugin.toml`) et ses règles.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sshrust_plugin_api::{API, Permission};
 
 /// Sections de la barre latérale par plugin, au plus.
@@ -61,12 +61,25 @@ impl Localized {
     }
 }
 
+/// Façon d’afficher une section : toute la page, ou une fenêtre surgissante au-dessus de
+/// l’écran en cours. Choix de l’auteur par défaut ; l’utilisateur peut le changer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SectionDisplay {
+    #[default]
+    Page,
+    Popup,
+}
+
 /// Section ajoutée à la barre latérale.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Section {
     pub id: String,
     pub title: Localized,
+    /// `display = "page"` (par défaut) ou `"popup"`.
+    #[serde(default)]
+    pub display: SectionDisplay,
 }
 
 /// Manifeste lu et vérifié.
@@ -250,6 +263,17 @@ title = { fr = "Bonjour", en = "Hello" }
         assert_eq!(m.sections[0].title.get("en"), "Hello");
         assert_eq!(m.sections[0].title.get("fr"), "Bonjour");
         assert_eq!(m.description.get("de"), "Plugin d'exemple");
+    }
+
+    #[test]
+    fn a_section_is_a_page_unless_it_asks_for_a_popup() {
+        let page = Manifest::parse(HELLO).unwrap();
+        assert_eq!(page.sections[0].display, SectionDisplay::Page);
+        let by = "title = { fr = \"Bonjour\" }\ndisplay = \"popup\"";
+        let popup = with("title = { fr = \"Bonjour\", en = \"Hello\" }", by).unwrap();
+        assert_eq!(popup.sections[0].display, SectionDisplay::Popup);
+        let window = by.replace("popup", "window");
+        assert!(with("title = { fr = \"Bonjour\", en = \"Hello\" }", &window).is_err());
     }
 
     #[test]

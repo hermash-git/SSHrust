@@ -16,7 +16,8 @@ use sshrust_plugin::api::{Event, HostInfo, Permission, UiEvent, View};
 use sshrust_plugin::package::{self, Repo, Verified};
 use sshrust_plugin::runtime::FUEL_PER_EVENT;
 use sshrust_plugin::{
-    Approvals, Found, Installed, Output, SharedHosts, Start, Status, Storage, Worker,
+    Approvals, Found, Installed, Output, SectionDisplay, SharedHosts, Start, Status, Storage,
+    Worker,
 };
 
 use crate::app::{App, Message, Page};
@@ -145,6 +146,10 @@ pub enum PluginMsg {
     Uninstall(usize),
     ConfirmUninstall,
     CancelUninstall,
+    /// Affichage choisi par l’utilisateur pour une section (entrée, section).
+    Display(usize, u8, SectionDisplay),
+    /// Ferme la fenêtre surgissante d’un plugin.
+    ClosePopup,
 }
 
 #[derive(Debug, Clone)]
@@ -540,8 +545,10 @@ impl App {
             }
             PluginMsg::Rescan => {
                 self.plugins.rescan();
+                // Les indices des sections ont pu changer.
+                self.plugin_popup = None;
                 if matches!(self.page, Page::Plugin(_)) {
-                    return self.show_page(Page::Settings);
+                    return self.show_page(Page::Plugins);
                 }
             }
             PluginMsg::Ask(index) => {
@@ -671,6 +678,10 @@ impl App {
                     self.uninstall_plugin(index);
                 }
             }
+            PluginMsg::Display(index, section, display) => {
+                self.set_section_display(index, section, display);
+            }
+            PluginMsg::ClosePopup => self.plugin_popup = None,
         }
         Task::none()
     }
@@ -818,6 +829,14 @@ impl App {
             Ok(()) => {
                 self.plugins.install =
                     InstallState::Info(t!("plugins-uninstalled", name = name.as_str()));
+                let prefix = format!("{id}/");
+                let before = self.settings.plugin_display.len();
+                self.settings
+                    .plugin_display
+                    .retain(|key, _| !key.starts_with(&prefix));
+                if self.settings.plugin_display.len() != before {
+                    self.save_settings();
+                }
             }
             Err(e) => {
                 self.plugins.install = InstallState::Idle;
@@ -848,22 +867,78 @@ impl App {
         self.plugins.refresh(index);
     }
 
-    /// La page d'un plugin arrêté n'a plus de sens : retour aux réglages.
+    /// La page (ou la fenêtre) d'un plugin arrêté n'a plus de sens : retour à la page
+    /// Plugins, fenêtre fermée.
     fn leave_stopped_plugin_page(&mut self) {
-        if let Page::Plugin(page) = self.page
-            && self
-                .plugins
+        let stopped = |app: &Self, page: PluginPage| {
+            app.plugins
                 .entries
                 .get(usize::from(page.entry))
                 .is_none_or(|e| e.run.is_none())
+        };
+        if let Some(popup) = self.plugin_popup
+            && stopped(self, popup)
         {
-            let _ = self.show_page(Page::Settings);
+            self.plugin_popup = None;
+        }
+        if let Page::Plugin(page) = self.page
+            && stopped(self, page)
+        {
+            let _ = self.show_page(Page::Plugins);
+        }
+    }
+
+    /// Affichage d’une section : choix de l’utilisateur, sinon celui du plugin.
+    pub(crate) fn section_display(&self, page: PluginPage) -> SectionDisplay {
+        let Some((entry, section)) = self.plugins.page(page) else {
+            return SectionDisplay::Page;
+        };
+        let key = format!("{}/{}", entry.found.manifest.id, section.id);
+        self.settings
+            .plugin_display
+            .get(&key)
+            .copied()
+            .unwrap_or(section.display)
+    }
+
+    /// Change l’affichage d’une section ; le choix du plugin n’est pas enregistré (le
+    /// fichier ne garde que ce qui diffère).
+    fn set_section_display(&mut self, index: usize, number: u8, display: SectionDisplay) {
+        let Some(entry) = self.plugins.entries.get(index) else {
+            return;
+        };
+        let Some(section) = entry.found.manifest.sections.get(usize::from(number)) else {
+            return;
+        };
+        let key = format!("{}/{}", entry.found.manifest.id, section.id);
+        if display == section.display {
+            self.settings.plugin_display.remove(&key);
+        } else {
+            self.settings.plugin_display.insert(key, display);
+        }
+        self.save_settings();
+        let page = u16::try_from(index).ok().map(|entry| PluginPage {
+            entry,
+            section: number,
+        });
+        // Une section affichée change de forme tout de suite.
+        if page.is_some() && self.plugin_popup == page && display == SectionDisplay::Page {
+            self.plugin_popup = None;
+            if let Some(page) = page {
+                let _ = self.show_page(Page::Plugin(page));
+            }
+        } else if let Some(page) = page.filter(|p| self.page == Page::Plugin(*p))
+            && display == SectionDisplay::Popup
+        {
+            let _ = self.show_page(Page::Plugin(page));
         }
     }
 
     fn plugin_event(&mut self, index: usize, generation: u64, event: PluginEvent) {
-        let current = match self.page {
-            Page::Plugin(page) if usize::from(page.entry) == index => Some(page),
+        let current = match (self.page, self.plugin_popup) {
+            (_, Some(page)) | (Page::Plugin(page), None) if usize::from(page.entry) == index => {
+                Some(page)
+            }
             _ => None,
         };
         let Some(run) = self
@@ -1121,8 +1196,79 @@ mod tests {
         // Désactivé : plus de section, retour aux réglages.
         let _ = app.update(Message::Plugin(PluginMsg::Enable(0, false)));
         assert!(app.plugins.sections().is_empty());
-        assert_eq!(app.current_page(), Page::Settings);
+        assert_eq!(app.current_page(), Page::Plugins);
         let _ = app.view();
+    }
+
+    #[test]
+    fn a_popup_section_opens_over_the_page_and_the_user_can_make_it_a_page() {
+        use iced::keyboard::{Key, Location, Modifiers, key::Named};
+        let root = temp_dir();
+        let dir = root.join("plugins/hello");
+        let mut settings = crate::settings::Settings::default();
+        let settings_file = root.join("settings.toml");
+        let mut app = App::with(None, settings.clone(), None);
+        app.settings_path = Some(settings_file.clone());
+        app.plugins = install(&root, "");
+        // Le plugin demande une fenêtre pour sa section.
+        let manifest = std::fs::read_to_string(dir.join(MANIFEST_FILE)).unwrap();
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            format!("{manifest}display = \"popup\"\n"),
+        )
+        .unwrap();
+        let _ = app.update(Message::Plugin(PluginMsg::Rescan));
+        let _ = app.update(Message::Plugin(PluginMsg::Ask(0)));
+        let _ = app.update(Message::Plugin(PluginMsg::Approve));
+        let section = app.plugins.sections()[0].0;
+
+        // Ouverte depuis la page Hôtes : la page reste, la fenêtre s'ouvre par-dessus.
+        let _ = app.update(Message::ShowPage(Page::Hosts));
+        let _ = app.update(Message::ShowPage(Page::Plugin(section)));
+        assert_eq!(app.current_page(), Page::Hosts);
+        assert_eq!(app.plugin_popup, Some(section));
+        assert_eq!(
+            app.plugins.entries[0].run.as_ref().unwrap().pending,
+            vec![Event::Open {
+                section: "main".into()
+            }]
+        );
+        let _ = app.view();
+        // Échap la ferme.
+        let escape = Key::Named(Named::Escape);
+        let _ = app.key(
+            &escape,
+            &escape,
+            Location::Standard,
+            Modifiers::empty(),
+            None,
+        );
+        assert_eq!(app.plugin_popup, None);
+
+        // L'utilisateur choisit « Page » : enregistré, et la section prend tout l'écran.
+        let _ = app.update(Message::ShowPage(Page::Plugin(section)));
+        let _ = app.update(Message::Plugin(PluginMsg::Display(
+            0,
+            0,
+            SectionDisplay::Page,
+        )));
+        assert_eq!(app.plugin_popup, None);
+        assert_eq!(app.current_page(), Page::Plugin(section));
+        settings.plugin_display = [("hello/main".into(), SectionDisplay::Page)].into();
+        assert_eq!(crate::settings::Settings::load(&settings_file), settings);
+        // Revenir au choix du plugin n'enregistre rien de plus.
+        let _ = app.update(Message::Plugin(PluginMsg::Display(
+            0,
+            0,
+            SectionDisplay::Popup,
+        )));
+        assert!(app.settings.plugin_display.is_empty());
+        assert_eq!(app.plugin_popup, Some(section));
+        let _ = app.view();
+
+        // Plugin arrêté : la fenêtre se ferme.
+        let _ = app.update(Message::Plugin(PluginMsg::Enable(0, false)));
+        assert_eq!(app.plugin_popup, None);
     }
 
     #[test]

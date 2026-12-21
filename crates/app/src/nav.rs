@@ -83,21 +83,29 @@ impl App {
         ]
         .spacing(t.spacing.x(0.5));
 
-        // Sections des plugins : sous leur propre séparateur, jamais mêlées aux pages de
-        // SSHRUST (un plugin ne doit pas pouvoir passer pour l'une d'elles).
-        let mut plugins = column![].spacing(t.spacing.x(0.5));
-        let sections = self.plugins.sections();
-        if !sections.is_empty() {
-            plugins = plugins.push(ui::section_label(t, &t!("nav-plugins")));
-            for (section, title) in sections {
-                plugins = plugins.push(ui::nav_item(
-                    t,
-                    title,
-                    None,
-                    page == Page::Plugin(section),
-                    Message::ShowPage(Page::Plugin(section)),
-                ));
-            }
+        // Groupe « Plugins » toujours visible : la page de gestion d'abord, puis les sections
+        // des plugins, sous leur propre séparateur, jamais mêlées aux pages de SSHRUST (un
+        // plugin ne doit pas pouvoir passer pour l'une d'elles).
+        let mut plugins = column![
+            ui::section_label(t, &t!("nav-plugins")),
+            ui::nav_item(
+                t,
+                t!("page-plugins"),
+                count(self.plugins.entries.len()),
+                page == Page::Plugins,
+                Message::ShowPage(Page::Plugins),
+            ),
+        ]
+        .spacing(t.spacing.x(0.5));
+        for (section, title) in self.plugins.sections() {
+            let open = page == Page::Plugin(section) || self.plugin_popup == Some(section);
+            plugins = plugins.push(ui::nav_item(
+                t,
+                title,
+                None,
+                open,
+                Message::ShowPage(Page::Plugin(section)),
+            ));
         }
 
         let content = column![
