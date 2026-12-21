@@ -15,9 +15,18 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+minisign-verify.workspace = true
+# Signataire minisign de TEST (option `test-signing`, jamais dans l’app publiée).
+ed25519-dalek = { version = "3", optional = true }
+blake2 = { version = "0.11", optional = true }
+
+[features]
+test-signing = ["dep:ed25519-dalek", "dep:blake2"]
 
 [dev-dependencies]
 wat.workspace = true
+# Les tests de ce crate utilisent le signataire de test.
+sshrust-plugin = { path = ".", features = ["test-signing"] }
 
 [lints]
 workspace = true

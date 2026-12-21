@@ -55,6 +55,8 @@ pub fn scan(dir: &Path) -> Vec<Result<Found, (String, FindError)>> {
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        // Dossiers de travail de l’installation (`.incoming-<id>`, `.old-<id>`).
+        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| e.path())
         .collect();
     dirs.sort();

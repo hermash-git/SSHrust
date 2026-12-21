@@ -85,6 +85,10 @@ pub struct Manifest {
     pub permissions: Vec<Permission>,
     #[serde(default, rename = "section")]
     pub sections: Vec<Section>,
+    /// Clé publique minisign de l’auteur (base64), obligatoire pour une installation depuis
+    /// GitHub : retenue à la première installation, elle doit signer toutes les mises à jour.
+    #[serde(default)]
+    pub public_key: Option<String>,
 }
 
 /// Manifeste refusé.
@@ -108,6 +112,8 @@ pub enum ManifestError {
     SectionId(String),
     #[error("the same permission is asked twice: {0}")]
     DuplicatePermission(&'static str),
+    #[error("invalid public key {0:?} (expected a minisign public key)")]
+    PublicKey(String),
 }
 
 /// Minuscules sans accents ni espaces superflus (comparaison des noms réservés).
@@ -136,7 +142,7 @@ fn is_reserved(text: &str) -> bool {
 }
 
 /// `a-z`, `0-9`, `-`, sans tiret au bord.
-fn is_slug(text: &str, min: usize, max: usize) -> bool {
+pub(crate) fn is_slug(text: &str, min: usize, max: usize) -> bool {
     (min..=max).contains(&text.len())
         && text
             .bytes()
@@ -187,6 +193,11 @@ impl Manifest {
             if self.permissions[..i].contains(permission) {
                 return Err(ManifestError::DuplicatePermission(permission.name()));
             }
+        }
+        if let Some(key) = &self.public_key
+            && minisign_verify::PublicKey::from_base64(key).is_err()
+        {
+            return Err(ManifestError::PublicKey(key.clone()));
         }
         if self.sections.len() > MAX_SECTIONS {
             return Err(ManifestError::TooManySections(self.sections.len()));

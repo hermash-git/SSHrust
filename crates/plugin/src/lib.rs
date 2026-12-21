@@ -7,16 +7,21 @@
 //! - [`storage`] : petites données propres à chaque plugin (permission `storage`).
 //! - [`discovery`] : plugins installés dans `<données>/sshrust/plugins/<id>/`.
 //! - [`worker`] : un fil par plugin, qui vérifie et exécute ses demandes.
+//! - [`package`] : plugins publiés dans les releases GitHub (signatures, installation,
+//!   version précédente).
 
 pub mod approvals;
 pub mod discovery;
 mod files;
 pub mod manifest;
+pub mod package;
 pub mod runtime;
 pub mod storage;
+#[cfg(feature = "test-signing")]
+pub mod test_sign;
 pub mod worker;
 
-pub use approvals::{Approval, Approvals, Status};
+pub use approvals::{Approval, Approvals, Installed, Status};
 pub use discovery::{FindError, Found, scan};
 pub use manifest::{Manifest, ManifestError};
 pub use runtime::{LoadError, Plugin, RunError};

@@ -5169,9 +5169,13 @@ dependencies = [
 name = "sshrust-plugin"
 version = "0.3.0"
 dependencies = [
+ "blake2",
+ "ed25519-dalek",
+ "minisign-verify",
  "serde",
  "serde_json",
  "sha2",
+ "sshrust-plugin",
  "sshrust-plugin-api",
  "thiserror 2.0.21",
  "toml 1.2.3+spec-1.1.0",

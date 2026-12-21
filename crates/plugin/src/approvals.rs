@@ -40,10 +40,22 @@ pub enum Status {
     Ready(Vec<Permission>),
 }
 
+/// Origine d’un plugin installé depuis GitHub (absent = copié à la main).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Installed {
+    /// Dépôt `auteur/nom`.
+    pub repo: String,
+    /// Clé publique minisign retenue à la première installation : toute mise à jour doit être
+    /// signée par elle.
+    pub key: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct File {
     #[serde(default)]
     plugin: BTreeMap<String, Approval>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    installed: BTreeMap<String, Installed>,
 }
 
 /// Fichier des accords.
@@ -51,24 +63,22 @@ struct File {
 pub struct Approvals {
     path: PathBuf,
     entries: BTreeMap<String, Approval>,
+    installed: BTreeMap<String, Installed>,
 }
 
 impl Approvals {
     /// Lit le fichier ; absent = aucun accord. Un fichier illisible n'accorde RIEN (et n'est
     /// pas écrasé tant qu'aucun accord n'est donné).
     pub fn load(path: &Path) -> Result<Self, String> {
-        let entries = match std::fs::read_to_string(path) {
-            Ok(text) => {
-                toml::from_str::<File>(&text)
-                    .map_err(|e| e.to_string())?
-                    .plugin
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        let file = match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str::<File>(&text).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => File::default(),
             Err(e) => return Err(e.to_string()),
         };
         Ok(Self {
             path: path.to_owned(),
-            entries,
+            entries: file.plugin,
+            installed: file.installed,
         })
     }
 
@@ -155,9 +165,29 @@ impl Approvals {
         Ok(())
     }
 
+    /// Origine d’un plugin installé depuis GitHub.
+    pub fn installed(&self, id: &str) -> Option<&Installed> {
+        self.installed.get(id)
+    }
+
+    /// Retient l’origine et la clé d’un plugin installé depuis GitHub.
+    pub fn set_installed(&mut self, id: &str, installed: Installed) -> std::io::Result<()> {
+        self.installed.insert(id.to_owned(), installed);
+        self.save()
+    }
+
+    /// Plugin désinstallé : accord et origine oubliés (une réinstallation retiendra une
+    /// nouvelle clé).
+    pub fn uninstalled(&mut self, id: &str) -> std::io::Result<()> {
+        self.entries.remove(id);
+        self.installed.remove(id);
+        self.save()
+    }
+
     fn save(&self) -> std::io::Result<()> {
         let file = File {
             plugin: self.entries.clone(),
+            installed: self.installed.clone(),
         };
         let text = toml::to_string(&file).map_err(std::io::Error::other)?;
         crate::files::write_private(&self.path, text.as_bytes())
