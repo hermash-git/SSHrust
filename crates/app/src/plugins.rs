@@ -13,10 +13,14 @@ use iced::futures::{SinkExt, Stream};
 use iced::{Subscription, Task};
 use sshrust_core::{Host, Protocol};
 use sshrust_plugin::api::{Event, HostInfo, Permission, UiEvent, View};
+use sshrust_plugin::package::{self, Repo, Verified};
 use sshrust_plugin::runtime::FUEL_PER_EVENT;
-use sshrust_plugin::{Approvals, Found, Output, SharedHosts, Start, Status, Storage, Worker};
+use sshrust_plugin::{
+    Approvals, Found, Installed, Output, SharedHosts, Start, Status, Storage, Worker,
+};
 
 use crate::app::{App, Message, Page};
+use crate::plugin_install::{self, Fetched};
 use crate::t;
 
 /// Refus gardés par plugin (les plus récents).
@@ -35,6 +39,8 @@ pub struct PluginPage {
 pub struct Entry {
     pub found: Found,
     pub status: Status,
+    /// Version gardée dans `previous/` (lue au moment de la recherche).
+    pub previous: Option<String>,
     /// Fil lancé (accordé et activé).
     pub run: Option<Run>,
 }
@@ -63,6 +69,35 @@ pub struct Ask {
     pub granted: BTreeSet<Permission>,
 }
 
+/// Plugin téléchargé et vérifié, montré avant l’installation (rien n’est encore écrit).
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub verified: Verified,
+    pub granted: BTreeSet<Permission>,
+    /// Mise à jour : version installée.
+    pub update_of: Option<String>,
+}
+
+/// Installation depuis GitHub (Réglages › Plugins).
+#[derive(Debug, Clone, Default)]
+pub enum InstallState {
+    #[default]
+    Idle,
+    /// Recherche dans ce dépôt.
+    Fetching(String),
+    /// Information (déjà à jour, installé).
+    Info(String),
+    Failed(String),
+    Ready(Box<Pending>),
+}
+
+/// Plugin installé dont on cherche une mise à jour (nom, version installée).
+#[derive(Debug, Clone)]
+pub struct UpdateOf {
+    pub name: String,
+    pub version: String,
+}
+
 pub struct PluginsState {
     pub dir: PathBuf,
     pub data_dir: PathBuf,
@@ -72,6 +107,11 @@ pub struct PluginsState {
     /// Dossiers refusés : nom du dossier et raison traduite.
     pub rejected: Vec<(String, String)>,
     pub ask: Option<Ask>,
+    /// Champ « auteur/dépôt ».
+    pub repo_input: String,
+    pub install: InstallState,
+    /// Désinstallation à confirmer (indice de l’entrée).
+    pub confirm_uninstall: Option<usize>,
     /// Hôtes vus par les plugins (sans secret), mis à jour à chaque enregistrement.
     pub hosts: SharedHosts,
     next_generation: u64,
@@ -92,6 +132,19 @@ pub enum PluginMsg {
     Grant(usize, Permission, bool),
     Forget(usize),
     Restart(usize),
+    RepoInput(String),
+    /// Installer depuis le dépôt du champ.
+    Install,
+    /// Rechercher une mise à jour d’un plugin installé depuis GitHub.
+    CheckUpdate(usize),
+    Fetched(Option<UpdateOf>, Result<Fetched, String>),
+    PendingPermission(Permission, bool),
+    ConfirmInstall,
+    CancelInstall,
+    Rollback(usize),
+    Uninstall(usize),
+    ConfirmUninstall,
+    CancelUninstall,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +194,9 @@ impl PluginsState {
             entries: Vec::new(),
             rejected: Vec::new(),
             ask: None,
+            repo_input: String::new(),
+            install: InstallState::Idle,
+            confirm_uninstall: None,
             hosts: Arc::new(Mutex::new(Vec::new())),
             next_generation: 0,
         };
@@ -151,6 +207,7 @@ impl PluginsState {
     /// Relit les accords et les dossiers ; tous les fils sont arrêtés puis relancés.
     pub fn rescan(&mut self) {
         self.ask = None;
+        self.confirm_uninstall = None;
         self.entries.clear();
         self.rejected.clear();
         if self.dir.as_os_str().is_empty() {
@@ -161,6 +218,7 @@ impl PluginsState {
         for found in sshrust_plugin::scan(&self.dir) {
             match found {
                 Ok(found) => self.entries.push(Entry {
+                    previous: package::previous_version(&found.dir),
                     found,
                     status: Status::New,
                     run: None,
@@ -173,6 +231,39 @@ impl PluginsState {
         for index in 0..self.entries.len() {
             self.refresh(index);
         }
+    }
+
+    /// Origine d’un plugin installé depuis GitHub (aucune = copié à la main).
+    pub fn installed(&self, index: usize) -> Option<&Installed> {
+        let entry = self.entries.get(index)?;
+        self.approvals
+            .as_ref()
+            .ok()?
+            .installed(&entry.found.manifest.id)
+    }
+
+    /// Permissions proposées pour un paquet : toutes pour un nouveau plugin ; pour une mise à
+    /// jour, celles déjà accordées plus les nouvelles demandes (une permission que
+    /// l’utilisateur avait retirée reste retirée).
+    pub fn proposed_permissions(&self, verified: &Verified) -> BTreeSet<Permission> {
+        let before = self
+            .entries
+            .iter()
+            .find(|e| e.found.manifest.id == verified.manifest.id)
+            .and_then(|e| match &e.status {
+                Status::Ready(granted) => Some((granted.clone(), &e.found.manifest.permissions)),
+                _ => None,
+            });
+        verified
+            .manifest
+            .permissions
+            .iter()
+            .copied()
+            .filter(|p| match &before {
+                Some((granted, asked)) => granted.contains(p) || !asked.contains(p),
+                None => true,
+            })
+            .collect()
     }
 
     /// Recalcule l'état d'une entrée et lance ou arrête son fil.
@@ -434,6 +525,17 @@ impl App {
                 {
                     run.inputs.insert(id.clone(), value.clone());
                 }
+                // Entrée : le champ montre de nouveau la valeur donnée par le plugin (qui peut
+                // ainsi le vider après l’avoir lu).
+                if let UiEvent::Submit { id } = &event
+                    && let Some(run) = self
+                        .plugins
+                        .entries
+                        .get_mut(index)
+                        .and_then(|e| e.run.as_mut())
+                {
+                    run.inputs.remove(id);
+                }
                 self.plugins.send(index, Event::Ui(event));
             }
             PluginMsg::Rescan => {
@@ -495,8 +597,235 @@ impl App {
                 self.leave_stopped_plugin_page();
             }
             PluginMsg::Restart(index) => self.plugins.restart(index),
+            PluginMsg::RepoInput(text) => self.plugins.repo_input = text,
+            PluginMsg::Install => match Repo::parse(&self.plugins.repo_input) {
+                Ok(repo) => return self.fetch_plugin(repo, None, None),
+                Err(e) => {
+                    self.plugins.install = InstallState::Failed(crate::errors::plugin_package(&e));
+                }
+            },
+            PluginMsg::CheckUpdate(index) => {
+                let (Some(entry), Some(installed)) = (
+                    self.plugins.entries.get(index),
+                    self.plugins.installed(index),
+                ) else {
+                    return Task::none();
+                };
+                match Repo::parse(&installed.repo) {
+                    Ok(repo) => {
+                        let key = installed.key.clone();
+                        let of = UpdateOf {
+                            name: entry.found.manifest.name.clone(),
+                            version: entry.found.manifest.version.clone(),
+                        };
+                        return self.fetch_plugin(repo, Some(key), Some(of));
+                    }
+                    Err(e) => {
+                        self.plugins.install =
+                            InstallState::Failed(crate::errors::plugin_package(&e));
+                    }
+                }
+            }
+            PluginMsg::Fetched(of, result) => {
+                self.plugins.install = match result {
+                    Ok(Fetched::New(verified)) => {
+                        let granted = self.plugins.proposed_permissions(&verified);
+                        InstallState::Ready(Box::new(Pending {
+                            verified: *verified,
+                            granted,
+                            update_of: of.map(|of| of.version),
+                        }))
+                    }
+                    Ok(Fetched::UpToDate) => match of {
+                        Some(of) => InstallState::Info(t!(
+                            "plugins-up-to-date",
+                            name = of.name,
+                            version = of.version
+                        )),
+                        None => InstallState::Idle,
+                    },
+                    Err(e) => InstallState::Failed(t!("plugins-install-failed", error = e)),
+                };
+            }
+            PluginMsg::PendingPermission(permission, on) => {
+                if let InstallState::Ready(pending) = &mut self.plugins.install {
+                    if on {
+                        pending.granted.insert(permission);
+                    } else {
+                        pending.granted.remove(&permission);
+                    }
+                }
+            }
+            PluginMsg::CancelInstall => self.plugins.install = InstallState::Idle,
+            PluginMsg::ConfirmInstall => {
+                if let InstallState::Ready(pending) = std::mem::take(&mut self.plugins.install) {
+                    self.install_plugin(*pending);
+                    self.leave_stopped_plugin_page();
+                }
+            }
+            PluginMsg::Rollback(index) => self.rollback_plugin(index),
+            PluginMsg::Uninstall(index) => self.plugins.confirm_uninstall = Some(index),
+            PluginMsg::CancelUninstall => self.plugins.confirm_uninstall = None,
+            PluginMsg::ConfirmUninstall => {
+                if let Some(index) = self.plugins.confirm_uninstall.take() {
+                    self.uninstall_plugin(index);
+                }
+            }
         }
         Task::none()
+    }
+
+    /// Cherche la dernière release d’un dépôt, hors du fil de l’interface.
+    fn fetch_plugin(
+        &mut self,
+        repo: Repo,
+        pinned_key: Option<String>,
+        of: Option<UpdateOf>,
+    ) -> Task<Message> {
+        self.plugins.install = InstallState::Fetching(repo.to_string());
+        let version = of.as_ref().map(|of| of.version.clone());
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    plugin_install::fetch(&repo, pinned_key.as_deref(), version.as_deref())
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            move |result| Message::Plugin(PluginMsg::Fetched(of, result)),
+        )
+    }
+
+    /// Installe un paquet vérifié que l’utilisateur a accepté, puis l’accorde avec les
+    /// permissions choisies.
+    pub(crate) fn install_plugin(&mut self, pending: Pending) {
+        let verified = &pending.verified;
+        let id = verified.manifest.id.clone();
+        let repo = verified.repo.to_string();
+        // Même id déjà présent (ou dossier refusé du même nom) : seulement une mise à jour
+        // depuis le MÊME dépôt.
+        let existing = self
+            .plugins
+            .entries
+            .iter()
+            .position(|e| e.found.manifest.id == id);
+        let same_source = existing
+            .and_then(|i| self.plugins.installed(i))
+            .is_some_and(|installed| installed.repo.eq_ignore_ascii_case(&repo));
+        let occupied = existing.is_some() || self.plugins.dir.join(&id).exists();
+        if occupied && !same_source {
+            self.plugins.install = InstallState::Failed(t!("plugins-install-conflict", id = id));
+            return;
+        }
+        let result = (|| -> Result<(), String> {
+            let approvals = self.plugins.approvals.as_mut().map_err(|e| e.clone())?;
+            package::install(&self.plugins.dir, verified).map_err(|e| e.to_string())?;
+            approvals
+                .set_installed(
+                    &id,
+                    Installed {
+                        repo: repo.clone(),
+                        key: verified.key.clone(),
+                    },
+                )
+                .map_err(|e| e.to_string())
+        })();
+        if let Err(e) = result {
+            self.plugins.install = InstallState::Failed(t!("plugins-action-failed", error = e));
+            return;
+        }
+        self.plugins.rescan();
+        let granted: Vec<Permission> = pending.granted.iter().copied().collect();
+        if let Some(index) = self
+            .plugins
+            .entries
+            .iter()
+            .position(|e| e.found.manifest.id == id && e.found.sha256 == verified.sha256)
+        {
+            self.change_approval(index, |approvals, found| approvals.approve(found, &granted));
+        }
+        self.plugins.install = InstallState::Info(t!(
+            "plugins-install-done",
+            name = verified.manifest.name.as_str(),
+            version = verified.manifest.version.as_str()
+        ));
+    }
+
+    /// Revient à la version précédente, réaccordée avec les permissions qu’avait la version
+    /// quittée (seulement celles que la version remise demande).
+    fn rollback_plugin(&mut self, index: usize) {
+        let Some(entry) = self.plugins.entries.get(index) else {
+            return;
+        };
+        let id = entry.found.manifest.id.clone();
+        let granted = match &entry.status {
+            Status::Ready(granted) => Some(granted.clone()),
+            _ => None,
+        };
+        if let Err(e) = package::rollback(&self.plugins.dir, &id) {
+            self.error(t!("plugins-action-failed", error = e.to_string()));
+            return;
+        }
+        self.plugins.rescan();
+        if let (Some(granted), Some(index)) = (
+            granted,
+            self.plugins
+                .entries
+                .iter()
+                .position(|e| e.found.manifest.id == id),
+        ) {
+            self.change_approval(index, |approvals, found| approvals.approve(found, &granted));
+        }
+        // Le message d’une installation précédente ne doit pas rester affiché.
+        if let Some(entry) = self
+            .plugins
+            .entries
+            .iter()
+            .find(|e| e.found.manifest.id == id)
+        {
+            self.plugins.install = InstallState::Info(t!(
+                "plugins-rolled-back",
+                name = entry.found.manifest.name.as_str(),
+                version = entry.found.manifest.version.as_str()
+            ));
+        }
+        self.leave_stopped_plugin_page();
+    }
+
+    /// Désinstalle : dossier du plugin, ses données, son accord et sa clé retenue.
+    fn uninstall_plugin(&mut self, index: usize) {
+        let Some(entry) = self.plugins.entries.get(index) else {
+            return;
+        };
+        let id = entry.found.manifest.id.clone();
+        let name = entry.found.manifest.name.clone();
+        let result = (|| -> Result<(), String> {
+            package::uninstall(&self.plugins.dir, &id).map_err(|e| e.to_string())?;
+            if !self.plugins.data_dir.as_os_str().is_empty() {
+                match std::fs::remove_dir_all(self.plugins.data_dir.join(&id)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(e.to_string());
+                    }
+                    _ => {}
+                }
+            }
+            if let Ok(approvals) = &mut self.plugins.approvals {
+                approvals.uninstalled(&id).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.plugins.install =
+                    InstallState::Info(t!("plugins-uninstalled", name = name.as_str()));
+            }
+            Err(e) => {
+                self.plugins.install = InstallState::Idle;
+                self.error(t!("plugins-action-failed", error = e));
+            }
+        }
+        self.plugins.rescan();
+        self.leave_stopped_plugin_page();
     }
 
     /// Modifie l'accord d'un plugin, enregistre, puis relance ou arrête son fil.
@@ -828,5 +1157,244 @@ mod tests {
         assert!(!json.contains("id_ed25519") && !json.contains("SHA256"));
         assert_eq!(info.folder.as_deref(), Some("Prod/Paris"));
         assert_eq!(info.protocol, "ssh");
+    }
+
+    /// Faux GitHub local : sert les chemins de `files` (une requête par connexion). Le
+    /// contenu peut changer pendant le test (nouvelle release).
+    /// Fichiers servis par le faux GitHub, modifiables pendant le test.
+    type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+
+    fn fake_github() -> (String, Files) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/", listener.local_addr().unwrap());
+        let files: Files = Arc::default();
+        let served = files.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let files = served.clone();
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    let path = line
+                        .split_whitespace()
+                        .nth(1)
+                        .unwrap_or("/")
+                        .trim_start_matches('/')
+                        .to_owned();
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+                    let body = files.lock().unwrap().get(&path).cloned();
+                    let (status, body) = match body {
+                        Some(body) => ("200 OK", body),
+                        None => ("404 Not Found", Vec::new()),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(&body);
+                });
+            }
+        });
+        (base, files)
+    }
+
+    /// Publie une release de « hello » signée par `key`, comme le ferait son workflow.
+    fn publish(
+        files: &Mutex<HashMap<String, Vec<u8>>>,
+        base: &str,
+        version: &str,
+        key: &sshrust_plugin::test_sign::TestKey,
+        wasm: &[u8],
+    ) {
+        let manifest = format!(
+            "id = \"hello\"\nname = \"Hello\"\nversion = \"{version}\"\napi = \"0.1\"\n\
+             permissions = [\"hosts.read\", \"storage\"]\npublic_key = \"{}\"\n\n\
+             [[section]]\nid = \"main\"\ntitle = {{ fr = \"Bonjour\" }}\n",
+            key.public()
+        );
+        let toml = format!("hello-{version}.toml");
+        let module = format!("hello-{version}.wasm");
+        let mut files = files.lock().unwrap();
+        let mut assets = Vec::new();
+        for (name, bytes) in [
+            (toml.clone(), manifest.clone().into_bytes()),
+            (
+                format!("{toml}.minisig"),
+                key.sign(manifest.as_bytes(), &toml).into_bytes(),
+            ),
+            (module.clone(), wasm.to_vec()),
+            (
+                format!("{module}.minisig"),
+                key.sign(wasm, &module).into_bytes(),
+            ),
+        ] {
+            assets.push(format!(
+                "{{\"name\":\"{name}\",\"browser_download_url\":\"{base}dl/{name}\",\"size\":{}}}",
+                bytes.len()
+            ));
+            files.insert(format!("dl/{name}"), bytes);
+        }
+        files.insert(
+            "repos/me/hello/releases/latest".into(),
+            format!(
+                "{{\"tag_name\":\"v{version}\",\"html_url\":\"\",\"assets\":[{}]}}",
+                assets.join(",")
+            )
+            .into_bytes(),
+        );
+    }
+
+    fn fetched(base: &str, key: Option<&str>, installed: Option<&str>) -> Result<Fetched, String> {
+        let repo = Repo::parse("me/hello").unwrap();
+        crate::plugin_install::fetch_from(base, true, &repo, key, installed)
+    }
+
+    #[test]
+    fn a_plugin_from_github_is_installed_updated_rolled_back_and_uninstalled() {
+        use sshrust_plugin::test_sign::TestKey;
+        let root = temp_dir();
+        let plugins_dir = root.join("plugins");
+        let mut app = App::with(None, crate::settings::Settings::default(), None);
+        app.plugins =
+            PluginsState::load(&plugins_dir, &root.join("data"), &root.join("plugins.toml"));
+        let (base, files) = fake_github();
+        let key = TestKey::new(3);
+        let msg = |m: PluginMsg| Message::Plugin(m);
+
+        // Aucune release : message clair.
+        assert!(fetched(&base, None, None).is_err());
+
+        publish(&files, &base, "1.0.0", &key, b"\0asm-v1");
+        let first = fetched(&base, None, None).unwrap();
+        let _ = app.update(msg(PluginMsg::Fetched(None, Ok(first))));
+        assert!(matches!(app.plugins.install, InstallState::Ready(_)));
+        let _ = app.view();
+        // Rien d'écrit avant l'accord.
+        assert!(!plugins_dir.join("hello").exists());
+        let _ = app.update(msg(PluginMsg::PendingPermission(
+            Permission::HostsRead,
+            false,
+        )));
+        let _ = app.update(msg(PluginMsg::ConfirmInstall));
+        assert_eq!(app.plugins.entries.len(), 1);
+        assert_eq!(
+            app.plugins.entries[0].status,
+            Status::Ready(vec![Permission::Storage])
+        );
+        let installed = app.plugins.installed(0).unwrap().clone();
+        assert_eq!(installed.repo, "me/hello");
+        assert_eq!(installed.key, key.public());
+        assert_eq!(app.plugins.sections().len(), 1);
+
+        // Mise à jour signée par la même clé : la permission refusée reste refusée.
+        publish(&files, &base, "1.1.0", &key, b"\0asm-v2");
+        let update = fetched(&base, Some(&installed.key), Some("1.0.0")).unwrap();
+        let of = UpdateOf {
+            name: "Hello".into(),
+            version: "1.0.0".into(),
+        };
+        let _ = app.update(msg(PluginMsg::Fetched(Some(of), Ok(update))));
+        let InstallState::Ready(pending) = &app.plugins.install else {
+            panic!("no pending update");
+        };
+        assert_eq!(
+            pending.granted.iter().copied().collect::<Vec<_>>(),
+            vec![Permission::Storage]
+        );
+        let _ = app.view();
+        let _ = app.update(msg(PluginMsg::ConfirmInstall));
+        let entry = &app.plugins.entries[0];
+        assert_eq!(entry.found.manifest.version, "1.1.0");
+        assert_eq!(entry.previous.as_deref(), Some("1.0.0"));
+        assert_eq!(entry.status, Status::Ready(vec![Permission::Storage]));
+
+        // Rien de plus récent : « à jour ».
+        assert!(matches!(
+            fetched(&base, Some(&installed.key), Some("1.1.0")),
+            Ok(Fetched::UpToDate)
+        ));
+        // Version suivante signée par une autre clé : refusée.
+        publish(&files, &base, "1.2.0", &TestKey::new(4), b"\0asm-v3");
+        let refused = fetched(&base, Some(&installed.key), Some("1.1.0"));
+        assert!(refused.is_err(), "{refused:?}");
+
+        // Retour à la version précédente, accordée comme avant.
+        let _ = app.update(msg(PluginMsg::Rollback(0)));
+        let entry = &app.plugins.entries[0];
+        assert_eq!(entry.found.manifest.version, "1.0.0");
+        assert_eq!(entry.previous.as_deref(), Some("1.1.0"));
+        assert_eq!(entry.status, Status::Ready(vec![Permission::Storage]));
+        assert!(matches!(&app.plugins.install, InstallState::Info(m) if m.contains("1.0.0")));
+
+        // Désinstallation confirmée : dossier, données, accord et clé oubliés.
+        std::fs::create_dir_all(root.join("data/hello")).unwrap();
+        let _ = app.update(msg(PluginMsg::Uninstall(0)));
+        let _ = app.view();
+        let _ = app.update(msg(PluginMsg::ConfirmUninstall));
+        assert!(app.plugins.entries.is_empty());
+        assert!(matches!(&app.plugins.install, InstallState::Info(m) if m.contains("désinstallé")));
+        assert!(!plugins_dir.join("hello").exists());
+        assert!(!root.join("data/hello").exists());
+        let approvals = Approvals::load(&root.join("plugins.toml")).unwrap();
+        assert!(approvals.get("hello").is_none() && approvals.installed("hello").is_none());
+
+        // Même id déjà copié à la main : installation depuis GitHub refusée.
+        install(&root, "\"storage\"");
+        app.plugins.rescan();
+        publish(&files, &base, "2.0.0", &key, b"\0asm-v4");
+        let again = fetched(&base, None, None).unwrap();
+        let _ = app.update(msg(PluginMsg::Fetched(None, Ok(again))));
+        let _ = app.update(msg(PluginMsg::ConfirmInstall));
+        assert!(matches!(app.plugins.install, InstallState::Failed(_)));
+        assert_eq!(app.plugins.entries[0].found.manifest.version, "0.1.0");
+    }
+
+    #[test]
+    fn enter_in_a_plugin_field_shows_the_plugin_value_again() {
+        let root = temp_dir();
+        let mut app = App::with(None, crate::settings::Settings::default(), None);
+        app.plugins = install(&root, "\"storage\"");
+        let found = app.plugins.entries[0].found.clone();
+        app.plugins
+            .approvals
+            .as_mut()
+            .unwrap()
+            .approve(&found, &[])
+            .unwrap();
+        app.plugins.refresh(0);
+        let field = |value: &str| View::Input {
+            id: "note".into(),
+            value: value.into(),
+            placeholder: String::new(),
+        };
+        let run = app.plugins.entries[0].run.as_mut().unwrap();
+        run.view = Some(field(""));
+        let _ = app.update(Message::Plugin(PluginMsg::Ui(
+            0,
+            UiEvent::Input {
+                id: "note".into(),
+                value: "check backups".into(),
+            },
+        )));
+        let run = app.plugins.entries[0].run.as_ref().unwrap();
+        assert_eq!(
+            run.inputs.get("note").map(String::as_str),
+            Some("check backups")
+        );
+        let _ = app.update(Message::Plugin(PluginMsg::Ui(
+            0,
+            UiEvent::Submit { id: "note".into() },
+        )));
+        let run = app.plugins.entries[0].run.as_ref().unwrap();
+        assert!(!run.inputs.contains_key("note"));
     }
 }

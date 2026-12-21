@@ -9,10 +9,11 @@ use sshrust_plugin::Status;
 use sshrust_plugin::api::{ButtonStyle, Permission, TextStyle, Tone, UiEvent, View};
 
 use crate::app::{App, Message};
-use crate::plugins::{PluginMsg, PluginPage, Run};
+use crate::plugins::{InstallState, Pending, PluginMsg, PluginPage, Run};
 use crate::settings_view::Section;
 use crate::theme::Theme;
 use crate::{fonts, t, ui};
+use sshrust_plugin::package::key_id;
 
 /// Texte d'une permission pour l'utilisateur.
 pub fn permission_label(permission: Permission) -> String {
@@ -161,6 +162,7 @@ impl App {
         ]
         .spacing(t.spacing.x(2.0));
 
+        list = list.push(self.plugin_install_block());
         if let Err(e) = &plugins.approvals
             && !e.is_empty()
         {
@@ -217,6 +219,17 @@ impl App {
                     t!("plugins-author", author = manifest.author.as_str()),
                 ));
             }
+            card = card.push(ui::caption(
+                t,
+                match plugins.installed(index) {
+                    Some(installed) => t!(
+                        "plugins-source-github",
+                        repo = installed.repo.as_str(),
+                        key = key_id(&installed.key).unwrap_or_default()
+                    ),
+                    None => t!("plugins-source-manual"),
+                },
+            ));
 
             let asking = plugins.ask.as_ref().filter(|a| a.entry == index);
             match (&entry.status, asking) {
@@ -330,6 +343,7 @@ impl App {
                     ));
                 }
             }
+            card = card.push(self.plugin_actions(index));
             list = list.push(
                 container(card)
                     .width(Length::Fill)
@@ -349,6 +363,231 @@ impl App {
             ));
         }
         list.into()
+    }
+}
+
+impl App {
+    /// Champ « auteur/dépôt », recherche en cours, résultat ou paquet à accepter.
+    fn plugin_install_block(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let plugins = &self.plugins;
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let busy = matches!(plugins.install, InstallState::Fetching(_));
+        let can_install = !busy && !plugins.repo_input.trim().is_empty();
+        let mut block = column![
+            text(t!("plugins-install-title"))
+                .size(t.text.base)
+                .font(ui::SEMIBOLD)
+                .color(c.text),
+            row![
+                ui::styled_input(
+                    t,
+                    text_input(&t!("plugins-install-placeholder"), &plugins.repo_input)
+                        .on_input(move |s| msg(PluginMsg::RepoInput(s)))
+                        .on_submit_maybe(can_install.then(|| msg(PluginMsg::Install))),
+                    false,
+                )
+                .width(Length::Fill),
+                ui::primary_button(
+                    t,
+                    t!("plugins-install-button"),
+                    can_install.then(|| msg(PluginMsg::Install))
+                ),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+        ]
+        .spacing(t.spacing.x(1.0));
+        match &plugins.install {
+            InstallState::Idle => {}
+            InstallState::Fetching(repo) => {
+                block = block.push(ui::caption(
+                    t,
+                    t!("plugins-install-fetching", repo = repo.as_str()),
+                ));
+            }
+            InstallState::Info(message) => {
+                block = block.push(text(message.clone()).size(t.text.md).color(c.success));
+            }
+            InstallState::Failed(message) => {
+                block = block.push(ui::danger_box(t, message.as_str()))
+            }
+            InstallState::Ready(pending) => block = block.push(self.pending_card(pending)),
+        }
+        block.into()
+    }
+
+    /// Paquet téléchargé et vérifié : ce qu'il est, d'où il vient, sa clé, ses permissions.
+    fn pending_card<'a>(&'a self, pending: &'a Pending) -> Element<'a, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let lang = crate::i18n::current().code();
+        let verified = &pending.verified;
+        let manifest = &verified.manifest;
+        let key = key_id(&verified.key).unwrap_or_default();
+        let mut card = column![
+            row![
+                text(manifest.name.clone())
+                    .size(t.text.lg)
+                    .font(ui::SEMIBOLD)
+                    .color(c.text),
+                text(format!("{} · {}", manifest.version, manifest.id))
+                    .size(t.text.sm)
+                    .color(c.text_subtle),
+                ui::pill(
+                    t,
+                    text(t!("plugin-unofficial"))
+                        .size(t.text.xs)
+                        .color(c.warning),
+                    c.warning_tint,
+                ),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .align_y(Alignment::Center),
+            ui::caption(
+                t,
+                t!(
+                    "plugins-install-from",
+                    repo = verified.repo.to_string(),
+                    version = manifest.version.as_str()
+                )
+            ),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let description = manifest.description.get(lang);
+        if !description.is_empty() {
+            card = card.push(
+                text(description.to_owned())
+                    .size(t.text.md)
+                    .color(c.text_muted),
+            );
+        }
+        if !manifest.author.is_empty() {
+            card = card.push(ui::caption(
+                t,
+                t!("plugins-author", author = manifest.author.as_str()),
+            ));
+        }
+        card = card.push(match &pending.update_of {
+            Some(old) => ui::caption(
+                t,
+                t!(
+                    "plugins-update-key",
+                    key = key.as_str(),
+                    version = old.as_str()
+                ),
+            ),
+            None => text(t!("plugins-install-key", key = key.as_str()))
+                .size(t.text.md)
+                .color(c.warning)
+                .into(),
+        });
+        let mut perms = column![].spacing(t.spacing.x(1.0));
+        if manifest.permissions.is_empty() {
+            perms = perms.push(ui::caption(t, t!("plugins-no-permission")));
+        }
+        for &permission in &manifest.permissions {
+            let on = pending.granted.contains(&permission);
+            perms = perms.push(
+                row![
+                    ui::switch(t, on, move |on| msg(PluginMsg::PendingPermission(
+                        permission, on
+                    ))),
+                    text(permission_label(permission))
+                        .size(t.text.base)
+                        .color(c.text),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            );
+        }
+        let confirm = match &pending.update_of {
+            Some(_) => t!(
+                "plugins-update-confirm",
+                version = manifest.version.as_str()
+            ),
+            None => t!("plugins-install-confirm"),
+        };
+        card = card.push(
+            column![
+                ui::danger_box(t, t!("plugins-ask-warning")),
+                text(t!("plugins-ask-permissions"))
+                    .size(t.text.sm)
+                    .color(c.text_muted),
+                perms,
+                row![
+                    ui::primary_button(t, confirm, Some(msg(PluginMsg::ConfirmInstall))),
+                    ui::ghost_button(t, t!("plugins-cancel"), Some(msg(PluginMsg::CancelInstall))),
+                ]
+                .spacing(t.spacing.x(1.0)),
+            ]
+            .spacing(t.spacing.x(1.25)),
+        );
+        container(card)
+            .width(Length::Fill)
+            .padding(t.spacing.x(2.0))
+            .style(move |_| ui::card(t))
+            .into()
+    }
+
+    /// Mise à jour, retour à la version précédente, désinstallation (avec confirmation).
+    fn plugin_actions(&self, index: usize) -> Element<'_, Message> {
+        let t = &self.theme;
+        let plugins = &self.plugins;
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let Some(entry) = plugins.entries.get(index) else {
+            return column![].into();
+        };
+        if plugins.confirm_uninstall == Some(index) {
+            return column![
+                ui::danger_box(
+                    t,
+                    t!(
+                        "plugins-uninstall-confirm",
+                        name = entry.found.manifest.name.as_str()
+                    )
+                ),
+                row![
+                    ui::danger_button(
+                        t,
+                        t!("plugins-uninstall-yes"),
+                        Some(msg(PluginMsg::ConfirmUninstall))
+                    ),
+                    ui::ghost_button(
+                        t,
+                        t!("plugins-cancel"),
+                        Some(msg(PluginMsg::CancelUninstall))
+                    ),
+                ]
+                .spacing(t.spacing.x(1.0)),
+            ]
+            .spacing(t.spacing.x(1.0))
+            .into();
+        }
+        let busy = matches!(plugins.install, InstallState::Fetching(_));
+        let mut actions = row![].spacing(t.spacing.x(1.0)).align_y(Alignment::Center);
+        if plugins.installed(index).is_some() {
+            actions = actions.push(ui::secondary_button(
+                t,
+                t!("plugins-check-update"),
+                (!busy).then(|| msg(PluginMsg::CheckUpdate(index))),
+            ));
+        }
+        if let Some(previous) = &entry.previous {
+            actions = actions.push(ui::secondary_button(
+                t,
+                t!("plugins-rollback", version = previous.as_str()),
+                Some(msg(PluginMsg::Rollback(index))),
+            ));
+        }
+        actions = actions.push(ui::link_button(
+            t,
+            t!("plugins-uninstall"),
+            Some(msg(PluginMsg::Uninstall(index))),
+        ));
+        actions.into()
     }
 }
 

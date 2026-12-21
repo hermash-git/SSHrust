@@ -345,6 +345,48 @@ pub fn manifest(error: &sshrust_plugin::ManifestError) -> String {
         E::TooManySections(n) => t!("err-manifest-sections", count = *n),
         E::SectionId(id) => t!("err-manifest-section-id", id = id.as_str()),
         E::DuplicatePermission(p) => t!("err-manifest-duplicate", permission = *p),
+        E::PublicKey(_) => t!("err-manifest-public-key"),
+    }
+}
+
+/// Plugin publié sur GitHub refusé (release, signatures, clé retenue).
+pub fn plugin_package(error: &sshrust_plugin::package::PackageError) -> String {
+    use sshrust_plugin::package::PackageError as E;
+    match error {
+        E::Repo(repo) => t!("err-package-repo", repo = repo.as_str()),
+        E::BadJson(detail) => t!("err-package-json", error = detail.as_str()),
+        E::Tag(tag) => t!("err-package-tag", tag = tag.as_str()),
+        E::NoPackage(version) => t!("err-package-none", version = version.as_str()),
+        E::SeveralPackages(version) => t!("err-package-several", version = version.as_str()),
+        E::Missing(file) => t!("err-package-missing", file = file.as_str()),
+        E::TooLarge { name, size } => {
+            t!("err-package-too-large", file = name.as_str(), size = *size)
+        }
+        E::NotText(file) => t!("err-package-not-text", file = file.as_str()),
+        E::Manifest(e) => manifest(e),
+        E::NoKey => t!("err-package-no-key"),
+        E::KeyChanged { pinned, found } => t!(
+            "err-package-key-changed",
+            pinned = pinned.as_str(),
+            found = found.as_str()
+        ),
+        E::BadSignature(file) => t!("err-package-bad-signature", file = file.as_str()),
+        E::OtherFile(file) => t!("err-package-other-file", file = file.as_str()),
+        E::IdMismatch { manifest, release } => t!(
+            "err-package-id",
+            manifest = manifest.as_str(),
+            release = release.as_str()
+        ),
+        E::VersionMismatch { manifest, release } => t!(
+            "err-package-version",
+            manifest = manifest.as_str(),
+            release = release.as_str()
+        ),
+        E::NotNewer { installed, found } => t!(
+            "err-package-not-newer",
+            installed = installed.as_str(),
+            found = found.as_str()
+        ),
     }
 }
 
