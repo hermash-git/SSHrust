@@ -277,3 +277,71 @@ fn the_plugin_template_builds_loads_and_keeps_its_counter() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(Storage::open(&storage).get("count"), Some("2"));
 }
+
+/// Compile le plugin Docker officiel (`plugins/docker`).
+fn build_docker() -> Vec<u8> {
+    let target_dir = root().join("target/plugin-example");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "build",
+            "-p",
+            "sshrust-plugin-docker",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .status()
+        .expect("cargo");
+    assert!(status.success(), "the Docker plugin did not build");
+    std::fs::read(target_dir.join("wasm32-unknown-unknown/release/sshrust_plugin_docker.wasm"))
+        .unwrap()
+}
+
+#[test]
+#[ignore = "builds the Docker plugin (wasm32-unknown-unknown target needed)"]
+fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
+    use sshrust_plugin::api::Request;
+
+    let manifest = Manifest::parse(
+        &std::fs::read_to_string(root().join("plugins/docker/plugin.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.api, "0.2");
+    assert!(manifest.permissions.contains(&Permission::Docker));
+    let wasm = build_docker();
+    println!("docker plugin.wasm: {} KiB", wasm.len() / 1024);
+    let mut plugin = Plugin::load(&wasm).unwrap();
+    let init = plugin
+        .handle(&Event::Init {
+            api: "0.2".into(),
+            lang: "en".into(),
+            granted: vec![Permission::Docker],
+            docker_hosts: vec![3],
+        })
+        .unwrap();
+    assert!(
+        !init
+            .requests
+            .iter()
+            .any(|r| r.permission() == Permission::Docker),
+        "no Docker request before the page is shown: {:?}",
+        init.requests
+    );
+    let open = plugin
+        .handle(&Event::Open {
+            section: "main".into(),
+        })
+        .unwrap();
+    let paths: Vec<&str> = open
+        .requests
+        .iter()
+        .filter_map(|r| match r {
+            Request::Docker { host: 3, path, .. } => Some(path.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths, ["/containers/json?all=0", "/version"]);
+}

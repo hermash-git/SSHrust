@@ -5192,6 +5192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sshrust-plugin-docker"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "sshrust-plugin-sdk",
+]
+
+[[package]]
 name = "sshrust-plugin-hello"
 version = "0.1.0"
 dependencies = [

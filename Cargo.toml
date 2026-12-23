@@ -9,6 +9,7 @@ members = [
     "crates/plugin",
     "crates/plugin-sdk",
     "examples/plugin-hello",
+    "plugins/docker",
 ]
 # Modèle à copier dans un dépôt à part : son propre workspace.
 exclude = ["templates/plugin"]
