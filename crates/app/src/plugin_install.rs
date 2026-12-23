@@ -297,4 +297,22 @@ mod tests {
         assert!(minisign_verify::PublicKey::from_base64(key).is_ok());
         assert_ne!(key, crate::update::PUBLIC_KEY);
     }
+
+    /// Réseau : la vraie liste de `hermash-git/sshrust-plugins`, signée par la clé intégrée.
+    #[test]
+    #[ignore = "needs the network (GitHub)"]
+    fn the_real_official_list_is_signed_by_the_embedded_key() {
+        let fetched = fetch_official_from(
+            "https://api.github.com/",
+            false,
+            PLUGINS_PUBLIC_KEY.unwrap(),
+        )
+        .expect("official list");
+        println!(
+            "official list #{}: {} plugin(s)",
+            fetched.list.serial,
+            fetched.list.plugins.len()
+        );
+        assert!(fetched.list.serial >= 1);
+    }
 }
