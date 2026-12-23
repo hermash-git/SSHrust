@@ -14,6 +14,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **Plugins page** always in the sidebar (number of plugins or available updates), also in the command palette; a plugin section opens as a page or as a window over the current page (`display` in the manifest, the user’s choice wins).
 - **Plugin template** `templates/plugin`: minimal plugin and a GitHub workflow that tests, builds, names, signs and publishes it.
 - **Docker for plugins** (API 0.2; 0.1 still accepted): a `docker` permission given host by host in the plugin card (“Docker access = root access”). SSHRUST opens its own SSH connection per host (host key, secret and jump hosts as for a tab, only while the plugin is shown) and reaches the Docker socket through `direct-streamlocal`; the plugin only sends checked API requests (bounded replies, grouped and capped log streams, cancel). Nothing to install on the server.
+- **Docker plugin** (official, `plugins/docker`): containers (running or all, start, stop, restart, statistics, delete in two clicks, live log), images, volumes and networks (delete in two clicks), host chosen among the ticked ones and remembered. Nothing to install on the server.
 - **Snippets window** (Ctrl+Shift+S): the command palette reduced to snippets, over the terminal; type to search, Enter sends the snippet to the displayed session only (with Enter at the end only if the snippet is set to run), Esc closes, "Manage snippets" opens the Snippets page.
 
 ### Changed

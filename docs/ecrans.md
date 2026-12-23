@@ -109,6 +109,14 @@ Objectif : écran principal, utilisé le plus souvent.
 - État de la dernière vérification (« Liste officielle n° N vérifiée », erreur) et « Vérifier maintenant ».
 - Une carte par plugin : statut, pastille, origine et clé, « Activé », un interrupteur par permission, Page / Fenêtre par section, « Retirer l’autorisation », « Mise à jour disponible : X » + « Mettre à jour », « Rechercher une mise à jour », « Revenir à la version … », « Désinstaller » (confirmé). Une version retirée affiche un encadré rouge et ne se lance pas.
 
+## 12. Plugin Docker [v0.4]
+
+- Plugin officiel développé dans `plugins/docker/` (son propre dépôt à la v0.4.0). Une section « Docker » ; il demande `docker`, `hosts.read` et `storage`.
+- En haut : choix de l’hôte (les hôtes où vous avez coché Docker ; le dernier est retenu), pastille du moteur « Docker 27.3.1 · API 1.47 », « Actualiser ». Onglets Conteneurs / Images / Volumes / Réseaux. Rien n’est demandé à Docker avant que la page soit affichée.
+- Conteneurs : interrupteur « Afficher aussi les conteneurs arrêtés », tableau nom · image · état · ports. Une ligne ouvre une fiche : nom, pastille en marche/arrêté, id court, « Démarrer » ou « Arrêter », « Redémarrer », « Statistiques » (une ligne comme `docker stats`), « Supprimer » en deux clics (encadré rouge). Journal en direct dessous (200 dernières lignes, puis suivi ; 500 lignes gardées), « Arrêter le suivi ».
+- Images, volumes, réseaux : un tableau ; une ligne donne « Supprimer » en deux clics. Les refus du démon sont affichés tels quels (par exemple HTTP 409 ou 403).
+- Aucun hôte coché : la page dit où en cocher un (la carte du plugin sur la page Plugins).
+
 ## Transverse
 
 - Notifications : messages en bas à droite, disparition automatique ; les erreurs de connexion restent jusqu'à fermeture.

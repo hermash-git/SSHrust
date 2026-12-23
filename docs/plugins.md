@@ -110,6 +110,8 @@ after 10 minutes without a request.
   together). `docker_cancel` stops it.
 - At most 16 requests and 4 streams at once per plugin; an `id` already running is refused.
 
+A complete example is the official Docker plugin in `plugins/docker/` (lists, actions, followed logs, statistics).
+
 ## Limits
 
 | | |

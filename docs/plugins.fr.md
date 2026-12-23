@@ -96,6 +96,8 @@ champ.
 
 ## Docker (API 0.2)
 
+Exemple complet : le plugin Docker officiel dans `plugins/docker/` (listes, actions, journaux suivis, statistiques).
+
 `init` donne `docker_hosts`, les identifiants des hôtes où vous avez coché Docker. Une demande
 en nomme un ; tout autre hôte est refusé. SSHRUST ouvre **une connexion SSH par hôte** pour
 Docker (le parcours habituel : clé d’hôte, secret, rebonds), séparée des onglets, et joint

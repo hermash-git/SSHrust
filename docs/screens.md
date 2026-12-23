@@ -109,6 +109,14 @@ Goal: the main screen, the one used most.
 - State of the last check ("Official list #N verified", error) and "Check now".
 - One card per plugin: status, pill, origin and key, "Enabled", one switch per permission, Page / Window per section, "Remove the approval", "Update available: X" + "Update", "Check for an update", "Go back to version …", "Uninstall" (confirmed). A withdrawn version shows a red box and does not run.
 
+## 12. Docker plugin [v0.4]
+
+- Official plugin developed in `plugins/docker/` (its own repository at v0.4.0). One section "Docker"; it asks for `docker`, `hosts.read` and `storage`.
+- Top: host choice (hosts where you ticked Docker; the last one is remembered), engine badge "Docker 27.3.1 · API 1.47", "Refresh". Tabs Containers / Images / Volumes / Networks. Nothing is asked to Docker before the page is shown.
+- Containers: switch "Also show stopped containers", table name · image · state · ports. A row opens a card: name, running/stopped pill, short id, "Start" or "Stop", "Restart", "Statistics" (one line like `docker stats`), "Delete" in two clicks (red box). Live log below (last 200 lines, then followed; 500 lines kept), "Stop following".
+- Images, volumes, networks: a table; a row gives "Delete" in two clicks. The daemon's refusals are shown as they are (for example HTTP 409 or 403).
+- No host ticked: the page says where to tick one (the plugin card on the Plugins page).
+
 ## Cross-cutting
 
 - Notifications: messages at the bottom right that disappear on their own; connection errors stay until closed.
