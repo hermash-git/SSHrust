@@ -77,6 +77,7 @@ impl Running {
                 granted,
                 storage: Storage::open(storage),
                 hosts: Arc::new(Mutex::new(hosts)),
+                docker_hosts: Vec::new(),
                 fuel: FUEL_PER_EVENT,
             },
             move |o| {
@@ -105,6 +106,7 @@ impl Running {
                 }
                 Output::Refused { request, .. } => refused.push(request),
                 Output::Stopped(stop) => panic!("plugin stopped: {stop}"),
+                Output::Docker(request) => panic!("unexpected Docker request: {request:?}"),
             }
             next = self.outputs.recv_timeout(Duration::from_millis(300)).ok();
         }

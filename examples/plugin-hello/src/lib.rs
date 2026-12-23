@@ -213,6 +213,8 @@ impl Plugin for Hello {
                 };
                 self.note(line);
             }
+            // Événements des versions suivantes de l’API (Docker…) : ignorés.
+            _ => {}
         }
         Response {
             view: Some(self.page()),
@@ -234,6 +236,7 @@ mod tests {
             api: "0.1".into(),
             lang: "fr".into(),
             granted,
+            docker_hosts: Vec::new(),
         };
         let response = plugin.handle(init(vec![]));
         assert!(response.requests.is_empty());

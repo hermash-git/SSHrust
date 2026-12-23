@@ -1,7 +1,7 @@
 //! Manifeste d'un plugin (`plugin.toml`) et ses règles.
 
 use serde::{Deserialize, Serialize};
-use sshrust_plugin_api::{API, Permission};
+use sshrust_plugin_api::{Permission, SUPPORTED_APIS};
 
 /// Sections de la barre latérale par plugin, au plus.
 pub const MAX_SECTIONS: usize = 2;
@@ -190,10 +190,10 @@ impl Manifest {
         {
             return Err(ManifestError::Version(self.version.clone()));
         }
-        if self.api != API {
+        if !SUPPORTED_APIS.contains(&self.api.as_str()) {
             return Err(ManifestError::Api {
                 found: self.api.clone(),
-                supported: API.to_owned(),
+                supported: SUPPORTED_APIS.join(", "),
             });
         }
         if !is_title(&self.name) {
@@ -286,9 +286,10 @@ title = { fr = "Bonjour", en = "Hello" }
             Err(ManifestError::Syntax(_))
         ));
         assert!(matches!(
-            with(r#"api = "0.1""#, r#"api = "0.2""#),
+            with(r#"api = "0.1""#, r#"api = "0.3""#),
             Err(ManifestError::Api { .. })
         ));
+        assert!(with(r#"api = "0.1""#, r#"api = "0.2""#).is_ok());
         assert!(matches!(
             with(r#"id = "hello""#, r#"id = "Hello World""#),
             Err(ManifestError::Id(_))

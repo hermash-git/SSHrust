@@ -6,9 +6,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use sshrust_plugin::api::{HostInfo, Permission, View};
+use sshrust_plugin::api::{HostInfo, Permission, Request, View};
 use sshrust_plugin::worker::Start;
-use sshrust_plugin::{Output, RunError, Stop, Storage, Worker};
+use sshrust_plugin::{Output, Refusal, RunError, Stop, Storage, Worker};
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -33,6 +33,15 @@ fn host() -> HostInfo {
 }
 
 fn start(wasm: Vec<u8>, granted: Vec<Permission>, dir: &std::path::Path) -> mpsc::Receiver<Output> {
+    start_docker(wasm, granted, Vec::new(), dir)
+}
+
+fn start_docker(
+    wasm: Vec<u8>,
+    granted: Vec<Permission>,
+    docker_hosts: Vec<u64>,
+    dir: &std::path::Path,
+) -> mpsc::Receiver<Output> {
     let (tx, rx) = mpsc::channel();
     let worker = Worker::spawn(
         Start {
@@ -40,6 +49,7 @@ fn start(wasm: Vec<u8>, granted: Vec<Permission>, dir: &std::path::Path) -> mpsc
             wasm,
             lang: "fr".into(),
             granted,
+            docker_hosts,
             storage: Storage::open(&dir.join("storage.json")),
             hosts: Arc::new(Mutex::new(vec![host()])),
             fuel: 20_000_000,
@@ -126,4 +136,54 @@ fn a_plugin_that_never_answers_is_stopped_with_a_reason() {
     let dir = temp_dir("loop");
     let rx = start(common::handler("(loop (br 0)) (i64.const 0)"), vec![], &dir);
     assert_eq!(next(&rx), Output::Stopped(Stop::Run(RunError::TooLong)));
+}
+
+/// Init → une requête Docker vers l’hôte 7 puis vers l’hôte 8.
+fn docker_plugin() -> Vec<u8> {
+    common::replies(
+        &[
+            (
+                'i',
+                r#"{"view":{"type":"text","text":"init"},"requests":[
+                   {"type":"docker","id":"a","host":7,"method":"GET","path":"/version"},
+                   {"type":"docker","id":"b","host":8,"method":"GET","path":"/version"}]}"#,
+            ),
+            ('r', r#"{"view":{"type":"text","text":"refused"}}"#),
+        ],
+        "{}",
+    )
+}
+
+#[test]
+fn docker_requests_go_out_only_for_ticked_hosts() {
+    let dir = temp_dir("docker");
+    let rx = start_docker(docker_plugin(), vec![Permission::Docker], vec![7], &dir);
+    assert_eq!(text(next(&rx)), "init");
+    match next(&rx) {
+        Output::Docker(Request::Docker { id, host, .. }) => {
+            assert_eq!((id.as_str(), host), ("a", 7))
+        }
+        other => panic!("expected the request for host 7, got {other:?}"),
+    }
+    assert_eq!(
+        next(&rx),
+        Output::Refused {
+            request: "docker",
+            reason: Refusal::DockerHost(8)
+        }
+    );
+    assert_eq!(text(next(&rx)), "refused");
+
+    // Sans la permission, même un hôte coché est refusé.
+    let rx = start_docker(docker_plugin(), vec![], vec![7, 8], &dir);
+    assert_eq!(text(next(&rx)), "init");
+    for _ in 0..2 {
+        match next(&rx) {
+            Output::Refused {
+                request: "docker",
+                reason: Refusal::NotGranted(Permission::Docker),
+            } => {}
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
 }

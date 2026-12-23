@@ -12,6 +12,7 @@ fn init() -> Event {
         api: API.into(),
         lang: "fr".into(),
         granted: vec![Permission::Storage],
+        docker_hosts: Vec::new(),
     }
 }
 
@@ -46,8 +47,10 @@ fn an_endless_loop_is_stopped() {
     assert_eq!(plugin.handle(&init()), Err(RunError::TooLong));
     let took = started.elapsed();
     println!("endless loop stopped after {took:?}");
-    // wasmi est optimisé même en débogage (profil du workspace) : même limite partout.
-    assert!(took.as_secs_f64() < 2.0, "stopped after {took:?}");
+    // La limite est un compte d’instructions, pas une durée : sur une machine chargée (tous
+    // les tests en parallèle) l’horloge avance plus vite. La borne attrape seulement une vraie
+    // régression (wasmi non optimisé : 250 s) ; wasmi est optimisé même en débogage.
+    assert!(took.as_secs_f64() < 10.0, "stopped after {took:?}");
     assert!(plugin.is_stopped());
     assert_eq!(plugin.handle(&init()), Err(RunError::Stopped));
 }

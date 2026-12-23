@@ -86,6 +86,7 @@ mod tests {
             api: "0.1".into(),
             lang: "en".into(),
             granted,
+            docker_hosts: Vec::new(),
         };
         let click = Event::Ui(UiEvent::Click { id: "plus".into() });
 

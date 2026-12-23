@@ -1,4 +1,5 @@
-//! Protocole des plugins SSHRUST, version 0.1 (INSTABLE : peut changer jusqu'à la 1.0).
+//! Protocole des plugins SSHRUST, version 0.2 (INSTABLE : peut changer jusqu'à la 1.0). Un
+//! plugin écrit pour la 0.1 est toujours accepté (la 0.2 n'ajoute que Docker).
 //!
 //! Un plugin est un module WebAssembly SANS aucun import : il ne peut rien faire seul. C'est
 //! une machine à messages : SSHRUST lui envoie un [`Event`], il répond par une [`Response`]
@@ -20,8 +21,10 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.1"`).
-pub const API: &str = "0.1";
+/// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.2"`).
+pub const API: &str = "0.2";
+/// Versions acceptées dans un manifeste.
+pub const SUPPORTED_APIS: [&str; 2] = ["0.1", "0.2"];
 /// Version du protocole renvoyée par l'export `sshrust_api`.
 pub const API_NUMBER: i32 = 1;
 
@@ -34,23 +37,30 @@ pub enum Permission {
     /// Garder de petites données propres au plugin (1 Mio au plus).
     #[serde(rename = "storage")]
     Storage,
+    /// Parler au démon Docker des hôtes choisis par l'utilisateur (API 0.2). Accès au socket
+    /// Docker = droits de root sur ces machines.
+    #[serde(rename = "docker")]
+    Docker,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 2] = [Self::HostsRead, Self::Storage];
+    pub const ALL: [Permission; 3] = [Self::HostsRead, Self::Storage, Self::Docker];
 
     /// Nom écrit dans le manifeste.
     pub fn name(self) -> &'static str {
         match self {
             Self::HostsRead => "hosts.read",
             Self::Storage => "storage",
+            Self::Docker => "docker",
         }
     }
 }
 
-/// Message de SSHRUST vers le plugin.
+/// Message de SSHRUST vers le plugin. De nouveaux événements arrivent avec l’API
+/// (`non_exhaustive`) : un plugin garde une branche `_` pour ceux qu’il ignore.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Event {
     /// Premier message : version du protocole, langue de l'interface (`fr`, `en`) et
     /// permissions accordées.
@@ -58,6 +68,9 @@ pub enum Event {
         api: String,
         lang: String,
         granted: Vec<Permission>,
+        /// Hôtes où l'utilisateur permet Docker ([`Permission::Docker`], API 0.2).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        docker_hosts: Vec<u64>,
     },
     /// Une section du plugin est affichée (identifiant donné dans le manifeste).
     Open { section: String },
@@ -69,6 +82,22 @@ pub enum Event {
     Stored { key: String, value: Option<String> },
     /// Une demande a été refusée (permission absente, limite dépassée).
     Refused { request: String, reason: String },
+    /// Réponse du démon Docker à [`Request::Docker`] (corps en texte, UTF-8 avec
+    /// remplacement).
+    DockerReply {
+        id: String,
+        status: u16,
+        body: String,
+    },
+    /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques).
+    DockerData { id: String, data: String },
+    /// Fin d'une demande Docker : `error` absent = fin normale d'un flux ; présent = échec
+    /// (connexion, socket refusé, réponse trop grande…), pour une demande simple aussi.
+    DockerEnd {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 /// Geste dans la page : `id` est celui donné à l'élément dans la [`View`].
@@ -133,6 +162,23 @@ pub enum Request {
     StorageGet { key: String },
     /// Écrire (ou effacer avec `None`) une valeur ([`Permission::Storage`]).
     StorageSet { key: String, value: Option<String> },
+    /// Requête à l'API Docker d'un hôte permis ([`Permission::Docker`]) : `method` GET, POST,
+    /// PUT, DELETE ou HEAD, `path` absolu (`/containers/json?all=1`), corps JSON facultatif.
+    /// Réponse [`Event::DockerReply`] ou [`Event::DockerEnd`] avec une erreur. `id` est
+    /// choisi par le plugin pour reconnaître la réponse.
+    Docker {
+        id: String,
+        host: u64,
+        method: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
+    /// GET dont la réponse arrive en morceaux ([`Event::DockerData`] puis
+    /// [`Event::DockerEnd`]) : journaux avec `follow=1`, statistiques.
+    DockerStream { id: String, host: u64, path: String },
+    /// Arrête un flux ; [`Event::DockerEnd`] suit.
+    DockerCancel { id: String },
 }
 
 impl Request {
@@ -141,6 +187,9 @@ impl Request {
         match self {
             Self::Hosts => Permission::HostsRead,
             Self::StorageGet { .. } | Self::StorageSet { .. } => Permission::Storage,
+            Self::Docker { .. } | Self::DockerStream { .. } | Self::DockerCancel { .. } => {
+                Permission::Docker
+            }
         }
     }
 
@@ -150,6 +199,17 @@ impl Request {
             Self::Hosts => "hosts",
             Self::StorageGet { .. } => "storage_get",
             Self::StorageSet { .. } => "storage_set",
+            Self::Docker { .. } => "docker",
+            Self::DockerStream { .. } => "docker_stream",
+            Self::DockerCancel { .. } => "docker_cancel",
+        }
+    }
+
+    /// Hôte visé par une demande Docker.
+    pub fn docker_host(&self) -> Option<u64> {
+        match self {
+            Self::Docker { host, .. } | Self::DockerStream { host, .. } => Some(*host),
+            _ => None,
         }
     }
 }

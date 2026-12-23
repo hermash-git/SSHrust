@@ -33,6 +33,9 @@ pub enum Stop {
 pub enum Output {
     /// Nouvelle page à afficher.
     View(View),
+    /// Demande Docker permise (permission et hôte vérifiés) : SSHRUST l'exécute hors de ce
+    /// fil et renvoie la réponse au plugin par [`Worker::send`].
+    Docker(Request),
     /// Demande refusée (affichée sur la page du plugin).
     Refused {
         request: &'static str,
@@ -47,6 +50,8 @@ pub enum Output {
 pub enum Refusal {
     #[error("permission {:?} not granted", .0.name())]
     NotGranted(Permission),
+    #[error("Docker is not allowed on host {0}")]
+    DockerHost(u64),
     #[error(transparent)]
     Storage(#[from] StorageError),
 }
@@ -59,6 +64,8 @@ pub struct Start {
     /// Langue de l'interface (`fr`, `en`).
     pub lang: String,
     pub granted: Vec<Permission>,
+    /// Hôtes où Docker est permis (avec [`Permission::Docker`]).
+    pub docker_hosts: Vec<u64>,
     pub storage: Storage,
     pub hosts: SharedHosts,
     /// Calcul permis par événement ([`crate::runtime::FUEL_PER_EVENT`] en temps normal).
@@ -96,6 +103,7 @@ fn run(start: Start, inbox: &mpsc::Receiver<Event>, out: &mut dyn FnMut(Output))
         wasm,
         lang,
         granted,
+        docker_hosts,
         mut storage,
         hosts,
         fuel,
@@ -108,6 +116,7 @@ fn run(start: Start, inbox: &mpsc::Receiver<Event>, out: &mut dyn FnMut(Output))
     drop(wasm);
     let mut host = Host {
         granted: &granted,
+        docker_hosts: &docker_hosts,
         storage: &mut storage,
         hosts: &hosts,
     };
@@ -115,6 +124,11 @@ fn run(start: Start, inbox: &mpsc::Receiver<Event>, out: &mut dyn FnMut(Output))
         api: API.into(),
         lang,
         granted: granted.clone(),
+        docker_hosts: if granted.contains(&Permission::Docker) {
+            docker_hosts.clone()
+        } else {
+            Vec::new()
+        },
     };
     let mut next = Some(init);
     while let Some(event) = next.take().or_else(|| inbox.recv().ok()) {
@@ -154,6 +168,7 @@ fn chain(
 /// Côté SSHRUST des demandes d'un plugin.
 struct Host<'a> {
     granted: &'a [Permission],
+    docker_hosts: &'a [u64],
     storage: &'a mut Storage,
     hosts: &'a SharedHosts,
 }
@@ -164,6 +179,11 @@ impl Host<'_> {
         let name = request.name();
         if !self.granted.contains(&request.permission()) {
             return Some(refuse(name, Refusal::NotGranted(request.permission()), out));
+        }
+        if let Some(host) = request.docker_host()
+            && !self.docker_hosts.contains(&host)
+        {
+            return Some(refuse(name, Refusal::DockerHost(host), out));
         }
         match request {
             Request::Hosts => {
@@ -182,6 +202,12 @@ impl Host<'_> {
                 .set(&key, value.as_deref())
                 .err()
                 .map(|e| refuse(name, e.into(), out)),
+            Request::Docker { .. }
+            | Request::DockerStream { .. }
+            | Request::DockerCancel { .. } => {
+                out(Output::Docker(request));
+                None
+            }
         }
     }
 }

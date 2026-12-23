@@ -23,6 +23,9 @@ pub struct Approval {
     pub granted: Vec<Permission>,
     #[serde(default)]
     pub enabled: bool,
+    /// Hôtes où Docker est permis (avec la permission `docker`), choisis un par un.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub docker_hosts: Vec<u64>,
 }
 
 /// Ce que SSHRUST peut faire d'un plugin trouvé.
@@ -127,6 +130,12 @@ impl Approvals {
             .collect();
         granted.sort();
         granted.dedup();
+        // Un nouvel accord (mise à jour, fichier changé) garde les hôtes Docker déjà choisis,
+        // seulement si la permission reste accordée.
+        let docker_hosts = match self.entries.get(&found.manifest.id) {
+            Some(old) if granted.contains(&Permission::Docker) => old.docker_hosts.clone(),
+            _ => Vec::new(),
+        };
         self.entries.insert(
             found.manifest.id.clone(),
             Approval {
@@ -134,6 +143,7 @@ impl Approvals {
                 asked,
                 granted,
                 enabled: true,
+                docker_hosts,
             },
         );
         self.save()
@@ -152,6 +162,26 @@ impl Approvals {
     pub fn revoke(&mut self, id: &str, permission: Permission) -> std::io::Result<()> {
         if let Some(approval) = self.entries.get_mut(id) {
             approval.granted.retain(|p| *p != permission);
+            if permission == Permission::Docker {
+                approval.docker_hosts.clear();
+            }
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// Permet ou retire Docker sur un hôte (seulement avec la permission `docker`).
+    pub fn set_docker_host(&mut self, id: &str, host: u64, on: bool) -> std::io::Result<()> {
+        if let Some(approval) = self
+            .entries
+            .get_mut(id)
+            .filter(|a| a.granted.contains(&Permission::Docker))
+        {
+            approval.docker_hosts.retain(|h| *h != host);
+            if on {
+                approval.docker_hosts.push(host);
+                approval.docker_hosts.sort_unstable();
+            }
             self.save()?;
         }
         Ok(())
@@ -265,6 +295,37 @@ mod tests {
         let mut fresh = Approvals::load(&dir.join("other.toml")).unwrap();
         fresh.approve(&before, &[Permission::HostsRead]).unwrap();
         assert_eq!(fresh.status(&before), Status::Ready(vec![]));
+    }
+
+    #[test]
+    fn docker_hosts_are_chosen_one_by_one_and_follow_the_permission() {
+        let dir = crate::files::temp_dir();
+        let path = dir.join("plugins.toml");
+        let mut approvals = Approvals::load(&path).unwrap();
+        let plugin = found("aa", "\"docker\"");
+        approvals.approve(&plugin, &[Permission::Docker]).unwrap();
+        let hosts = |a: &Approvals| a.get("hello").unwrap().docker_hosts.clone();
+        assert!(hosts(&approvals).is_empty(), "aucun hôte sans geste");
+        approvals.set_docker_host("hello", 9, true).unwrap();
+        approvals.set_docker_host("hello", 3, true).unwrap();
+        approvals.set_docker_host("hello", 9, true).unwrap();
+        assert_eq!(hosts(&Approvals::load(&path).unwrap()), vec![3, 9]);
+        approvals.set_docker_host("hello", 3, false).unwrap();
+        assert_eq!(hosts(&approvals), vec![9]);
+        // Nouvel accord (mise à jour) avec Docker : les hôtes restent ; sans Docker : oubliés.
+        approvals
+            .approve(&found("bb", "\"docker\""), &[Permission::Docker])
+            .unwrap();
+        assert_eq!(hosts(&approvals), vec![9]);
+        approvals.revoke("hello", Permission::Docker).unwrap();
+        assert!(hosts(&approvals).is_empty());
+        approvals.set_docker_host("hello", 9, true).unwrap();
+        assert!(
+            hosts(&approvals).is_empty(),
+            "pas d’hôte sans la permission"
+        );
+        approvals.approve(&found("cc", "\"docker\""), &[]).unwrap();
+        assert!(hosts(&approvals).is_empty());
     }
 
     #[test]
