@@ -3,11 +3,23 @@
 //! Nothing is installed on the server; the SSH session, its host key and its authentication
 //! are the usual ones.
 //!
+//! When the server refuses the socket (`AllowStreamLocalForwarding no`, missing socket),
+//! the same API goes through `docker system dial-stdio` run over SSH (Docker 18.09+), with
+//! `sudo` only when the user said so; the sudo password is written to `sudo -S` and
+//! never logged.
+//!
 //! One channel per request (`Connection: close`). Bodies framed by `Content-Length`,
 //! `chunked` or the end of the channel; Docker's multiplexed log streams are split back into
 //! plain bytes.
 
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use russh::ChannelMsg;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::{mpsc, oneshot};
+use zeroize::Zeroizing;
 
 use crate::Session;
 
@@ -19,6 +31,57 @@ pub const MAX_REQUEST_BODY: usize = 1024 * 1024;
 const MAX_HEADERS: usize = 64 * 1024;
 /// Largest path accepted.
 const MAX_PATH: usize = 2048;
+
+/// Command that carries the API over stdin/stdout.
+const DIAL_STDIO: &str = "docker system dial-stdio";
+/// Error output of the command kept to explain a failure.
+const MAX_STDERR: usize = 4096;
+/// Wait for the end of a failed command (to read why it failed).
+const END_WAIT: Duration = Duration::from_secs(3);
+
+/// How SSHRUST reaches the Docker daemon of a server.
+#[derive(Clone, PartialEq, Eq)]
+pub enum DockerRoute {
+    /// `direct-streamlocal` channel to this socket.
+    Socket(String),
+    /// `docker system dial-stdio` run over SSH, through `sudo` if given.
+    Command(Option<Sudo>),
+}
+
+/// How `sudo` is used in front of the command.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Sudo {
+    /// `sudo -n`: works only without a password (NOPASSWD or a recent password).
+    NoPassword,
+    /// `sudo -k -S -p ''`: the password is always asked, and read from the first line.
+    Password(Zeroizing<String>),
+}
+
+impl std::fmt::Debug for DockerRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Socket(socket) => f.debug_tuple("Socket").field(socket).finish(),
+            Self::Command(None) => f.write_str("Command"),
+            Self::Command(Some(Sudo::NoPassword)) => f.write_str("Command(sudo -n)"),
+            // Never the password.
+            Self::Command(Some(Sudo::Password(_))) => f.write_str("Command(sudo -S)"),
+        }
+    }
+}
+
+impl DockerRoute {
+    /// Command run on the server (`None` for the socket).
+    pub fn command(&self) -> Option<&'static str> {
+        match self {
+            Self::Socket(_) => None,
+            Self::Command(None) => Some(DIAL_STDIO),
+            Self::Command(Some(Sudo::NoPassword)) => Some("sudo -n docker system dial-stdio"),
+            Self::Command(Some(Sudo::Password(_))) => {
+                Some("sudo -k -S -p '' docker system dial-stdio")
+            }
+        }
+    }
+}
 
 /// Methods a plugin may use.
 pub const METHODS: [&str; 5] = ["GET", "POST", "PUT", "DELETE", "HEAD"];
@@ -36,6 +99,25 @@ pub enum DockerError {
     TooLarge(usize),
     #[error("Docker connection error: {0}")]
     Io(String),
+    #[error("the server refused to run a command for Docker")]
+    CommandRefused,
+    #[error("`docker system dial-stdio` is not available on the server: {0}")]
+    NoDialStdio(String),
+    #[error("permission denied by the Docker daemon: {0}")]
+    PermissionDenied(String),
+    #[error("sudo needs a password")]
+    SudoPasswordNeeded,
+    #[error("sudo refused the password or the user: {0}")]
+    SudoRefused(String),
+    #[error("the Docker command failed: {0}")]
+    CommandFailed(String),
+}
+
+impl DockerError {
+    /// The daemon refuses this user: SSHRUST may offer `sudo`.
+    pub fn wants_sudo(&self) -> bool {
+        matches!(self, Self::PermissionDenied(_) | Self::SudoPasswordNeeded)
+    }
 }
 
 impl From<std::io::Error> for DockerError {
@@ -98,13 +180,13 @@ impl Session {
     /// of body).
     pub async fn docker_request(
         &self,
-        socket: &str,
+        route: &DockerRoute,
         method: &str,
         path: &str,
         body: Option<&[u8]>,
         max: usize,
     ) -> Result<DockerReply, DockerError> {
-        let mut stream = self.docker_open(socket, method, path, body).await?;
+        let mut stream = self.docker_open(route, method, path, body).await?;
         let mut out = Vec::new();
         while let Some(chunk) = stream.next().await? {
             if out.len() + chunk.len() > max {
@@ -122,20 +204,28 @@ impl Session {
     /// with [`DockerStream::next`]; dropping the stream closes the channel.
     pub async fn docker_stream(
         &self,
-        socket: &str,
+        route: &DockerRoute,
         path: &str,
     ) -> Result<DockerStream, DockerError> {
-        self.docker_open(socket, "GET", path, None).await
+        self.docker_open(route, "GET", path, None).await
     }
 
     async fn docker_open(
         &self,
-        socket: &str,
+        route: &DockerRoute,
         method: &str,
         path: &str,
         body: Option<&[u8]>,
     ) -> Result<DockerStream, DockerError> {
         check_request(method, path, body)?;
+        let socket = match route {
+            DockerRoute::Socket(socket) => socket,
+            DockerRoute::Command(sudo) => {
+                return self
+                    .docker_command(route, sudo.as_ref(), method, path, body)
+                    .await;
+            }
+        };
         let channel = self
             .handle
             .channel_open_direct_streamlocal(socket)
@@ -148,6 +238,185 @@ impl Session {
         io.write_all(&request_bytes(method, path, body)).await?;
         io.flush().await?;
         DockerStream::start(Box::new(io), method == "HEAD").await
+    }
+
+    /// The API through `docker system dial-stdio`: one session channel per request.
+    async fn docker_command(
+        &self,
+        route: &DockerRoute,
+        sudo: Option<&Sudo>,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<DockerStream, DockerError> {
+        let command = route.command().unwrap_or(DIAL_STDIO);
+        let channel = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|_| DockerError::CommandRefused)?;
+        channel
+            .exec(true, command)
+            .await
+            .map_err(|_| DockerError::CommandRefused)?;
+        let (mut read, write) = channel.split();
+        let mut stdin = write.make_writer();
+        let (data_tx, data_rx) = mpsc::channel::<Vec<u8>>(16);
+        let (end_tx, end_rx) = oneshot::channel::<CommandEnd>();
+        tokio::spawn(async move {
+            let mut end = CommandEnd::default();
+            while let Some(msg) = read.wait().await {
+                match msg {
+                    ChannelMsg::Data { data } => {
+                        if data_tx.send(data.to_vec()).await.is_err() {
+                            break;
+                        }
+                    }
+                    ChannelMsg::ExtendedData { data, ext: 1 } => {
+                        let room = MAX_STDERR.saturating_sub(end.stderr.len());
+                        end.stderr.extend_from_slice(&data[..data.len().min(room)]);
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => end.status = Some(exit_status),
+                    ChannelMsg::Failure => end.refused = true,
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            drop(data_tx);
+            let _ = end_tx.send(end);
+        });
+        let mut first = Zeroizing::new(Vec::new());
+        if let Some(Sudo::Password(password)) = sudo {
+            first.extend_from_slice(password.as_bytes());
+            first.push(b'\n');
+        }
+        first.extend_from_slice(&request_bytes(method, path, body));
+        stdin.write_all(&first).await?;
+        stdin.flush().await?;
+        drop(first);
+        let output: Box<dyn Io> = Box::new(CommandOutput {
+            rx: data_rx,
+            buf: Vec::new(),
+            pos: 0,
+        });
+        match DockerStream::start(output, method == "HEAD").await {
+            Ok(mut stream) => {
+                stream._guard = Some(CloseGuard {
+                    _stdin: Box::new(stdin),
+                    close: Some(Box::new(move || {
+                        tokio::spawn(async move {
+                            let _ = write.close().await;
+                        });
+                    })),
+                });
+                Ok(stream)
+            }
+            Err(error) => {
+                let _ = write.close().await;
+                let end = tokio::time::timeout(END_WAIT, end_rx)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                Err(end.explain(error))
+            }
+        }
+    }
+}
+
+/// How the command ended (only read when it failed).
+#[derive(Debug, Default)]
+struct CommandEnd {
+    stderr: Vec<u8>,
+    status: Option<u32>,
+    refused: bool,
+}
+
+impl CommandEnd {
+    /// Turns the error output of `docker` or `sudo` into a typed error.
+    fn explain(self, fallback: DockerError) -> DockerError {
+        if self.refused {
+            return DockerError::CommandRefused;
+        }
+        let text = String::from_utf8_lossy(&self.stderr);
+        let lower = text.to_lowercase();
+        let first = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect::<String>();
+        if lower.contains("a password is required") {
+            DockerError::SudoPasswordNeeded
+        } else if lower.contains("incorrect password")
+            || lower.contains("sorry, try again")
+            || lower.contains("not in the sudoers")
+            || lower.contains("not allowed to execute")
+        {
+            DockerError::SudoRefused(first)
+        } else if lower.contains("permission denied") {
+            DockerError::PermissionDenied(first)
+        } else if self.status == Some(127)
+            || lower.contains("command not found")
+            || lower.contains("unknown command")
+            || lower.contains("is not a docker command")
+        {
+            DockerError::NoDialStdio(first)
+        } else if !first.is_empty() {
+            DockerError::CommandFailed(first)
+        } else {
+            fallback
+        }
+    }
+}
+
+/// Standard output of the command, as an `AsyncRead`.
+struct CommandOutput {
+    rx: mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl AsyncRead for CommandOutput {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        out: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        loop {
+            if self.pos < self.buf.len() {
+                let n = (self.buf.len() - self.pos).min(out.remaining());
+                let start = self.pos;
+                out.put_slice(&self.buf[start..start + n]);
+                self.pos += n;
+                return Poll::Ready(Ok(()));
+            }
+            match self.rx.poll_recv(cx) {
+                Poll::Ready(Some(bytes)) => {
+                    self.buf = bytes;
+                    self.pos = 0;
+                }
+                Poll::Ready(None) => return Poll::Ready(Ok(())),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+    }
+}
+
+/// Keeps the command's stdin open while the answer is read (closing it could end a
+/// followed log), and closes the channel when the stream is dropped.
+struct CloseGuard {
+    _stdin: Box<dyn AsyncWrite + Send + Unpin>,
+    close: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        if let Some(close) = self.close.take() {
+            close();
+        }
     }
 }
 
@@ -172,6 +441,8 @@ pub struct DockerStream {
     /// Bytes of the body not yet split into frames.
     pending: Vec<u8>,
     finished: bool,
+    /// Command channel to close with the stream (dial-stdio).
+    _guard: Option<CloseGuard>,
 }
 
 impl std::fmt::Debug for DockerStream {
@@ -243,6 +514,7 @@ impl DockerStream {
             multiplexed,
             pending: Vec::new(),
             finished: false,
+            _guard: None,
         })
     }
 

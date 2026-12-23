@@ -1,6 +1,9 @@
 //! Docker Engine API through SSH, end to end: a fake Docker daemon listens on a Unix socket
 //! of this machine, the real test sshd forwards the `direct-streamlocal` channel to it.
 //!
+//! Then the same API through `docker system dial-stdio` (fake `docker` and fake `sudo` of the
+//! test server, see `docker/docker/fake-docker`), with and without sudo.
+//!
 //! `SSHRUST_TEST_FP=SHA256:… cargo test -p sshrust-core --test docker_api -- --ignored --nocapture`
 
 #![cfg(unix)]
@@ -10,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use sshrust_core::docker::DockerError;
+use sshrust_core::docker::{DockerError, DockerRoute, Sudo};
 use sshrust_core::{Auth, HostKeyPolicy, Session, Target, Zeroizing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -142,15 +145,140 @@ async fn the_docker_api_is_reached_through_ssh() {
         .await
         .expect("connection");
 
+    let socket_route = DockerRoute::Socket(path.to_owned());
+    exercise(&session, &socket_route, &closed, 1).await;
+
+    // No socket there: refused by the server, the session stays usable.
+    let missing = session
+        .docker_request(
+            &DockerRoute::Socket("/nonexistent/docker.sock".into()),
+            "GET",
+            "/version",
+            None,
+            1 << 20,
+        )
+        .await;
+    assert!(
+        matches!(missing, Err(DockerError::SocketRefused { .. })),
+        "{missing:?}"
+    );
     let reply = session
-        .docker_request(path, "GET", "/version", None, 1 << 20)
+        .docker_request(&socket_route, "GET", "/version", None, 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 200);
+
+    // Same API through `docker system dial-stdio` (fake `docker` of the test server).
+    let fake = FakeDocker::new(path, false);
+    exercise(&session, &DockerRoute::Command(None), &closed, 2).await;
+
+    // The daemon refuses the user: sudo is needed.
+    fake.deny(true);
+    let denied = session
+        .docker_request(
+            &DockerRoute::Command(None),
+            "GET",
+            "/version",
+            None,
+            1 << 20,
+        )
+        .await;
+    assert!(matches!(&denied, Err(e) if e.wants_sudo()), "{denied:?}");
+    let _ = std::fs::remove_file(fake_sudo_stamp());
+    let no_password = session
+        .docker_request(
+            &DockerRoute::Command(Some(Sudo::NoPassword)),
+            "GET",
+            "/version",
+            None,
+            1 << 20,
+        )
+        .await;
+    assert_eq!(no_password, Err(DockerError::SudoPasswordNeeded));
+    let wrong = DockerRoute::Command(Some(Sudo::Password(Zeroizing::new("wrong".into()))));
+    let refused = session
+        .docker_request(&wrong, "GET", "/version", None, 1 << 20)
+        .await;
+    assert!(
+        matches!(refused, Err(DockerError::SudoRefused(_))),
+        "{refused:?}"
+    );
+    let sudo = DockerRoute::Command(Some(Sudo::Password(Zeroizing::new("sshrust-test".into()))));
+    assert!(
+        !format!("{sudo:?}").contains("sshrust-test"),
+        "Debug hides the password"
+    );
+    exercise(&session, &sudo, &closed, 3).await;
+    // `sudo -k -S`: the password is never kept by sudo, -n still needs one.
+    let again = session
+        .docker_request(
+            &DockerRoute::Command(Some(Sudo::NoPassword)),
+            "GET",
+            "/version",
+            None,
+            1 << 20,
+        )
+        .await;
+    assert_eq!(again, Err(DockerError::SudoPasswordNeeded));
+    drop(fake);
+    let _ = session.disconnect().await;
+}
+
+/// Points the fake `docker` of the test server at this test's daemon (and puts it back).
+struct FakeDocker;
+
+fn fake_run() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap()).join("sshtest/run")
+}
+
+impl FakeDocker {
+    fn new(socket: &str, deny: bool) -> Self {
+        std::fs::write(fake_run().join("fakedocker.target"), socket).unwrap();
+        let fake = Self;
+        fake.deny(deny);
+        fake
+    }
+
+    fn deny(&self, deny: bool) {
+        let mode = fake_run().join("fakedocker.mode");
+        if deny {
+            std::fs::write(mode, "denied").unwrap();
+        } else {
+            let _ = std::fs::remove_file(mode);
+        }
+    }
+}
+
+impl Drop for FakeDocker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(fake_run().join("fakedocker.target"));
+        let _ = std::fs::remove_file(fake_run().join("fakedocker.mode"));
+    }
+}
+
+/// Password remembered by the fake `sudo` (same user as the sessions of the test server).
+fn fake_sudo_stamp() -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata("/proc/self").unwrap().uid();
+    PathBuf::from(format!("/tmp/fake-sudo-{uid}"))
+}
+
+/// The same requests by any route; `closed` = streams the daemon saw closed so far.
+async fn exercise(
+    session: &Session,
+    route: &DockerRoute,
+    closed: &Arc<AtomicUsize>,
+    expect_closed: usize,
+) {
+    let reply = session
+        .docker_request(route, "GET", "/version", None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(reply.status, 200);
     assert!(String::from_utf8_lossy(&reply.body).contains("\"ApiVersion\":\"1.47\""));
 
     let reply = session
-        .docker_request(path, "GET", "/containers/json?all=1", None, 1 << 20)
+        .docker_request(route, "GET", "/containers/json?all=1", None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(reply.status, 200);
@@ -162,7 +290,7 @@ async fn the_docker_api_is_reached_through_ssh() {
 
     let reply = session
         .docker_request(
-            path,
+            route,
             "POST",
             "/containers/def456/start",
             Some(b"{}"),
@@ -173,14 +301,14 @@ async fn the_docker_api_is_reached_through_ssh() {
     assert_eq!((reply.status, reply.body.len()), (204, 0));
 
     let reply = session
-        .docker_request(path, "GET", "/nothing", None, 1 << 20)
+        .docker_request(route, "GET", "/nothing", None, 1 << 20)
         .await
         .unwrap();
     assert_eq!(reply.status, 404);
 
     assert_eq!(
         session
-            .docker_request(path, "GET", "/containers/json?all=1", None, 16)
+            .docker_request(route, "GET", "/containers/json?all=1", None, 16)
             .await,
         Err(DockerError::TooLarge(16))
     );
@@ -188,7 +316,7 @@ async fn the_docker_api_is_reached_through_ssh() {
     // Logs followed: pieces arrive as they are written, closing the stream ends the
     // request on the daemon side.
     let mut stream = session
-        .docker_stream(path, "/containers/abc123/logs?follow=1&stdout=1&stderr=1")
+        .docker_stream(route, "/containers/abc123/logs?follow=1&stdout=1&stderr=1")
         .await
         .unwrap();
     let mut lines = Vec::new();
@@ -203,29 +331,14 @@ async fn the_docker_api_is_reached_through_ssh() {
     assert_eq!(lines, ["line 1\n", "line 2\n", "line 3\n"]);
     drop(stream);
     for _ in 0..50 {
-        if closed.load(Ordering::SeqCst) == 1 {
+        if closed.load(Ordering::SeqCst) == expect_closed {
             break;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert_eq!(
         closed.load(Ordering::SeqCst),
-        1,
+        expect_closed,
         "the daemon saw the stream closed"
     );
-
-    // No socket there: refused by the server, the session stays usable.
-    let missing = session
-        .docker_request("/nonexistent/docker.sock", "GET", "/version", None, 1 << 20)
-        .await;
-    assert!(
-        matches!(missing, Err(DockerError::SocketRefused { .. })),
-        "{missing:?}"
-    );
-    let reply = session
-        .docker_request(path, "GET", "/version", None, 1 << 20)
-        .await
-        .unwrap();
-    assert_eq!(reply.status, 200);
-    let _ = session.disconnect().await;
 }
