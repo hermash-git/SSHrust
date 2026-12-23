@@ -657,6 +657,9 @@ impl App {
                             t!("secret-action"),
                         )
                     }
+                    SecretKind::DockerSudo { .. } => {
+                        (t!("secret-docker-sudo-title"), t!("secret-docker-sudo"))
+                    }
                     SecretKind::SessionPassword { tab, password } => {
                         let name = self
                             .tab_passwords(tab)
@@ -677,9 +680,39 @@ impl App {
                     }
                     _ => false,
                 };
+                // sudo pour Docker : ce que ça veut dire, et les mots de passe enregistrés de
+                // l'hôte utilisables sans invite.
+                let sudo = match prompt.kind {
+                    SecretKind::DockerSudo { retry } => {
+                        let mut info = column![ui::danger_box(t, t!("secret-docker-sudo-info"))]
+                            .spacing(t.spacing.x(1.0));
+                        if retry {
+                            info = info.push(
+                                text(t!("secret-docker-sudo-retry"))
+                                    .size(t.text.md)
+                                    .color(c.error),
+                            );
+                        }
+                        let saved = self.docker_sudo_saved(prompt.host_id);
+                        if !saved.is_empty() {
+                            let mut buttons = row![].spacing(t.spacing.x(1.0));
+                            for (id, name) in saved {
+                                buttons = buttons.push(ui::secondary_button(
+                                    t,
+                                    t!("secret-docker-sudo-saved", name = name.as_str()),
+                                    Some(Message::DockerSudoSaved(id)),
+                                ));
+                            }
+                            info = info.push(buttons);
+                        }
+                        Some(info)
+                    }
+                    _ => None,
+                };
                 column![
                     text(title).size(t.text.h4).color(c.text),
                     ui::caption(t, host.map(Host::label).unwrap_or_default()),
+                    sudo.map_or_else(|| Element::from(Space::new()), Element::from),
                     ui::secret_field(
                         t,
                         &placeholder,
@@ -698,7 +731,7 @@ impl App {
                             .text_size(t.text.md)
                             .into()
                     },
-                    if telnet {
+                    if telnet || matches!(prompt.kind, SecretKind::DockerSudo { .. }) {
                         Space::new().into()
                     } else if self.vault.vault().is_some() {
                         Element::from(

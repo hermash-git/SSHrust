@@ -3,19 +3,24 @@
 //! secret, rebonds). Chaque requête ouvre un canal vers le socket Docker du serveur ; les flux
 //! (journaux, statistiques) sont regroupés avant d'être envoyés au plugin.
 //!
+//! Chemin vers le démon (étape 28c), choisi une fois par connexion avant toute demande : le
+//! socket, sinon `docker system dial-stdio` (même API), sinon `sudo -n`, sinon SSHRUST
+//! demande à l'utilisateur s'il veut `sudo` (mot de passe gardé pour cette connexion
+//! seulement, jamais vu par le plugin).
+//!
 //! Abandonner l'abonnement arrête tout : la session et les requêtes en cours sont libérées
 //! avec la tâche.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
 use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
-use sshrust_core::Session;
-use sshrust_core::docker::{DEFAULT_SOCKET, DockerError};
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use sshrust_core::docker::{DEFAULT_SOCKET, DockerError, DockerRoute, Sudo};
+use sshrust_core::{Session, Zeroizing};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::session::{self, Connection, SecretSlot};
@@ -32,6 +37,27 @@ pub const STREAM_EVERY: Duration = Duration::from_millis(250);
 /// Requêtes simples en cours et flux ouverts au plus, par lancement de plugin.
 pub const MAX_CALLS: usize = 16;
 pub const MAX_STREAMS: usize = 4;
+
+/// Mots de passe sudo essayés au plus par connexion.
+pub const MAX_SUDO_TRIES: usize = 3;
+/// Sans réponse à la question sudo (fenêtre fermée par le verrouillage…), Docker est utilisé
+/// sans sudo.
+const SUDO_WAIT: Duration = Duration::from_secs(5 * 60);
+
+/// Réponse de l'utilisateur à la question sudo : `None` = sans sudo.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SudoAnswer(pub Option<Zeroizing<String>>);
+
+impl std::fmt::Debug for SudoAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Jamais le mot de passe.
+        f.write_str(if self.0.is_some() {
+            "SudoAnswer(yes)"
+        } else {
+            "SudoAnswer(no)"
+        })
+    }
+}
 
 /// Socket Docker du serveur. `SSHRUST_DOCKER_SOCKET` le remplace (essais : faux démon).
 pub fn socket() -> String {
@@ -60,6 +86,8 @@ pub enum DockerCommand {
         owner: Owner,
         id: String,
     },
+    /// Réponse à [`DockerEvent::NeedSudo`].
+    Sudo(SudoAnswer),
 }
 
 impl DockerCommand {
@@ -68,12 +96,14 @@ impl DockerCommand {
             Self::Call { owner, .. } | Self::Stream { owner, .. } | Self::Cancel { owner, .. } => {
                 *owner
             }
+            Self::Sudo(_) => (usize::MAX, 0),
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
             Self::Call { id, .. } | Self::Stream { id, .. } | Self::Cancel { id, .. } => id,
+            Self::Sudo(_) => "",
         }
     }
 }
@@ -82,6 +112,15 @@ impl DockerCommand {
 #[derive(Debug, Clone)]
 pub enum DockerEvent {
     Ready(UnboundedSender<DockerCommand>),
+    /// Le démon refuse l'utilisateur et sudo demande un mot de passe : SSHRUST pose la
+    /// question (`retry` = le mot de passe précédent a été refusé).
+    NeedSudo {
+        retry: bool,
+    },
+    /// Chemin choisi (affiché à l'utilisateur) : `true` = par sudo.
+    Route {
+        sudo: bool,
+    },
     Reply {
         owner: Owner,
         id: String,
@@ -144,16 +183,32 @@ async fn run(
     let (commands, mut orders) = unbounded_channel();
     let _ = output.send((host_id, DockerEvent::Ready(commands))).await;
     // Résultats des tâches de requête, renvoyés à l'interface dans l'ordre d'arrivée.
+    let mut backlog = VecDeque::new();
+    let Some(route) =
+        resolve_route(host_id, &session, socket, &mut orders, &mut backlog, output).await
+    else {
+        return Ok(());
+    };
+    let sudo = matches!(route, DockerRoute::Command(Some(_)));
+    let _ = output.send((host_id, DockerEvent::Route { sudo })).await;
+    let route = Arc::new(route);
     let (results, mut done) = unbounded_channel::<DockerEvent>();
     let mut running: HashMap<(Owner, String), (bool, JoinHandle<()>)> = HashMap::new();
     let mut probe = tokio::time::interval(Duration::from_secs(15));
     probe.tick().await;
     loop {
         tokio::select! {
-            order = orders.recv() => {
+            order = async {
+                match backlog.pop_front() {
+                    Some(order) => Some(order),
+                    None => orders.recv().await,
+                }
+            } => {
                 let Some(order) = order else { break };
                 let key = (order.owner(), order.id().to_owned());
                 match order {
+                    // Plus de question après le choix du chemin.
+                    DockerCommand::Sudo(_) => {}
                     DockerCommand::Cancel { owner, id } => {
                         if let Some((_, task)) = running.remove(&key) {
                             task.abort();
@@ -182,7 +237,7 @@ async fn run(
                         }
                         let task = tokio::spawn(execute(
                             session.clone(),
-                            socket.clone(),
+                            route.clone(),
                             command,
                             results.clone(),
                         ));
@@ -226,10 +281,86 @@ async fn run(
     Ok(())
 }
 
+/// Essai du chemin : `/_ping` répond même sans droits sur les conteneurs.
+async fn ping(session: &Session, route: &DockerRoute) -> Result<(), DockerError> {
+    session
+        .docker_request(route, "GET", "/_ping", None, 4096)
+        .await
+        .map(drop)
+}
+
+/// Choisit le chemin vers le démon. Les demandes arrivées pendant ce temps attendent dans
+/// `backlog` (une annulation retire la demande). `None` : l'interface a quitté.
+async fn resolve_route(
+    host_id: u64,
+    session: &Session,
+    socket: String,
+    orders: &mut UnboundedReceiver<DockerCommand>,
+    backlog: &mut VecDeque<DockerCommand>,
+    output: &mut Sender<(u64, DockerEvent)>,
+) -> Option<DockerRoute> {
+    let direct = DockerRoute::Socket(socket);
+    match ping(session, &direct).await {
+        Err(DockerError::SocketRefused { .. }) => {}
+        _ => return Some(direct),
+    }
+    let command = DockerRoute::Command(None);
+    match ping(session, &command).await {
+        Ok(()) => return Some(command),
+        Err(e) if e.wants_sudo() => {}
+        // Pas de `docker` utilisable : l'erreur du socket est la plus parlante.
+        Err(DockerError::NoDialStdio(_) | DockerError::CommandRefused) => return Some(direct),
+        Err(_) => return Some(command),
+    }
+    let quiet = DockerRoute::Command(Some(Sudo::NoPassword));
+    match ping(session, &quiet).await {
+        Ok(()) => return Some(quiet),
+        Err(DockerError::SudoPasswordNeeded) => {}
+        // sudo interdit à cet utilisateur : les demandes diront « permission denied ».
+        Err(_) => return Some(command),
+    }
+    for attempt in 0..MAX_SUDO_TRIES {
+        let ask = DockerEvent::NeedSudo { retry: attempt > 0 };
+        let _ = output.send((host_id, ask)).await;
+        let answer = loop {
+            let order = match tokio::time::timeout(SUDO_WAIT, orders.recv()).await {
+                Ok(Some(order)) => order,
+                Ok(None) => return None,
+                Err(_) => break None,
+            };
+            match order {
+                DockerCommand::Sudo(SudoAnswer(answer)) => break answer,
+                DockerCommand::Cancel { owner, id } => {
+                    let before = backlog.len();
+                    backlog.retain(|c| !(c.owner() == owner && c.id() == id));
+                    if backlog.len() != before {
+                        let end = DockerEvent::End {
+                            owner,
+                            id,
+                            error: None,
+                        };
+                        let _ = output.send((host_id, end)).await;
+                    }
+                }
+                other => backlog.push_back(other),
+            }
+        };
+        let Some(password) = answer else {
+            return Some(command);
+        };
+        let sudo = DockerRoute::Command(Some(Sudo::Password(password)));
+        match ping(session, &sudo).await {
+            Err(DockerError::SudoRefused(_)) => {}
+            _ => return Some(sudo),
+        }
+    }
+    Some(command)
+}
+
 /// Exécute une requête (ou suit un flux) et envoie son résultat.
 async fn execute(
     session: Arc<Session>,
-    socket: String,
+    route: Arc<DockerRoute>,
     command: DockerCommand,
     results: UnboundedSender<DockerEvent>,
 ) {
@@ -243,7 +374,7 @@ async fn execute(
         } => {
             let reply = session
                 .docker_request(
-                    &socket,
+                    &route,
                     &method,
                     &path,
                     body.as_deref().map(str::as_bytes),
@@ -266,13 +397,13 @@ async fn execute(
             let _ = results.send(event);
         }
         DockerCommand::Stream { owner, id, path } => {
-            let error = follow(&session, &socket, owner, &id, &path, &results)
+            let error = follow(&session, &route, owner, &id, &path, &results)
                 .await
                 .err()
                 .map(|e| describe(&e));
             let _ = results.send(DockerEvent::End { owner, id, error });
         }
-        DockerCommand::Cancel { .. } => {}
+        DockerCommand::Cancel { .. } | DockerCommand::Sudo(_) => {}
     }
 }
 
@@ -281,13 +412,13 @@ async fn execute(
 /// dit combien d'octets ont été sautés (le plugin ne peut pas être noyé).
 async fn follow(
     session: &Session,
-    socket: &str,
+    route: &DockerRoute,
     owner: Owner,
     id: &str,
     path: &str,
     results: &UnboundedSender<DockerEvent>,
 ) -> Result<(), DockerError> {
-    let mut stream = session.docker_stream(socket, path).await?;
+    let mut stream = session.docker_stream(route, path).await?;
     if !(200..300).contains(&stream.status) {
         // Message d'erreur du démon (JSON court) donné tel quel.
         let mut body = Vec::new();

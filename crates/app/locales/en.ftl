@@ -844,6 +844,11 @@ palette-filter-passwords = Passwords
 palette-type-password = Type the password "{ $name }"
 secret-session-password-title = Password "{ $name }"
 secret-session-password = Password to type in the session
+secret-docker-sudo-title = Use sudo for Docker?
+secret-docker-sudo = sudo password
+secret-docker-sudo-info = Docker refuses this user. SSHRUST can run Docker with sudo: the password goes to sudo on the server, never to the plugin, and is kept for this connection only. Root access. Cancel = Docker without sudo.
+secret-docker-sudo-retry = Password refused by sudo.
+secret-docker-sudo-saved = Use "{ $name }"
 keychain-kind-session-password = password "{ $name }"
 settings-password-prompts = Offer saved passwords
 settings-password-prompts-hint = When a password prompt shows up, a bar offers to type the host's one. Nothing is ever sent without a click.

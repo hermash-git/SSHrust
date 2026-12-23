@@ -352,6 +352,7 @@ impl App {
         }
         self.remembered.clear();
         self.remembered_actions.clear();
+        self.remembered_sudo.clear();
         // Une invite de secret d'action fermée par le verrouillage arrête sa chaîne.
         if let Some(Modal::Secret(SecretPrompt {
             kind: SecretKind::Action { tab, .. },

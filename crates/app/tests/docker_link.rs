@@ -1,6 +1,8 @@
 //! Connexion Docker des plugins, de bout en bout : la VRAIE tâche (`docker_link::stream`, comme
 //! l'abonnement de l'app) ouvre une session SSH sur le serveur de test, puis joint un faux démon
-//! Docker (socket Unix de cette machine) par des canaux `direct-streamlocal`.
+//! Docker (socket Unix de cette machine) par des canaux `direct-streamlocal`. Puis, socket
+//! absent, le repli `docker system dial-stdio` (faux `docker` et faux `sudo` du serveur de
+//! test) et la question sudo.
 //!
 //! `SSHRUST_TEST_FP=SHA256:… cargo test -p sshrust-app --test docker_link -- --ignored --nocapture`
 
@@ -9,7 +11,7 @@
 use std::time::Duration;
 
 use iced::futures::StreamExt;
-use sshrust_app::docker_link::{self, DockerCommand, DockerEvent};
+use sshrust_app::docker_link::{self, DockerCommand, DockerEvent, SudoAnswer};
 use sshrust_app::session::{Connection, SecretSlot};
 use sshrust_core::{HostAuth, HostKeyPolicy, Protocol, Target, Zeroizing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -123,6 +125,10 @@ async fn plugins_reach_docker_through_the_link_task() {
         DockerEvent::Ready(commands) => commands,
         other => panic!("Ready attendu : {other:?}"),
     };
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Route { sudo: false }
+    ));
     let owner = (0, 1);
 
     // Requête simple.
@@ -202,34 +208,120 @@ async fn plugins_reach_docker_through_the_link_task() {
         "plus rien après l'annulation"
     );
 
-    // Socket absent : erreur pour la requête, la connexion reste utilisable.
+    // Socket absent : repli par `docker system dial-stdio` (faux `docker` pointé sur ce démon).
     drop(events);
-    let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
-    let data = (
-        9,
-        data.1,
-        secret,
-        dir.join("missing.sock").to_string_lossy().into_owned(),
-    );
-    let mut events = Box::pin(docker_link::stream(&data));
+    let run = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("sshtest/run");
+    let _fake = FakeDocker(run.clone());
+    std::fs::write(
+        run.join("fakedocker.target"),
+        socket.to_string_lossy().as_bytes(),
+    )
+    .unwrap();
+    let missing = dir.join("missing.sock").to_string_lossy().into_owned();
+    let open = |data: &(u64, Connection, SecretSlot, String)| {
+        let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
+        (9, data.1.clone(), secret, missing.clone())
+    };
+    let version = |id: &str| DockerCommand::Call {
+        owner,
+        id: id.into(),
+        method: "GET".into(),
+        path: "/version".into(),
+        body: None,
+    };
+    let fallback = open(&data);
+    let mut events = Box::pin(docker_link::stream(&fallback));
     let commands = match next(&mut events).await {
         DockerEvent::Ready(commands) => commands,
         other => panic!("Ready attendu : {other:?}"),
     };
+    commands.send(version("x")).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Route { sudo: false }
+    ));
+    match next(&mut events).await {
+        DockerEvent::Reply { id, status, .. } => assert_eq!((id.as_str(), status), ("x", 200)),
+        other => panic!("réponse par dial-stdio attendue : {other:?}"),
+    }
+    println!("repli dial-stdio : OK");
+
+    // Démon qui refuse l'utilisateur : SSHRUST demande sudo ; mauvais mot de passe redemandé,
+    // la demande en attente part après le bon.
+    drop(events);
+    std::fs::write(run.join("fakedocker.mode"), "denied").unwrap();
+    let uid = {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self").unwrap().uid()
+    };
+    let _ = std::fs::remove_file(format!("/tmp/fake-sudo-{uid}"));
+    let denied = open(&data);
+    let mut events = Box::pin(docker_link::stream(&denied));
+    let commands = match next(&mut events).await {
+        DockerEvent::Ready(commands) => commands,
+        other => panic!("Ready attendu : {other:?}"),
+    };
+    commands.send(version("s")).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::NeedSudo { retry: false }
+    ));
+    let answer = |p: &str| DockerCommand::Sudo(SudoAnswer(Some(Zeroizing::new(p.into()))));
+    assert!(!format!("{:?}", answer("sshrust-test")).contains("sshrust-test"));
+    commands.send(answer("wrong")).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::NeedSudo { retry: true }
+    ));
+    commands.send(answer("sshrust-test")).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Route { sudo: true }
+    ));
+    match next(&mut events).await {
+        DockerEvent::Reply { id, status, .. } => assert_eq!((id.as_str(), status), ("s", 200)),
+        other => panic!("réponse par sudo attendue : {other:?}"),
+    }
+    println!("sudo : OK");
+
+    // Sans sudo : la demande dit « permission denied ».
+    drop(events);
+    let refused = open(&data);
+    let mut events = Box::pin(docker_link::stream(&refused));
+    let commands = match next(&mut events).await {
+        DockerEvent::Ready(commands) => commands,
+        other => panic!("Ready attendu : {other:?}"),
+    };
+    commands.send(version("n")).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::NeedSudo { retry: false }
+    ));
     commands
-        .send(DockerCommand::Call {
-            owner,
-            id: "x".into(),
-            method: "GET".into(),
-            path: "/version".into(),
-            body: None,
-        })
+        .send(DockerCommand::Sudo(SudoAnswer(None)))
         .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Route { sudo: false }
+    ));
     match next(&mut events).await {
         DockerEvent::End {
             error: Some(error), ..
-        } => println!("socket absent : {error}"),
-        other => panic!("erreur attendue : {other:?}"),
+        } => {
+            assert!(error.contains("permission denied"), "{error}");
+            println!("sans sudo : {error}");
+        }
+        other => panic!("refus attendu : {other:?}"),
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Remet le faux `docker` du serveur de test dans son état normal.
+struct FakeDocker(std::path::PathBuf);
+
+impl Drop for FakeDocker {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("fakedocker.target"));
+        let _ = std::fs::remove_file(self.0.join("fakedocker.mode"));
+    }
 }

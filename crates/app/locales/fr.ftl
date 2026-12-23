@@ -859,6 +859,11 @@ palette-filter-passwords = Mots de passe
 palette-type-password = Taper le mot de passe « { $name } »
 secret-session-password-title = Mot de passe « { $name } »
 secret-session-password = Mot de passe à taper dans la session
+secret-docker-sudo-title = Utiliser sudo pour Docker ?
+secret-docker-sudo = Mot de passe sudo
+secret-docker-sudo-info = Docker refuse cet utilisateur. SSHRUST peut lancer Docker avec sudo : le mot de passe est donné à sudo sur le serveur, jamais au plugin, et gardé pour cette connexion seulement. Accès root. Annuler = Docker sans sudo.
+secret-docker-sudo-retry = Mot de passe refusé par sudo.
+secret-docker-sudo-saved = Utiliser « { $name } »
 keychain-kind-session-password = mot de passe « { $name } »
 settings-password-prompts = Proposer les mots de passe enregistrés
 settings-password-prompts-hint = Quand une invite de mot de passe apparaît, une barre propose de taper celui de l’hôte. Rien n’est jamais envoyé sans un clic.

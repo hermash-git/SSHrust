@@ -49,6 +49,11 @@ pub enum SecretKind {
         tab: TabId,
         password: u64,
     },
+    /// Mot de passe sudo pour la connexion Docker de l'hôte (étape 28c) : donné à `sudo`
+    /// sur le serveur, jamais au plugin. `retry` = le précédent a été refusé.
+    DockerSudo {
+        retry: bool,
+    },
 }
 
 pub struct SecretPrompt {
@@ -178,6 +183,8 @@ pub struct App {
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Secrets d'actions « mémorisés pour cette session », par identifiant d'action.
     pub(crate) remembered_actions: HashMap<u64, Zeroizing<String>>,
+    /// Mots de passe sudo pour Docker mémorisés pour cette session de SSHRUST, par hôte.
+    pub(crate) remembered_sudo: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
     pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
@@ -293,6 +300,8 @@ pub enum Message {
     SecretRemember(bool),
     SecretSubmit,
     CancelModal,
+    /// Mot de passe enregistré de l'hôte (étape 25) utilisé pour sudo Docker.
+    DockerSudoSaved(u64),
     // Clé d'hôte
     HostKeyProbed(u64, Result<PublicKey, String>),
     AcceptHostKey,
@@ -394,6 +403,7 @@ impl App {
             update: Default::default(),
             remembered: HashMap::new(),
             remembered_actions: HashMap::new(),
+            remembered_sudo: HashMap::new(),
             probing: HashSet::new(),
             vault,
             lock_screen,
@@ -1267,7 +1277,14 @@ impl App {
             }
             Message::Settings(message) => return self.settings_update(message),
             Message::Plugin(message) => return self.plugin_update(message),
-            Message::Docker((host_id, event)) => self.on_docker_event(host_id, event),
+            Message::Docker((host_id, event)) => {
+                let asked = matches!(event, crate::docker_link::DockerEvent::NeedSudo { .. });
+                self.on_docker_event(host_id, event);
+                // Question sudo ouverte : le champ du mot de passe reçoit la saisie.
+                if asked && matches!(self.modal, Some(Modal::Secret(_))) {
+                    return iced::widget::operation::focus(SECRET_INPUT);
+                }
+            }
             Message::DockerTick => self.docker_tick(),
             Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
@@ -1502,6 +1519,13 @@ impl App {
                         save_to_vault,
                         reconnect_tab,
                     } = prompt;
+                    if let SecretKind::DockerSudo { .. } = kind {
+                        if remember {
+                            self.remembered_sudo.insert(host_id, value.clone());
+                        }
+                        self.docker_sudo_answer(host_id, Some(value));
+                        return Task::none();
+                    }
                     if let SecretKind::SessionPassword { tab, password } = kind {
                         return self.password_submitted(
                             tab,
@@ -1548,15 +1572,35 @@ impl App {
                     return saved;
                 }
             }
-            Message::CancelModal => {
-                if let Some(Modal::Secret(SecretPrompt {
+            Message::CancelModal => match self.modal.take() {
+                Some(Modal::Secret(SecretPrompt {
                     kind: SecretKind::Action { tab, .. },
                     ..
-                })) = self.modal.take()
-                    && let Some(tab) = self.tab_mut(tab)
+                })) => {
+                    if let Some(tab) = self.tab_mut(tab) {
+                        let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+                        tab.stop_logon(&t!("logon-no-secret", index = index));
+                    }
+                }
+                Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::DockerSudo { .. },
+                    host_id,
+                    ..
+                })) => self.docker_sudo_answer(host_id, None),
+                _ => {}
+            },
+            Message::DockerSudoSaved(password) => {
+                if let Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::DockerSudo { .. },
+                    host_id,
+                    ..
+                })) = &self.modal
                 {
-                    let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
-                    tab.stop_logon(&t!("logon-no-secret", index = index));
+                    let host_id = *host_id;
+                    if let Some(secret) = self.known_password(password) {
+                        self.modal = None;
+                        self.docker_sudo_answer(host_id, Some(secret));
+                    }
                 }
             }
             Message::LogonTick(now) => {

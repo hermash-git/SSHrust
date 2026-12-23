@@ -13,8 +13,10 @@ use sshrust_core::Host;
 use sshrust_plugin::api::{Event, Request};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::app::{App, Message};
-use crate::docker_link::{DockerCommand, DockerEvent, Owner};
+use sshrust_core::Zeroizing;
+
+use crate::app::{App, Message, Modal, SecretKind, SecretPrompt};
+use crate::docker_link::{DockerCommand, DockerEvent, Owner, SudoAnswer};
 use crate::session::{Connection, SecretSlot};
 
 /// Connexion fermée après ce délai sans demande ni flux.
@@ -31,6 +33,8 @@ pub struct Link {
     /// Demandes en cours (pour les terminer si la connexion tombe).
     pub active: HashSet<(Owner, String)>,
     pub last_used: Instant,
+    /// Chemin choisi : par sudo (`None` tant qu'il n'est pas choisi).
+    pub sudo: Option<bool>,
 }
 
 impl Link {
@@ -41,6 +45,7 @@ impl Link {
             pending: Vec::new(),
             active: HashSet::new(),
             last_used: Instant::now(),
+            sudo: None,
         }
     }
 }
@@ -237,6 +242,12 @@ impl App {
                 }
                 link.commands = Some(commands);
             }
+            DockerEvent::NeedSudo { retry } => self.docker_need_sudo(host_id, retry),
+            DockerEvent::Route { sudo } => {
+                if let Some(link) = self.docker.links.get_mut(&host_id) {
+                    link.sudo = Some(sudo);
+                }
+            }
             DockerEvent::Reply {
                 owner,
                 id,
@@ -271,6 +282,63 @@ impl App {
         }
     }
 
+    /// Docker refuse l'utilisateur : SSHRUST demande s'il faut sudo (mot de passe mémorisé
+    /// pour cette session de SSHRUST : réutilisé sans question, sauf s'il vient d'être refusé).
+    fn docker_need_sudo(&mut self, host_id: u64, retry: bool) {
+        if retry {
+            self.remembered_sudo.remove(&host_id);
+        } else if let Some(secret) = self.remembered_sudo.get(&host_id).cloned() {
+            self.docker_sudo_answer(host_id, Some(secret));
+            return;
+        }
+        // Une autre fenêtre est ouverte : pas de sudo (les demandes diront « permission
+        // denied » ; une nouvelle connexion reposera la question).
+        if self.modal.is_some() || self.lock_screen.is_some() {
+            self.docker_sudo_answer(host_id, None);
+            return;
+        }
+        self.modal = Some(Modal::Secret(SecretPrompt {
+            host_id,
+            kind: SecretKind::DockerSudo { retry },
+            value: Zeroizing::new(String::new()),
+            remember: false,
+            save_to_vault: false,
+            reconnect_tab: None,
+        }));
+    }
+
+    /// Réponse à la question sudo, envoyée à la connexion Docker de l'hôte.
+    pub(crate) fn docker_sudo_answer(&mut self, host_id: u64, answer: Option<Zeroizing<String>>) {
+        if let Some(commands) = self
+            .docker
+            .links
+            .get(&host_id)
+            .and_then(|l| l.commands.as_ref())
+        {
+            let _ = commands.send(DockerCommand::Sudo(SudoAnswer(answer)));
+        }
+    }
+
+    /// Mots de passe enregistrés de l'hôte (étape 25) dont le secret est connu sans invite
+    /// (mémorisé ou dans le trousseau ouvert) : (identifiant, nom).
+    pub(crate) fn docker_sudo_saved(&self, host_id: u64) -> Vec<(u64, String)> {
+        self.host(host_id)
+            .map(|h| h.passwords.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| self.known_password(p.id).is_some())
+            .map(|p| (p.id, p.name))
+            .collect()
+    }
+
+    /// Secret d'un mot de passe enregistré, s'il est connu sans invite.
+    pub(crate) fn known_password(&self, id: u64) -> Option<Zeroizing<String>> {
+        self.remembered_actions
+            .get(&id)
+            .cloned()
+            .or_else(|| self.vault.vault().and_then(|v| v.action(id)))
+    }
+
     fn docker_done(&mut self, host_id: u64, owner: Owner, id: &str) {
         if let Some(link) = self.docker.links.get_mut(&host_id) {
             link.active.remove(&(owner, id.to_owned()));
@@ -283,5 +351,70 @@ impl App {
         if self.plugins.generation(index) == Some(generation) {
             self.plugins.send_event(index, event);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use tokio::sync::mpsc::unbounded_channel;
+
+    fn answer(rx: &mut tokio::sync::mpsc::UnboundedReceiver<DockerCommand>) -> Option<String> {
+        match rx.try_recv() {
+            Ok(DockerCommand::Sudo(SudoAnswer(answer))) => answer
+                .map(|a| a.as_str().to_owned())
+                .or(Some(String::new())),
+            other => panic!("réponse sudo attendue : {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sudo_is_asked_by_sshrust_and_kept_only_when_remembered() {
+        let mut app = App::with(None, Settings::default(), None);
+        let (tx, mut rx) = unbounded_channel();
+        let mut link = Link::new();
+        link.commands = Some(tx);
+        app.docker.links.insert(7, link);
+
+        // Fenêtre de SSHRUST : Annuler = sans sudo.
+        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Secret(SecretPrompt {
+                host_id: 7,
+                kind: SecretKind::DockerSudo { retry: false },
+                save_to_vault: false,
+                ..
+            }))
+        ));
+        let _ = app.update(Message::CancelModal);
+        assert!(app.modal.is_none());
+        assert_eq!(answer(&mut rx), Some(String::new()));
+
+        // Mot de passe tapé et mémorisé : envoyé à la connexion, réutilisé sans question.
+        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        let _ = app.update(Message::SecretInput("pw".into()));
+        let _ = app.update(Message::SecretRemember(true));
+        let _ = app.update(Message::SecretSubmit);
+        assert_eq!(answer(&mut rx), Some("pw".into()));
+        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        assert!(app.modal.is_none(), "mémorisé : pas de question");
+        assert_eq!(answer(&mut rx), Some("pw".into()));
+        // Refusé par sudo : oublié et redemandé.
+        app.on_docker_event(7, DockerEvent::NeedSudo { retry: true });
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::Secret(SecretPrompt {
+                kind: SecretKind::DockerSudo { retry: true },
+                ..
+            }))
+        ));
+        assert!(!app.remembered_sudo.contains_key(&7));
+
+        // Le chemin choisi est retenu pour la connexion.
+        app.modal = None;
+        app.on_docker_event(7, DockerEvent::Route { sudo: true });
+        assert_eq!(app.docker.links[&7].sudo, Some(true));
     }
 }
