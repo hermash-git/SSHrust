@@ -95,11 +95,19 @@ Goal: the main screen, the one used most.
 
 ## 10. Plugin page [v0.4]
 
-- Sidebar: a "PLUGINS" group under "SECURITY", up to two sections per plugin (title from its manifest, in the interface language); also in the command palette.
-- Header drawn by SSHRUST that the plugin cannot hide: name · version · "Unofficial plugin" pill · section · author · "SSHRUST is not responsible for it" · link to its settings.
+- Sidebar: a "PLUGINS" group under "SECURITY", always headed by a "Plugins" entry (number of plugins, or "N ↑" when updates are available), then up to two sections per plugin (title from its manifest, in the interface language); also in the command palette.
+- A section opens as a page (whole screen) or as a window over the current page (at most 760 × 600, Escape or "Close"); the plugin chooses the default, the user chooses per section on the Plugins page.
+- Header drawn by SSHRUST that the plugin cannot hide: name · version · green "Official plugin" or orange "Unofficial plugin" pill · section · author · "SSHRUST is not responsible for it" · link to its settings.
 - Below: the page described by the plugin (columns, rows, cards, texts, buttons, fields, switches, lists, tables, log, badges), drawn with the SSHRUST theme. No password field.
 - Stopped plugin: the reason (too long, too much memory, crash, invalid answer) and "Restart". Refused request: message on the page.
-- Status bar: "Plugin … · unofficial · sees no secret".
+- Status bar: "Plugin … · official" or "· unofficial", "· sees no secret".
+
+## 11. Plugins page [v0.4]
+
+- Warning (a plugin is someone else’s program, isolated), plugin folder and "Refresh".
+- "Install from GitHub": `owner/repository` field → confirmation card **before anything is written**: name, version, origin, signing key, permissions with one switch each, green "official" box or red "unofficial, SSHRUST is not responsible" box.
+- State of the last check ("Official list #N verified", error) and "Check now".
+- One card per plugin: status, pill, origin and key, "Enabled", one switch per permission, Page / Window per section, "Remove the approval", "Update available: X" + "Update", "Check for an update", "Go back to version …", "Uninstall" (confirmed). A withdrawn version shows a red box and does not run.
 
 ## Cross-cutting
 

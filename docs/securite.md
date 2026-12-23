@@ -559,9 +559,8 @@ de référence en a un vrai (`SUDO_ACCESS=true`), non lancée ici.
 
 Code : `crates/plugin-api` (protocole), `crates/plugin` (bac à sable, manifeste, accords,
 stockage, fil dédié), `crates/app/src/plugins.rs` et `plugin_view.rs` (interface). Guide des
-auteurs : [plugins.fr.md](plugins.fr.md). L’installation depuis GitHub et les signatures
-arrivent à l’étape 27b : pour l’instant un plugin est copié à la main dans le dossier des
-plugins et **tous les plugins sont affichés « non officiels »**.
+auteurs : [plugins.fr.md](plugins.fr.md). Installation depuis GitHub, signatures et plugins
+officiels : voir la section suivante (27b).
 
 Menaces : un plugin qui lit des secrets, touche aux fichiers ou au réseau, fige ou remplit
 l’app, ou imite une page de SSHRUST pour faire taper un mot de passe.
@@ -584,7 +583,7 @@ l’app, ou imite une page de SSHRUST pour faire taper un mot de passe.
   protocole : **jamais** un secret, un chemin de clé, une méthode d’authentification ni une
   empreinte) et `storage` (1 Mio, son propre fichier JSON en 0600). Rien d’autre en 0.1 : ni
   session, ni trousseau, ni réseau.
-- **Accord** : un nouveau plugin ne tourne pas. L’utilisateur l’autorise dans Réglages ›
+- **Accord** : un nouveau plugin ne tourne pas. L’utilisateur l’autorise sur la page
   Plugins, avec un interrupteur par permission et un encadré rouge « non officiel, SSHRUST n’en
   est pas responsable ». L’accord est gardé dans `plugins.toml` (0600, à côté de `hosts.toml`)
   **avec le SHA-256 de `plugin.wasm`** : un fichier modifié arrête le plugin jusqu’à un nouvel
@@ -602,8 +601,8 @@ l’app, ou imite une page de SSHRUST pour faire taper un mot de passe.
   (l’en-tête reste au-dessus). La limite de calcul est comptée en instructions : sur un
   ordinateur plus rapide, un plugin calcule plus longtemps par événement, jusqu’à environ une
   seconde du travail du Pi. La mémoire utilisée par `wasmi` lui-même pour charger un module
-  n’est pas comptée dans les 64 Mio (bornée par la limite de 32 Mo du module). Jusqu’à
-  l’étape 27b, rien ne prouve qui a écrit un plugin.
+  n’est pas comptée dans les 64 Mio (bornée par la limite de 32 Mo du module). Un plugin
+  copié à la main n’est jamais officiel et rien ne prouve qui l’a écrit.
 
 Tests : `crates/plugin/tests/runtime.rs` (10 modules WAT écrits à la main : imports, fonction
 de démarrage, boucle et récursion sans fin, mémoire, réponses invalides, pages trop grandes),
@@ -612,6 +611,59 @@ manifeste (noms réservés), des accords (empreinte, permissions) et du stockage
 `plugins::tests` dans l’app, et `tests/example.rs` (le vrai plugin d’exemple compilé depuis
 Rust : page, hôtes, stockage gardé entre deux lancements, tout refusé sans permission ;
 `--ignored`, demande la cible `wasm32-unknown-unknown`).
+
+## Plugins depuis GitHub et plugins officiels (27b) — 2026-12-23, à relire
+
+Code : `crates/plugin/src/package.rs` (release, signatures, installation), `official.rs`
+(liste officielle), `crates/app/src/plugin_install.rs` (téléchargement), `plugins.rs`
+(vérifications, mises à jour). Menaces : un paquet falsifié ou échangé, un plugin repris par
+quelqu’un d’autre, une vieille version vulnérable remise, un plugin communautaire qui se fait
+passer pour officiel.
+
+- **Paquets signés** : une release contient `<id>-<version>.wasm`, `<id>-<version>.toml` et un
+  `.minisig` minisign pour chacun. Chaque signature est vérifiée (`minisign-verify`, pas de
+  cryptographie maison) et son commentaire de confiance doit nommer le fichier
+  (`file:<nom>`) : un fichier renommé est refusé. Le manifeste doit avoir l’id et la version de
+  la release. Tout est téléchargé **en mémoire** ; rien n’est écrit avant l’accord de
+  l’utilisateur sur la carte de confirmation (clé, permissions, origine). L’installation écrit un
+  dossier temporaire complet, puis le renomme.
+- **Clé d’auteur retenue (confiance à la première utilisation)** : la `public_key` du manifeste
+  est retenue dans `plugins.toml` à la première installation ; une release signée par une autre
+  clé est refusée, comme une clé d’hôte changée. La changer = désinstaller puis réinstaller. Une
+  version qui n’est pas plus récente est refusée (pas de retour en arrière silencieux) ; la
+  version précédente est gardée pour un retour volontaire. Un id déjà installé depuis un autre
+  dépôt, ou copié à la main, est refusé.
+- **Plugins officiels** : une clé « plugins », distincte de celle des mises à jour de l’app, signe
+  la liste `official.toml` (release de `hermash-git/sshrust-plugins`). Un plugin n’est officiel
+  que si son dépôt est listé **et** si son paquet est signé par la clé « plugins » (la clé du
+  manifeste est alors ignorée) : reprendre un dépôt listé ne suffit pas pour livrer un paquet
+  « officiel ». L’id d’un plugin officiel est réservé à son dépôt.
+- **Retrait d’une version** : la liste peut retirer des versions (`[[revoked]]`) : elles ne
+  s’installent plus et ne se lancent plus. La liste porte un `serial` ; une liste plus ancienne
+  que celle gardée est refusée, pour qu’une vieille liste ne remette pas une version retirée. La
+  dernière liste valide est gardée sur le disque (0600, avec sa signature, revérifiée à la
+  lecture) : les pastilles restent justes hors ligne.
+- **Mises à jour** : vérifiées au démarrage au plus une fois par jour (selon le réglage des mises
+  à jour de l’app) ou à la demande ; installer une mise à jour passe par la même confirmation, et
+  une permission **nouvelle** est redemandée. Un plugin officiel tourne toujours dans le bac à
+  sable avec les seules permissions accordées.
+- **Surcharge d’essai** : `SSHRUST_GITHUB_API` (seul moyen d’utiliser `http`) et
+  `SSHRUST_PLUGINS_KEY`, honorée **seulement** avec `SSHRUST_GITHUB_API` ; jamais face au vrai
+  GitHub.
+- **Limites** : la première installation fait confiance à la clé trouvée (comme la première
+  connexion à un hôte). Si la clé « plugins » fuit, tous les plugins officiels sont exposés
+  jusqu’à ce que l’app intègre une nouvelle clé ; la liste des retraits limite les dégâts. GitHub
+  permet 60 requêtes anonymes par heure (une par plugin et par vérification). Tant que
+  l’utilisateur n’a pas généré la clé « plugins », l’app n’en intègre aucune et aucun plugin
+  n’est officiel. Pas encore essayé avec le vrai GitHub, ni sous Windows (renommage d’un dossier
+  ouvert).
+
+Tests : `crates/plugin/tests/package.rs` (signature falsifiée, fichier renommé, autre clé
+d’auteur, version non plus récente, release et manifeste différents, clé absente, chemin hors du
+dossier des plugins, liste officielle signée / nommée / jamais en arrière, release officielle
+signée par la clé « plugins »), `plugins::tests` (installation, mise à jour, retour,
+désinstallation ; officiel, réservé, retiré, vérification des mises à jour),
+`tests/example.rs` (le modèle de plugin compilé et lancé).
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 

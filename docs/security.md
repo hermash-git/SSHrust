@@ -549,8 +549,8 @@ reference Docker image has a real one (`SUDO_ACCESS=true`), not run here.
 
 Code: `crates/plugin-api` (protocol), `crates/plugin` (sandbox, manifest, approvals, storage,
 worker thread), `crates/app/src/plugins.rs` and `plugin_view.rs` (interface). Plugin authors'
-guide: [plugins.md](plugins.md). Installing from GitHub and signatures come in step 27b: for now
-a plugin is copied by hand into the plugin folder and **every plugin is shown as unofficial**.
+guide: [plugins.md](plugins.md). Installing from GitHub, signatures and official plugins: see
+the next section (27b).
 
 Threats: a plugin that reads secrets, touches files or the network, freezes or fills the app,
 or imitates a SSHRUST page to make the user type a password.
@@ -570,7 +570,7 @@ or imitates a SSHRUST page to make the user type a password.
 - **Permissions (0.1)**: `hosts.read` (id, name, address, port, user, folder, protocol: **never**
   a secret, a key path, an authentication method nor a fingerprint) and `storage` (1 MiB, its
   own JSON file in 0600). Nothing else exists in 0.1: no session, no keychain, no network.
-- **Approval**: a new plugin does not run. The user allows it in Settings › Plugins, with one
+- **Approval**: a new plugin does not run. The user allows it on the Plugins page, with one
   switch per permission and a red "unofficial, SSHRUST is not responsible" box. The approval is
   kept in `plugins.toml` (0600, next to `hosts.toml`) **with the SHA-256 of `plugin.wasm`**: a
   changed file stops the plugin until it is allowed again, and the file is re-read and its hash
@@ -586,7 +586,7 @@ or imitates a SSHRUST page to make the user type a password.
   above it). The computing limit is counted in instructions: on a faster computer a plugin
   computes longer per event, up to about one second of the Pi's work. Memory used by `wasmi`
   itself to load a module is not counted in the 64 MiB (bounded by the 32 MB module limit).
-  Until step 27b nothing proves who wrote a plugin.
+  A plugin copied by hand is never official and nothing proves who wrote it.
 
 Tests: `crates/plugin/tests/runtime.rs` (10 hand-written WAT modules: imports, start function,
 endless loop and recursion, memory, bad answers, oversized pages), `tests/worker.rs` (requests
@@ -594,6 +594,52 @@ granted and refused, request loop), unit tests of the manifest (reserved names),
 (hash, permissions) and storage, `plugins::tests` in the app, and `tests/example.rs` (the real
 example plugin built from Rust: page, hosts, storage kept across launches, everything refused
 without permissions; `--ignored`, needs the `wasm32-unknown-unknown` target).
+
+## Plugins from GitHub and official plugins (27b) — 2026-12-23, to be reviewed
+
+Code: `crates/plugin/src/package.rs` (release, signatures, installation), `official.rs`
+(official list), `crates/app/src/plugin_install.rs` (download), `plugins.rs` (checks,
+updates). Threats: a forged or swapped package, a plugin taken over by someone else, an old
+vulnerable version brought back, a community plugin passing as official.
+
+- **Signed packages**: a release holds `<id>-<version>.wasm`, `<id>-<version>.toml` and a
+  minisign `.minisig` for each. Every signature is checked (`minisign-verify`, no home-made
+  crypto) and its trusted comment must name the file (`file:<name>`): a renamed file is
+  refused. The manifest must have the release's id and version. Everything is downloaded **in
+  memory**; nothing is written before the user allowed it on the confirmation card (key,
+  permissions, origin). Installation writes a complete temporary folder, then renames it.
+- **Author key kept (trust on first use)**: the manifest's `public_key` is kept in
+  `plugins.toml` at the first installation; a release signed by another key is refused, like a
+  changed host key. Changing it means uninstalling and reinstalling. A version that is not newer
+  is refused (no silent downgrade); the previous version is kept for an explicit rollback. An id
+  already installed from another repository, or copied by hand, is refused.
+- **Official plugins**: a "plugins" key, distinct from the app's update key, signs the list
+  `official.toml` (release of `hermash-git/sshrust-plugins`). A plugin is official only if its
+  repository is listed **and** its package is signed by the "plugins" key (then the manifest's
+  own key is ignored): taking over a listed repository is not enough to ship an "official"
+  package. The id of an official plugin is reserved for its repository.
+- **Withdrawing a version**: the list can withdraw versions (`[[revoked]]`): they are no longer
+  installed nor started. The list has a `serial`; an older list than the kept one is refused,
+  so an old list cannot bring a withdrawn version back. The last valid list is kept on disk
+  (0600, with its signature, checked again when read): pills stay right offline.
+- **Updates**: checked at startup at most once a day (with the app's update setting) or on
+  demand; installing an update goes through the same confirmation, and a **new** permission is
+  asked again. An official plugin still runs in the sandbox with only the granted permissions.
+- **Test override**: `SSHRUST_GITHUB_API` (the only way to use `http`) and
+  `SSHRUST_PLUGINS_KEY`, honoured **only** together with `SSHRUST_GITHUB_API`; never against the
+  real GitHub.
+- **Limits**: the first installation trusts the key it finds (like the first connection to a
+  host). If the "plugins" key leaks, every official plugin is exposed until the app embeds a new
+  key; the withdrawal list limits the damage. GitHub allows 60 anonymous requests per hour (one
+  per plugin per check). Until the user generates the "plugins" key, the app embeds none and no
+  plugin is official. Not tested yet against the real GitHub, nor on Windows (renaming an open
+  folder).
+
+Tests: `crates/plugin/tests/package.rs` (forged signature, renamed file, other author key, not
+newer, release/manifest mismatch, missing key, path outside the plugin folder, official list
+signed / named / never going back, official release signed by the "plugins" key),
+`plugins::tests` (install, update, rollback, uninstall; official, reserved, withdrawn, update
+check), `tests/example.rs` (the plugin template built and run).
 
 ## Folders and inherited settings (22) — 2026-12-15
 

@@ -95,11 +95,19 @@ Objectif : écran principal, utilisé le plus souvent.
 
 ## 10. Page de plugin [v0.4]
 
-- Barre latérale : un groupe « PLUGINS » sous « SÉCURITÉ », jusqu’à deux sections par plugin (titre pris dans son manifeste, dans la langue de l’interface) ; aussi dans la palette de commandes.
-- En-tête dessiné par SSHRUST, impossible à masquer par le plugin : nom · version · pastille « Plugin non officiel » · section · auteur · « SSHRUST n’en est pas responsable » · lien vers ses réglages.
+- Barre latérale : un groupe « PLUGINS » sous « SÉCURITÉ », toujours en tête une entrée « Plugins » (nombre de plugins, ou « N ↑ » quand des mises à jour sont disponibles), puis jusqu’à deux sections par plugin (titre pris dans son manifeste, dans la langue de l’interface) ; aussi dans la palette de commandes.
+- Une section s’ouvre en page (tout l’écran) ou en fenêtre au-dessus de la page en cours (760 × 600 au plus, Échap ou « Fermer ») ; le plugin choisit la valeur par défaut, l’utilisateur choisit par section sur la page Plugins.
+- En-tête dessiné par SSHRUST, impossible à masquer par le plugin : nom · version · pastille verte « Plugin officiel » ou orange « Plugin non officiel » · section · auteur · « SSHRUST n’en est pas responsable » · lien vers ses réglages.
 - Dessous : la page décrite par le plugin (colonnes, rangées, cartes, textes, boutons, champs, interrupteurs, listes, tableaux, journal, pastilles), dessinée avec le thème de SSHRUST. Pas de champ de mot de passe.
 - Plugin arrêté : la raison (trop long, trop de mémoire, plantage, réponse invalide) et « Redémarrer ». Demande refusée : message sur la page.
-- Barre d’état : « Plugin … · non officiel · ne voit aucun secret ».
+- Barre d’état : « Plugin … · officiel » ou « · non officiel », « · ne voit aucun secret ».
+
+## 11. Page Plugins [v0.4]
+
+- Avertissement (un plugin est le programme de quelqu’un d’autre, isolé), dossier des plugins et « Actualiser ».
+- « Installer depuis GitHub » : champ `auteur/dépôt` → carte de confirmation **avant toute écriture** : nom, version, origine, clé de signature, permissions avec un interrupteur chacune, encadré vert « officiel » ou rouge « non officiel, SSHRUST n’en est pas responsable ».
+- État de la dernière vérification (« Liste officielle n° N vérifiée », erreur) et « Vérifier maintenant ».
+- Une carte par plugin : statut, pastille, origine et clé, « Activé », un interrupteur par permission, Page / Fenêtre par section, « Retirer l’autorisation », « Mise à jour disponible : X » + « Mettre à jour », « Rechercher une mise à jour », « Revenir à la version … », « Désinstaller » (confirmé). Une version retirée affiche un encadré rouge et ne se lance pas.
 
 ## Transverse
 

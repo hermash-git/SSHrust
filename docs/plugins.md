@@ -3,7 +3,8 @@
 # Writing a plugin (API 0.1, unstable)
 
 > The plugin API is **unstable** during the whole v0.4: it can change from one version to the
-> next. Installing from GitHub, signatures and official plugins arrive in step 27b.
+> next. A plugin built for one API version is refused, with a message, by a SSHRUST that does
+> not speak it.
 
 A plugin is a **WebAssembly module without any import**: it cannot open a file, the network, a
 clock or anything else on its own. It is a message machine: SSHRUST sends it an **event**, it
@@ -12,7 +13,7 @@ SSHRUST checks against the permissions you granted, then runs itself.
 
 ## Folder of a plugin
 
-One folder per plugin, named after its `id`, in the plugin folder shown in Settings › Plugins
+One folder per plugin, named after its `id`, in the plugin folder shown on the Plugins page
 (Linux: `~/.local/share/sshrust/plugins/`):
 
 ```
@@ -32,11 +33,16 @@ api = "0.1"                  # plugin API version
 author = "Me"
 description = { fr = "…", en = "…" }
 permissions = ["hosts.read", "storage"]
+public_key = "RWQ…"          # your minisign public key (required to install from GitHub)
 
 [[section]]                  # 2 at most, shown under "Plugins" in the sidebar
 id = "main"
 title = { fr = "Bonjour", en = "Hello" }   # French required, English optional
+display = "page"             # "page" (whole screen, default) or "popup" (window over the page)
 ```
+
+`display` is only a default: the user chooses Page or Window for each section on the Plugins
+page.
 
 Names reserved for SSHRUST (case and accents ignored), refused as plugin name or section title:
 SSHRUST, Terminal, Hosts / Hôtes, SFTP, Tunnels, Snippets, Keychain / Trousseau, Settings /
@@ -97,8 +103,13 @@ shown on its page and a "Restart" button.
 
 ## In Rust
 
-`crates/plugin-sdk` (temporary: it moves to its own repository in step 27b) writes the exports
-for you:
+`crates/plugin-sdk` writes the exports for you. It lives in the SSHRUST repository and is used
+as a git dependency **with the tag of the SSHRUST version you target** (the SDK and the API
+change together):
+
+```toml
+sshrust-plugin-sdk = { git = "https://github.com/hermash-git/SSHrust", tag = "v0.4.0" }
+```
 
 ```rust
 use sshrust_plugin_sdk::Plugin;
@@ -120,3 +131,53 @@ sshrust_plugin_sdk::plugin!(Hello);
 `cargo build --release --target wasm32-unknown-unknown`. A complete example (counter kept in the
 storage, host list, note, French and English) is in
 [`examples/plugin-hello`](../examples/plugin-hello).
+
+## Start from the template
+
+[`templates/plugin`](../templates/plugin) is the content of the template repository
+`sshrust-plugin-template`: a minimal plugin (counter kept in the storage), its manifest and a
+GitHub workflow that tests, builds, names, signs and publishes it. Its README gives the steps.
+
+## Publishing on GitHub
+
+Each plugin lives in **its own repository** and is updated by its releases, without waiting for a
+SSHRUST version. Users install it with `owner/repository` on the Plugins page. The **latest
+release** must hold, for the tag `vX.Y.Z`:
+
+| File | Content |
+|---|---|
+| `<id>-X.Y.Z.wasm` | the module |
+| `<id>-X.Y.Z.toml` | the manifest, with the same `id` and `version` |
+| `.minisig` of each | minisign signature whose trusted comment contains `file:<file name>` (minisign's default comment does) |
+
+SSHRUST downloads everything in memory, checks every signature against the manifest's
+`public_key`, and writes nothing before the user allowed it. It **keeps that key** at the first
+installation: a later release signed by another key is refused (like a changed host key). To
+change your key, users must uninstall and reinstall. A version that is not newer than the
+installed one is refused; the previous version is kept for "Go back to version …".
+
+Generate the key with minisign: `minisign -G -W -E` (`-W`: no password, for the CI secret;
+`-E`: classic Ed25519 key, the only kind SSHRUST reads; recent minisign versions need it). Put the **public** key
+in `public_key` and the content of the **secret** key in the repository secret
+`MINISIGN_SECRET_KEY`. Never commit the secret key.
+
+## Official plugins
+
+A plugin is **official** only if its repository is in the official list `official.toml`
+(release of `hermash-git/sshrust-plugins`, signed by the SSHRUST "plugins" key, distinct from
+the app key) **and** its release is signed by that same "plugins" key. Then:
+
+- the user sees a green "Official plugin" pill instead of the orange "Unofficial plugin" one;
+- the `id` of an official plugin is reserved: the same id from another repository is refused;
+- the list can withdraw a version (`[[revoked]]`): it is no longer installed nor started.
+
+The list has a number (`serial`): an older list than the one already kept is refused, so an old
+list cannot bring back a withdrawn version. An official plugin still runs in the sandbox with only
+the permissions the user granted.
+
+## Updates
+
+SSHRUST checks the official list and the latest release of each plugin installed from GitHub at
+startup (at most once a day, with the app's update setting) or with "Check now". An update shows
+on the plugin's card and as "N ↑" on the Plugins entry; "Update" shows the same confirmation as
+an installation and asks again for any **new** permission.

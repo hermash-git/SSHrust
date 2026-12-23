@@ -3,8 +3,8 @@
 # Écrire un plugin (API 0.1, instable)
 
 > L'API des plugins est **instable** pendant toute la v0.4 : elle peut changer d'une version à
-> l'autre. L'installation depuis GitHub, les signatures et les plugins officiels arrivent à
-> l'étape 27b.
+> l'autre. Un plugin écrit pour une version de l'API est refusé, avec un message, par un SSHRUST
+> qui ne la parle pas.
 
 Un plugin est un **module WebAssembly sans aucun import** : il ne peut ouvrir seul ni fichier, ni
 réseau, ni horloge, ni rien d'autre. C'est une machine à messages : SSHRUST lui envoie un
@@ -14,7 +14,7 @@ lui-même.
 
 ## Dossier d'un plugin
 
-Un dossier par plugin, au nom de son `id`, dans le dossier des plugins indiqué dans Réglages ›
+Un dossier par plugin, au nom de son `id`, dans le dossier des plugins indiqué sur la page
 Plugins (Linux : `~/.local/share/sshrust/plugins/`) :
 
 ```
@@ -34,11 +34,16 @@ api = "0.1"                  # version de l'API des plugins
 author = "Moi"
 description = { fr = "…", en = "…" }
 permissions = ["hosts.read", "storage"]
+public_key = "RWQ…"          # votre clé publique minisign (obligatoire pour installer depuis GitHub)
 
 [[section]]                  # 2 au plus, sous « Plugins » dans la barre latérale
 id = "main"
 title = { fr = "Bonjour", en = "Hello" }   # français obligatoire, anglais facultatif
+display = "page"             # "page" (tout l'écran, par défaut) ou "popup" (fenêtre au-dessus de la page)
 ```
+
+`display` n'est qu'une valeur par défaut : l'utilisateur choisit Page ou Fenêtre pour chaque
+section sur la page Plugins.
 
 Noms réservés à SSHRUST (casse et accents ignorés), refusés comme nom de plugin ou titre de
 section : SSHRUST, Terminal, Hôtes / Hosts, SFTP, Tunnels, Snippets, Trousseau / Keychain,
@@ -101,8 +106,13 @@ affichée sur sa page et un bouton « Redémarrer ».
 
 ## En Rust
 
-`crates/plugin-sdk` (provisoire : il passe dans son propre dépôt à l'étape 27b) écrit les exports
-à votre place :
+`crates/plugin-sdk` écrit les exports à votre place. Il vit dans le dépôt de SSHRUST et s'utilise
+comme dépendance git **avec le tag de la version de SSHRUST visée** (le SDK et l'API changent
+ensemble) :
+
+```toml
+sshrust-plugin-sdk = { git = "https://github.com/hermash-git/SSHrust", tag = "v0.4.0" }
+```
 
 ```rust
 use sshrust_plugin_sdk::Plugin;
@@ -124,3 +134,57 @@ sshrust_plugin_sdk::plugin!(Hello);
 `cargo build --release --target wasm32-unknown-unknown`. Un exemple complet (compteur gardé dans
 le stockage, liste des hôtes, note, en français et en anglais) est dans
 [`examples/plugin-hello`](../examples/plugin-hello).
+
+## Partir du modèle
+
+[`templates/plugin`](../templates/plugin) est le contenu du dépôt modèle
+`sshrust-plugin-template` : un plugin minimal (compteur gardé dans le stockage), son manifeste et
+un workflow GitHub qui le teste, le compile, le nomme, le signe et le publie. Son README donne les
+étapes.
+
+## Publier sur GitHub
+
+Chaque plugin vit dans **son propre dépôt** et se met à jour par ses releases, sans attendre une
+version de SSHRUST. On l'installe avec `auteur/dépôt` sur la page Plugins. La **dernière
+release** doit contenir, pour le tag `vX.Y.Z` :
+
+| Fichier | Contenu |
+|---|---|
+| `<id>-X.Y.Z.wasm` | le module |
+| `<id>-X.Y.Z.toml` | le manifeste, avec le même `id` et la même `version` |
+| `.minisig` de chacun | signature minisign dont le commentaire de confiance contient `file:<nom du fichier>` (le commentaire par défaut de minisign le fait) |
+
+SSHRUST télécharge tout en mémoire, vérifie chaque signature avec la `public_key` du manifeste,
+et n'écrit rien avant l'accord de l'utilisateur. Il **retient cette clé** à la première
+installation : une release suivante signée par une autre clé est refusée (comme une clé d'hôte
+changée). Pour changer de clé, les utilisateurs doivent désinstaller puis réinstaller. Une version
+qui n'est pas plus récente que celle installée est refusée ; la version précédente est gardée pour
+« Revenir à la version … ».
+
+Générer la clé avec minisign : `minisign -G -W -E` (`-W` : sans mot de passe, pour le secret
+de la CI ; `-E` : clé Ed25519 classique, la seule que SSHRUST lit ; nécessaire avec les versions récentes de minisign). Mettre la clé
+**publique** dans `public_key` et le contenu de la clé **secrète** dans le secret du dépôt
+`MINISIGN_SECRET_KEY`. Ne jamais commiter la clé secrète.
+
+## Plugins officiels
+
+Un plugin est **officiel** seulement si son dépôt est dans la liste officielle `official.toml`
+(release de `hermash-git/sshrust-plugins`, signée par la clé « plugins » de SSHRUST, distincte de
+celle de l'app) **et** si sa release est signée par cette même clé « plugins ». Alors :
+
+- l'utilisateur voit une pastille verte « Plugin officiel » au lieu de la pastille orange
+  « Plugin non officiel » ;
+- l'`id` d'un plugin officiel est réservé : le même id depuis un autre dépôt est refusé ;
+- la liste peut retirer une version (`[[revoked]]`) : elle ne s'installe plus et ne se lance plus.
+
+La liste porte un numéro (`serial`) : une liste plus ancienne que celle déjà gardée est refusée,
+pour qu'une vieille liste ne puisse pas remettre une version retirée. Un plugin officiel tourne
+toujours dans le bac à sable, avec les seules permissions accordées.
+
+## Mises à jour
+
+SSHRUST vérifie la liste officielle et la dernière release de chaque plugin installé depuis GitHub
+au démarrage (au plus une fois par jour, selon le réglage des mises à jour de l'app) ou avec
+« Vérifier maintenant ». Une mise à jour s'affiche sur la carte du plugin et en « N ↑ » sur
+l'entrée Plugins ; « Mettre à jour » montre la même confirmation qu'une installation et redemande
+toute permission **nouvelle**.

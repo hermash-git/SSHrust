@@ -60,7 +60,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X pour fermer un volet ; la session reste ouverte dans son onglet). Chaque session prend la taille de son volet ; séparateurs à déplacer, clic sur un onglet ou onglet glissé sur un volet. **Saisie partagée** (Ctrl+Maj+I) : ce qui est tapé part dans tous les volets, avec un bandeau rouge et des cadres rouges impossibles à masquer tant qu’elle est active ; toujours désactivée au lancement.
 - **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
-- **Plugins** (API 0.1, instable) : des plugins WebAssembly ajoutent jusqu’à deux sections sous « PLUGINS » dans la barre latérale. Chacun tourne dans un bac à sable sans aucun accès propre (ni fichiers, ni réseau, jamais un secret), avec des limites de mémoire et de calcul ; il ne tourne qu’une fois autorisé, avec les permissions que vous choisissez, et à nouveau après toute modification de son fichier. Chaque page montre un en-tête de SSHRUST que le plugin ne peut pas masquer. Pour l’instant les plugins se copient à la main (l’installation depuis GitHub arrive ensuite) ; voir [docs/plugins.fr.md](docs/plugins.fr.md) et l’exemple `examples/plugin-hello`.
+- **Plugins** (API 0.1, instable) : des plugins WebAssembly ajoutent jusqu’à deux sections sous « PLUGINS » dans la barre latérale. Chacun tourne dans un bac à sable sans aucun accès propre (ni fichiers, ni réseau, jamais un secret), avec des limites de mémoire et de calcul ; il ne tourne qu’une fois autorisé, avec les permissions que vous choisissez, et à nouveau après toute modification de son fichier. Chaque page montre un en-tête de SSHRUST que le plugin ne peut pas masquer. Les plugins s’installent depuis leur propre dépôt GitHub (`auteur/dépôt` sur la page Plugins, toujours visible dans la barre latérale) : chaque fichier signé, rien d’écrit avant votre accord, clé de l’auteur retenue à la première installation, mises à jour annoncées au démarrage, version précédente gardée. Les plugins officiels portent une pastille verte (liste signée et clé « plugins ») ; tous les autres sont marqués non officiels. Une section s’ouvre en page ou en fenêtre au-dessus de la page en cours. Voir [docs/plugins.fr.md](docs/plugins.fr.md), l’exemple `examples/plugin-hello` et le modèle `templates/plugin`.
 - **Réglages** : langue de l’interface (français, anglais, ou celle du système), thème sombre / clair, police du terminal (embarquée ou installée), taille, forme du curseur, aperçu en direct, délai de verrouillage, mot de passe maître.
 
 ## Installation
@@ -124,11 +124,11 @@ Sous Linux dans `~/.config/sshrust/`, sous Windows dans `%APPDATA%\sshrust\confi
 | `known_hosts` | Clés d'hôtes approuvées dans SSHRUST (format OpenSSH) |
 | `vault.age` | Trousseau chiffré (mots de passe, passphrases), si créé |
 | `settings.toml` | Réglages |
-| `plugins.toml` | Plugins autorisés : empreinte du fichier, permissions, activé ou non |
+| `plugins.toml` | Plugins autorisés : empreinte du fichier, permissions, activé ou non ; dépôt et clé d’auteur des plugins installés depuis GitHub |
 
 Les plugins sont dans le dossier des données : `~/.local/share/sshrust/plugins/` sous Linux, `%APPDATA%\sshrust\data\plugins\` sous Windows, `~/Library/Application Support/sshrust/plugins/` sous macOS (leur stockage dans `plugin-data/` à côté).
 
-Variables d'essai (pour ne pas toucher à la vraie configuration) : `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`, `SSHRUST_PLUGINS_DIR`, `SSHRUST_PLUGIN_DATA_DIR`.
+Variables d'essai (pour ne pas toucher à la vraie configuration) : `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`, `SSHRUST_PLUGINS_DIR`, `SSHRUST_PLUGIN_DATA_DIR`, `SSHRUST_GITHUB_API` (plugins depuis un serveur d’essai local ; `SSHRUST_PLUGINS_KEY` seulement avec lui).
 
 ## Développement
 
@@ -154,7 +154,7 @@ Autres outils :
 - fluidité du terminal : `cargo run --release -p sshrust-app --example flood` ;
 - coût du trousseau : `cargo run --release -p sshrust-vault --example kdf_timing` ;
 - icône : `cargo run -p sshrust-app --example icon` ;
-- plugin d’exemple (demande `rustup target add wasm32-unknown-unknown`) : `cargo test -p sshrust-plugin --test example -- --ignored` ;
+- plugin d’exemple et modèle de plugin (demandent `rustup target add wasm32-unknown-unknown`) : `cargo test -p sshrust-plugin --test example -- --ignored` ;
 - captures du README (données fictives, aucune connexion) : `SSHRUST_SCREENSHOT=docs/captures cargo run --release -p sshrust-app` (en anglais : `SSHRUST_SCREENSHOT=docs/captures/en SSHRUST_SCREENSHOT_LANG=en`).
 
 | Dossier | Rôle |
@@ -164,7 +164,7 @@ Autres outils :
 | `crates/terminal` | Moteur de terminal, saisie clavier, widget iced |
 | `crates/app` | Application iced (écrans, thème, polices, réglages) |
 | `crates/plugin-api`, `crates/plugin` | Protocole des plugins, puis bac à sable, manifeste, accords et stockage (sans dépendance à iced) |
-| `crates/plugin-sdk`, `examples/plugin-hello` | Bibliothèque pour écrire un plugin en Rust (provisoire) et plugin d’exemple |
+| `crates/plugin-sdk`, `examples/plugin-hello`, `templates/plugin` | Bibliothèque pour écrire un plugin en Rust (dépendance git avec le tag de SSHRUST), plugin d’exemple, modèle de dépôt de plugin |
 | `docs/` | Spécification des écrans, document de sécurité, captures (françaises dans `docs/captures`, anglaises dans `docs/captures/en`) |
 | `docker/` | Serveur SSH de test local (identifiants jetables) |
 
