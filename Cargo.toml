@@ -10,6 +10,8 @@ members = [
     "crates/plugin-sdk",
     "examples/plugin-hello",
 ]
+# Modèle à copier dans un dépôt à part : son propre workspace.
+exclude = ["templates/plugin"]
 
 [workspace.package]
 version = "0.3.0"

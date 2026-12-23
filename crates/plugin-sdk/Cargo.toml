@@ -1,6 +1,6 @@
 [package]
 name = "sshrust-plugin-sdk"
-description = "Écrire un plugin SSHRUST en Rust (provisoire : dépôt à part à l’étape 27b)"
+description = "Écrire un plugin SSHRUST en Rust (dépendance git avec le tag de SSHRUST)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

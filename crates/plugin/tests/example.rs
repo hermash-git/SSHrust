@@ -199,3 +199,79 @@ fn the_example_plugin_runs_keeps_its_counter_and_respects_permissions() {
     );
     assert!(!empty.exists());
 }
+
+/// Copie du modèle `templates/plugin` (dépôt à part chez l'auteur) où le SDK vient de ce
+/// dépôt-ci plutôt que du tag git, puis compilation comme le fait son workflow.
+fn build_template() -> (Vec<u8>, String) {
+    let src = root().join("templates/plugin");
+    let work = root().join("target/plugin-template");
+    let copy = work.join("plugin");
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(copy.join("src")).unwrap();
+    for file in ["plugin.toml", "src/lib.rs"] {
+        std::fs::copy(src.join(file), copy.join(file)).unwrap();
+    }
+    let sdk = root().join("crates/plugin-sdk").canonicalize().unwrap();
+    let cargo = std::fs::read_to_string(src.join("Cargo.toml")).unwrap();
+    let line = cargo
+        .lines()
+        .find(|l| l.starts_with("sshrust-plugin-sdk"))
+        .expect("SDK dependency in the template");
+    assert!(
+        line.contains("tag = \"v"),
+        "the template pins a SSHRUST tag: {line}"
+    );
+    let cargo = cargo.replace(
+        line,
+        &format!(
+            "sshrust-plugin-sdk = {{ path = {:?} }}",
+            sdk.display().to_string()
+        ),
+    );
+    std::fs::write(copy.join("Cargo.toml"), cargo).unwrap();
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(&copy)
+        .args([
+            "build",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target-dir",
+        ])
+        .arg(work.join("build"))
+        .status()
+        .expect("cargo");
+    assert!(status.success(), "the template did not build");
+    let wasm =
+        std::fs::read(work.join("build/wasm32-unknown-unknown/release/my_sshrust_plugin.wasm"))
+            .unwrap();
+    let manifest = std::fs::read_to_string(src.join("plugin.toml")).unwrap();
+    (wasm, manifest)
+}
+
+#[test]
+#[ignore = "builds the plugin template (wasm32-unknown-unknown target needed)"]
+fn the_plugin_template_builds_loads_and_keeps_its_counter() {
+    let (wasm, manifest) = build_template();
+    println!("template plugin.wasm: {} KiB", wasm.len() / 1024);
+    // Manifeste du modèle valide, une fois la clé de l'auteur mise.
+    let key = "RWQqECAwQFBgcBl/ayPhbIUyxqvIOPrNXqeJvgx2spIDNAOb+os9No1h";
+    let manifest = Manifest::parse(&manifest.replace("RWQ...replace-me...", key)).unwrap();
+    assert_eq!(manifest.permissions, vec![Permission::Storage]);
+    Plugin::load(&wasm).expect("the template loads: no import, right exports");
+
+    let dir = std::env::temp_dir().join(format!("sshrust-template-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let storage = dir.join("storage.json");
+    let run = Running::start(&wasm, vec![Permission::Storage], &storage);
+    let (page, _) = run.settle();
+    assert!(page.contains(&"Compteur".to_owned()), "{page:?}");
+    run.click("plus");
+    run.click("plus");
+    let (page, refused) = run.settle();
+    assert!(refused.is_empty());
+    assert!(page.contains(&"2".to_owned()), "{page:?}");
+    drop(run);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(Storage::open(&storage).get("count"), Some("2"));
+}
