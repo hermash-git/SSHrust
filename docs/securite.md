@@ -665,6 +665,36 @@ signée par la clé « plugins »), `plugins::tests` (installation, mise à jour
 désinstallation ; officiel, réservé, retiré, vérification des mises à jour),
 `tests/example.rs` (le modèle de plugin compilé et lancé).
 
+## Docker pour les plugins, côté SSHRUST (28a) — 2026-12-23, à relire
+
+Code : `crates/core/src/docker.rs` (HTTP sur un canal `direct-streamlocal`), `crates/app/src/docker_link.rs`
+(une connexion par hôte), `plugin_docker.rs` (demandes des plugins), permission `docker` dans
+`crates/plugin`. Menaces : un plugin qui joint un serveur qu’on ne lui a pas donné, qui fait
+surgir des invites ou atteint un secret, qui noie l’app.
+
+- **Par hôte, jamais global** : la permission `docker` seule ne permet rien ; chaque hôte est coché
+  à la main dans la carte du plugin, qui dit tel quel que l’accès Docker est un accès root. Le fil
+  du plugin vérifie la permission et l’hôte avant que rien ne sorte ; retirer la permission oublie
+  les hôtes ; un hôte ne peut pas être coché sans la permission.
+- **SSHRUST ouvre la connexion** : même parcours qu’un onglet (clé d’hôte confirmée ou bloquée,
+  secret du trousseau ou invite, rebonds). Le plugin n’envoie qu’une méthode, un chemin et un corps
+  JSON : jamais une commande, une adresse ni un secret. Une nouvelle connexion ne démarre que si la
+  page ou la fenêtre du plugin est affichée ; sinon la demande échoue sans invite.
+- **Demandes vérifiées** : méthodes permises, chemin qui commence par `/`, ASCII imprimable, aucun
+  segment `..`, 2 048 caractères, corps de 1 Mio. Réponses bornées (512 Kio), flux regroupés et
+  plafonnés (64 Kio par 250 ms, le reste compté comme sauté), 16 demandes et 4 flux par plugin.
+  Une réponse destinée à un ancien lancement du plugin est jetée.
+- **Limites** : le socket est `/var/run/docker.sock` (surcharge d’essai `SSHRUST_DOCKER_SOCKET`).
+  Un serveur avec `AllowStreamLocalForwarding no`, ou un utilisateur sans accès au socket, reçoit
+  une erreur pour l’instant (repli sur la commande `docker` en 28c). Vérifié seulement contre un
+  faux démon à travers l’OpenSSH de test, jamais contre un vrai Docker.
+
+Tests : `docker::tests` (vérification des demandes, chaque découpage HTTP, journaux multiplexés),
+`crates/core/tests/docker_api.rs` et `crates/app/tests/docker_link.rs` (faux démon à travers le
+sshd de test : appel, réponse en morceaux, journaux suivis avec un caractère UTF-8 coupé,
+annulation, identifiant en double, socket absent), `worker::docker_requests_go_out_only_for_ticked_hosts`,
+`approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
+
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
 Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).

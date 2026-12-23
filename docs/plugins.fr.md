@@ -1,6 +1,6 @@
 [English](plugins.md) · **Français**
 
-# Écrire un plugin (API 0.1, instable)
+# Écrire un plugin (API 0.2, instable)
 
 > L'API des plugins est **instable** pendant toute la v0.4 : elle peut changer d'une version à
 > l'autre. Un plugin écrit pour une version de l'API est refusé, avec un message, par un SSHRUST
@@ -50,12 +50,13 @@ section : SSHRUST, Terminal, Hôtes / Hosts, SFTP, Tunnels, Snippets, Trousseau 
 Réglages / Settings, Coffre / Vault, Sécurité / Security, Mises à jour / Updates, Plugins, Mot(s)
 de passe / Password(s). Un champ inconnu est refusé.
 
-## Permissions (0.1)
+## Permissions
 
 | Nom | Donne |
 |---|---|
 | `hosts.read` | La liste des hôtes : identifiant, nom, adresse, port, utilisateur, dossier, protocole. **Jamais** un secret, un chemin de clé ni une méthode d'authentification. |
 | `storage` | Son propre stockage clé → texte, 1 Mio au plus, gardé entre deux lancements. |
+| `docker` (0.2) | L’API Docker Engine des hôtes **que vous cochez un par un** dans la carte du plugin, par la connexion SSH de SSHRUST. L’accès Docker est un accès root sur ces hôtes. |
 
 Vous les choisissez en autorisant le plugin et pouvez en retirer une à tout moment ; un plugin qui
 en demande une nouvelle doit être autorisé à nouveau. L'autorisation est liée au SHA-256 de
@@ -75,13 +76,15 @@ Refusés au chargement : tout import, une fonction de démarrage, plusieurs mém
 
 ## Messages (JSON)
 
-Événements (`type`) : `init` (`api`, `lang` = `fr` ou `en`, `granted`), `open` (`section`), `ui`
+Événements (`type`) : `init` (`api`, `lang` = `fr` ou `en`, `granted`, `docker_hosts` en 0.2), `open` (`section`), `ui`
 (`kind` : `click`, `input`, `submit`, `toggle`, `select`, `row`), `hosts`, `stored`, `refused`
-(`request`, `reason`).
+(`request`, `reason`), et en 0.2 `docker_reply` (`id`, `status`, `body`), `docker_data`
+(`id`, `data`), `docker_end` (`id`, `error` ou rien).
 
 Réponse : `{"view": …, "requests": […]}`, les deux facultatifs. Demandes (`type`) : `hosts`,
-`storage_get` (`key`), `storage_set` (`key`, `value` ou `null` pour effacer). Leurs réponses
-reviennent en événements (`hosts`, `stored`, ou `refused`).
+`storage_get` (`key`), `storage_set` (`key`, `value` ou `null` pour effacer), et en 0.2 `docker` (`id`, `host`,
+`method`, `path`, `body`), `docker_stream` (`id`, `host`, `path`), `docker_cancel` (`id`).
+Leurs réponses reviennent en événements (`hosts`, `stored`, `docker_*`, ou `refused`).
 
 Éléments de page (`type`) : `column`, `row`, `card` (`children`), `text` (`text`, `style` :
 `title`, `body`, `muted`, `mono`, `success`, `warning`, `error`), `button` (`id`, `label`,
@@ -90,6 +93,25 @@ reviennent en événements (`hosts`, `stored`, ou `refused`).
 `badge` (`text`, `tone`), `divider`, `space`. Il n'y a **pas de champ de mot de passe** en 0.1.
 Ce que vous tapez dans un `input` reste affiché tant que le plugin ne change pas la valeur du
 champ.
+
+## Docker (API 0.2)
+
+`init` donne `docker_hosts`, les identifiants des hôtes où vous avez coché Docker. Une demande
+en nomme un ; tout autre hôte est refusé. SSHRUST ouvre **une connexion SSH par hôte** pour
+Docker (le parcours habituel : clé d’hôte, secret, rebonds), séparée des onglets, et joint
+`/var/run/docker.sock` par un canal `direct-streamlocal` : rien n’est installé sur le serveur et
+le plugin ne voit aucun secret. La connexion ne s’ouvre **que pendant que la page ou la fenêtre
+du plugin est affichée** (un plugin en arrière-plan ne fait jamais surgir d’invite) ; elle se
+ferme après 10 minutes sans demande.
+
+- `docker` : `method` parmi `GET POST PUT DELETE HEAD`, `path` qui commence par `/` (par exemple
+  `/containers/json?all=1`), `body` en JSON, 1 Mio au plus. Réponse : `docker_reply` avec le
+  statut HTTP et le corps (512 Kio au plus), ou `docker_end` avec une erreur.
+- `docker_stream` : un GET qui continue d’envoyer (journaux avec `follow=1`, `stats`). Les
+  données arrivent dans des événements `docker_data`, regroupées (au plus toutes les 250 ms,
+  64 Kio chacun ; au-delà, une ligne dit combien d’octets ont été sautés), puis un `docker_end`.
+  Les journaux sont démultiplexés (stdout et stderr ensemble). `docker_cancel` l’arrête.
+- Au plus 16 demandes et 4 flux à la fois par plugin ; un `id` déjà en cours est refusé.
 
 ## Limites
 
@@ -113,6 +135,9 @@ ensemble) :
 ```toml
 sshrust-plugin-sdk = { git = "https://github.com/hermash-git/SSHrust", tag = "v0.4.0" }
 ```
+
+`Event` est `#[non_exhaustive]` : gardez une branche `_ => {}` dans votre `match`, pour qu’une
+nouvelle version de l’API avec de nouveaux événements ne casse pas votre compilation.
 
 ```rust
 use sshrust_plugin_sdk::Plugin;

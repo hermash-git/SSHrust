@@ -641,6 +641,36 @@ signed / named / never going back, official release signed by the "plugins" key)
 `plugins::tests` (install, update, rollback, uninstall; official, reserved, withdrawn, update
 check), `tests/example.rs` (the plugin template built and run).
 
+## Docker for plugins, host side (28a) — 2026-12-23, to be reviewed
+
+Code: `crates/core/src/docker.rs` (HTTP over a `direct-streamlocal` channel), `crates/app/src/docker_link.rs`
+(one connection per host), `plugin_docker.rs` (requests from plugins), the `docker` permission
+in `crates/plugin`. Threats: a plugin reaching a server it was not given, a plugin making
+prompts appear or reaching a secret, a plugin flooding the app.
+
+- **Per host, never global**: the `docker` permission alone allows nothing; each host is ticked
+  by hand in the plugin card, which says plainly that Docker access is root access. The plugin's
+  thread checks the permission and the host before anything leaves it; revoking the permission
+  forgets the hosts; a host cannot be ticked without the permission.
+- **SSHRUST opens the connection**: same flow as a tab (host key confirmed or blocked, secret
+  from the vault or a prompt, jump hosts). The plugin only sends a method, a path and a JSON body:
+  never a command, an address or a secret. A new connection is only started while the plugin's
+  page or window is shown; otherwise the request fails without any prompt.
+- **Requests are checked**: method allowlist, path starting with `/`, printable ASCII, no `..`
+  segment, 2,048 characters, body 1 MiB. Replies are bounded (512 KiB), streams grouped and
+  capped (64 KiB per 250 ms, the rest counted as skipped), 16 requests and 4 streams per plugin.
+  A reply for an older launch of the plugin is dropped.
+- **Limits**: the socket path is `/var/run/docker.sock` (test override `SSHRUST_DOCKER_SOCKET`).
+  A server with `AllowStreamLocalForwarding no`, or a user without access to the socket, gets an
+  error for now (fallback on the `docker` command in 28c). Checked only against a fake daemon
+  through the test OpenSSH, never against a real Docker.
+
+Tests: `docker::tests` (request checks, every HTTP framing, multiplexed logs),
+`crates/core/tests/docker_api.rs` and `crates/app/tests/docker_link.rs` (fake daemon through the
+test sshd: call, chunked answer, followed logs with a split UTF-8 character, cancel, duplicate
+id, missing socket), `worker::docker_requests_go_out_only_for_ticked_hosts`,
+`approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
+
 ## Folders and inherited settings (22) — 2026-12-15
 
 Code: `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
