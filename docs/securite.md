@@ -653,9 +653,9 @@ passer pour officiel.
 - **Limites** : la première installation fait confiance à la clé trouvée (comme la première
   connexion à un hôte). Si la clé « plugins » fuit, tous les plugins officiels sont exposés
   jusqu’à ce que l’app intègre une nouvelle clé ; la liste des retraits limite les dégâts. GitHub
-  permet 60 requêtes anonymes par heure (une par plugin et par vérification). Tant que
-  l’utilisateur n’a pas généré la clé « plugins », l’app n’en intègre aucune et aucun plugin
-  n’est officiel. Pas encore essayé avec le vrai GitHub, ni sous Windows (renommage d’un dossier
+  permet 60 requêtes anonymes par heure (une par plugin et par vérification). La clé « plugins »
+  est `53C54BDDA676E364` (minisign, Ed25519), créée sur le poste du mainteneur ; sa clé secrète
+  n’entre jamais dans le dépôt. Pas encore essayé avec le vrai GitHub, ni sous Windows (renommage d’un dossier
   ouvert).
 
 Tests : `crates/plugin/tests/package.rs` (signature falsifiée, fichier renommé, autre clé

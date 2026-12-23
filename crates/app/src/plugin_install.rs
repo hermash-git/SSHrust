@@ -18,9 +18,11 @@ const GITHUB_API: &str = "https://api.github.com/";
 pub const OFFICIAL_REPO: &str = "hermash-git/sshrust-plugins";
 
 /// Clé minisign « plugins » (base64), distincte de celle de l’application : elle signe la
-/// liste officielle et les releases des plugins officiels. PAS ENCORE GÉNÉRÉE : tant qu’elle
-/// manque, aucun plugin n’est officiel (tous sont communautaires, avec leurs avertissements).
-pub const PLUGINS_PUBLIC_KEY: Option<&str> = None;
+/// liste officielle et les releases des plugins officiels. Clé 53C54BDDA676E364, créée par
+/// l’utilisateur avec minisign (`-G -W -E`) le 2026-12-23 : la clé secrète reste sur son poste
+/// et dans les secrets GitHub des dépôts officiels.
+pub const PLUGINS_PUBLIC_KEY: Option<&str> =
+    Some("RWRk43am3UvFU75+romwhrBuJx4qjKIKUkRgpypVjJAaIlmNdBbRZ4aq");
 
 /// Clé « plugins » utilisée. `SSHRUST_PLUGINS_KEY` la remplace SEULEMENT avec le serveur
 /// d’essai (`SSHRUST_GITHUB_API`) : jamais face au vrai GitHub.
@@ -282,5 +284,17 @@ pub(crate) fn check_all_from(
             .iter()
             .map(|(id, repo)| (id.clone(), latest_version_from(base, test_server, repo)))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_embedded_plugins_key_is_readable_and_not_the_app_key() {
+        let key = PLUGINS_PUBLIC_KEY.expect("plugins key embedded");
+        assert!(minisign_verify::PublicKey::from_base64(key).is_ok());
+        assert_ne!(key, crate::update::PUBLIC_KEY);
     }
 }

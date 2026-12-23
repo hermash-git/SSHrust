@@ -631,8 +631,8 @@ vulnerable version brought back, a community plugin passing as official.
 - **Limits**: the first installation trusts the key it finds (like the first connection to a
   host). If the "plugins" key leaks, every official plugin is exposed until the app embeds a new
   key; the withdrawal list limits the damage. GitHub allows 60 anonymous requests per hour (one
-  per plugin per check). Until the user generates the "plugins" key, the app embeds none and no
-  plugin is official. Not tested yet against the real GitHub, nor on Windows (renaming an open
+  per plugin per check). The "plugins" key is `53C54BDDA676E364` (minisign, Ed25519), created on
+  the maintainer’s computer; its secret key never enters the repository. Not tested yet against the real GitHub, nor on Windows (renaming an open
   folder).
 
 Tests: `crates/plugin/tests/package.rs` (forged signature, renamed file, other author key, not
