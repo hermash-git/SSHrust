@@ -1,5 +1,6 @@
 //! SSH, sessions, known_hosts, SFTP. Aucune dépendance à l'interface.
 
+pub mod docker;
 mod error;
 pub mod hosts;
 pub mod known_hosts;

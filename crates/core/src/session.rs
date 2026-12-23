@@ -88,7 +88,7 @@ impl fmt::Debug for Auth {
 /// Session SSH authentifiée.
 pub struct Session {
     /// Partagé avec les tâches des tunnels.
-    handle: Arc<client::Handle<Client>>,
+    pub(crate) handle: Arc<client::Handle<Client>>,
     slots: Slots,
     /// `hôte:port` du serveur (messages d'erreur des rebonds).
     address: String,
