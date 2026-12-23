@@ -1004,9 +1004,11 @@ fn render<'a>(t: &Theme, index: usize, run: &'a Run, view: &'a View) -> Element<
                         .color(c.text)
                         .into()
                 }))
+                .width(Length::Fill)
                 .padding(t.spacing.x(1.0)),
             )
             .anchor_bottom()
+            .width(Length::Fill)
             .height(240),
         )
         .width(Length::Fill)
