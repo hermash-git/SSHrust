@@ -986,3 +986,26 @@ plugins-display-page = Page
 plugins-display-popup = Fenêtre
 plugin-popup-close = Fermer
 palette-install-plugin = Installer un plugin depuis GitHub
+
+# Plugins officiels et mises à jour (27b-2)
+plugin-official = Plugin officiel
+plugin-header-detail-official = { $section } · par { $author } · plugin officiel vérifié par SSHRUST
+status-plugin-official = Plugin « { $name } » · officiel · ne voit aucun secret
+plugins-install-official-key = Signé par la clé « plugins » de SSHRUST.
+plugins-official-note = Plugin OFFICIEL : son dépôt est dans la liste signée de SSHRUST et ce paquet est signé par la clé « plugins ». Il tourne isolé, comme les autres, et ne fait que ce que vous lui permettez.
+plugins-checking = Vérification de la liste officielle et des mises à jour…
+plugins-check-failed = Vérification impossible : { $error }
+plugins-official-unavailable = Liste officielle pas encore disponible : tous les plugins sont communautaires.
+plugins-official-list = Liste officielle n° { $serial } vérifiée.
+plugins-official-none = Liste officielle pas encore téléchargée.
+plugins-check-now = Vérifier maintenant
+plugins-revoked = La version { $version } de ce plugin a été retirée : elle ne se lance plus. Mettez-le à jour ou désinstallez-le.
+plugins-update-available = Mise à jour disponible : { $version }
+plugins-update-now = Mettre à jour
+nav-plugin-updates = { $count } ↑
+err-package-reserved = L’identifiant « { $id } » est réservé au plugin officiel publié par { $official }.
+err-package-revoked = La version { $version } de « { $id } » a été retirée de la distribution.
+err-official-signature = Liste officielle refusée : { $error }
+err-official-syntax = Liste officielle illisible : { $error }
+err-official-entry = Liste officielle refusée, entrée invalide : { $entry }
+err-official-older = Liste officielle n° { $found } refusée : plus ancienne que la liste n° { $known } déjà retenue.

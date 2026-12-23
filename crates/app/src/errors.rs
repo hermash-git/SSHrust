@@ -387,6 +387,27 @@ pub fn plugin_package(error: &sshrust_plugin::package::PackageError) -> String {
             installed = installed.as_str(),
             found = found.as_str()
         ),
+        E::Reserved { id, official } => t!(
+            "err-package-reserved",
+            id = id.as_str(),
+            official = official.as_str()
+        ),
+        E::Revoked { id, version } => t!(
+            "err-package-revoked",
+            id = id.as_str(),
+            version = version.as_str()
+        ),
+    }
+}
+
+/// Liste des plugins officiels refusée.
+pub fn official(error: &sshrust_plugin::official::OfficialError) -> String {
+    use sshrust_plugin::official::OfficialError as E;
+    match error {
+        E::Signature(e) => t!("err-official-signature", error = plugin_package(e)),
+        E::Syntax(detail) => t!("err-official-syntax", error = detail.as_str()),
+        E::Entry(entry) => t!("err-official-entry", entry = entry.as_str()),
+        E::Older { known, found } => t!("err-official-older", known = *known, found = *found),
     }
 }
 

@@ -91,7 +91,11 @@ impl App {
             ui::nav_item(
                 t,
                 t!("page-plugins"),
-                count(self.plugins.entries.len()),
+                // Mises à jour disponibles, sinon le nombre de plugins.
+                match self.plugins.update_count() {
+                    0 => count(self.plugins.entries.len()),
+                    updates => Some(t!("nav-plugin-updates", count = updates)),
+                },
                 page == Page::Plugins,
                 Message::ShowPage(Page::Plugins),
             ),

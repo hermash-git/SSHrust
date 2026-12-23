@@ -971,3 +971,26 @@ plugins-display-page = Page
 plugins-display-popup = Window
 plugin-popup-close = Close
 palette-install-plugin = Install a plugin from GitHub
+
+# Official plugins and updates (27b-2)
+plugin-official = Official plugin
+plugin-header-detail-official = { $section } · by { $author } · official plugin verified by SSHRUST
+status-plugin-official = Plugin “{ $name }” · official · sees no secret
+plugins-install-official-key = Signed by the SSHRUST “plugins” key.
+plugins-official-note = OFFICIAL plugin: its repository is in the signed SSHRUST list and this package is signed by the “plugins” key. Like any other plugin, it runs isolated and only does what you allow.
+plugins-checking = Checking the official list and updates…
+plugins-check-failed = Check failed: { $error }
+plugins-official-unavailable = The official list is not available yet: all plugins are community plugins.
+plugins-official-list = Official list #{ $serial } verified.
+plugins-official-none = The official list has not been downloaded yet.
+plugins-check-now = Check now
+plugins-revoked = Version { $version } of this plugin was withdrawn: it no longer runs. Update or uninstall it.
+plugins-update-available = Update available: { $version }
+plugins-update-now = Update
+nav-plugin-updates = { $count } ↑
+err-package-reserved = The id “{ $id }” is reserved for the official plugin published by { $official }.
+err-package-revoked = Version { $version } of “{ $id }” was withdrawn.
+err-official-signature = Official list refused: { $error }
+err-official-syntax = Unreadable official list: { $error }
+err-official-entry = Official list refused, invalid entry: { $entry }
+err-official-older = Official list #{ $found } refused: older than list #{ $known } already kept.

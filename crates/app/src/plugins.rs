@@ -4,7 +4,7 @@
 //! Le moteur (`sshrust-plugin`) ne connaît pas l'interface : ici, ses messages deviennent des
 //! `Message` et les gestes de l'utilisateur des événements pour le plugin.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,7 @@ use iced::futures::{SinkExt, Stream};
 use iced::{Subscription, Task};
 use sshrust_core::{Host, Protocol};
 use sshrust_plugin::api::{Event, HostInfo, Permission, UiEvent, View};
+use sshrust_plugin::official::{Listing, OfficialList};
 use sshrust_plugin::package::{self, Repo, Verified};
 use sshrust_plugin::runtime::FUEL_PER_EVENT;
 use sshrust_plugin::{
@@ -21,7 +22,7 @@ use sshrust_plugin::{
 };
 
 use crate::app::{App, Message, Page};
-use crate::plugin_install::{self, Fetched};
+use crate::plugin_install::{self, Fetched, FetchedList, Trust};
 use crate::t;
 
 /// Refus gardés par plugin (les plus récents).
@@ -115,6 +116,16 @@ pub struct PluginsState {
     pub confirm_uninstall: Option<usize>,
     /// Hôtes vus par les plugins (sans secret), mis à jour à chaque enregistrement.
     pub hosts: SharedHosts,
+    /// Clé « plugins » (aucune tant qu’elle n’est pas intégrée : rien n’est officiel).
+    pub official_key: Option<String>,
+    /// Dernière liste officielle retenue (vérifiée avec `official_key`).
+    pub official: Option<OfficialList>,
+    /// Mises à jour connues : identifiant → version publiée plus récente.
+    pub updates: BTreeMap<String, String>,
+    /// Vérification des plugins en cours (démarrage ou bouton).
+    pub checking: bool,
+    /// Dernière vérification échouée (raison traduite).
+    pub check_error: Option<String>,
     next_generation: u64,
 }
 
@@ -146,6 +157,9 @@ pub enum PluginMsg {
     Uninstall(usize),
     ConfirmUninstall,
     CancelUninstall,
+    /// Vérifier maintenant la liste officielle et les mises à jour.
+    CheckAll,
+    Checked(Box<plugin_install::Checked>),
     /// Affichage choisi par l’utilisateur pour une section (entrée, section).
     Display(usize, u8, SectionDisplay),
     /// Ferme la fenêtre surgissante d’un plugin.
@@ -203,10 +217,102 @@ impl PluginsState {
             install: InstallState::Idle,
             confirm_uninstall: None,
             hosts: Arc::new(Mutex::new(Vec::new())),
+            official_key: None,
+            official: None,
+            updates: BTreeMap::new(),
+            checking: false,
+            check_error: None,
             next_generation: 0,
         };
+        if !dir.as_os_str().is_empty() {
+            state.official_key = plugin_install::plugins_key();
+            state.load_official();
+        }
         state.rescan();
         state
+    }
+
+    /// Relit la liste officielle gardée (revérifiée avec la clé « plugins »).
+    pub fn load_official(&mut self) {
+        self.official = self
+            .official_key
+            .as_deref()
+            .and_then(|key| sshrust_plugin::official::load_cached(&self.dir, key));
+    }
+
+    /// Retient une liste plus récente (ou la même) : gardée sur le disque, puis les plugins
+    /// sont réévalués (versions retirées arrêtées).
+    pub fn accept_official(&mut self, fetched: &FetchedList) -> Result<(), String> {
+        fetched
+            .list
+            .not_older_than(self.official.as_ref())
+            .map_err(|e| crate::errors::official(&e))?;
+        sshrust_plugin::official::save_cached(&self.dir, &fetched.text, &fetched.signature)
+            .map_err(|e| t!("plugins-save-failed", error = e.to_string()))?;
+        self.official = Some(fetched.list.clone());
+        for index in 0..self.entries.len() {
+            self.refresh(index);
+        }
+        Ok(())
+    }
+
+    /// Liste et clé pour une recherche.
+    pub fn trust(&self) -> Trust {
+        Trust {
+            list: self.official.clone(),
+            key: self.official_key.clone(),
+        }
+    }
+
+    /// Officiel : installé depuis le dépôt listé ET signé par la clé « plugins ».
+    pub fn is_official(&self, index: usize) -> bool {
+        let (Some(entry), Some(installed), Some(list), Some(key)) = (
+            self.entries.get(index),
+            self.installed(index),
+            self.official.as_ref(),
+            self.official_key.as_deref(),
+        ) else {
+            return false;
+        };
+        installed.key.trim() == key.trim()
+            && Repo::parse(&installed.repo).is_ok_and(|repo| {
+                list.listing(&entry.found.manifest.id, &repo) == Listing::Official
+            })
+    }
+
+    /// Version retirée par la liste officielle : elle ne se lance pas.
+    pub fn is_revoked(&self, index: usize) -> bool {
+        let (Some(entry), Some(list)) = (self.entries.get(index), self.official.as_ref()) else {
+            return false;
+        };
+        let manifest = &entry.found.manifest;
+        list.is_revoked(&manifest.id, &manifest.version)
+    }
+
+    /// Plugins installés depuis GitHub : (identifiant, dépôt).
+    pub fn github_plugins(&self) -> Vec<(String, Repo)> {
+        (0..self.entries.len())
+            .filter_map(|index| {
+                let repo = Repo::parse(&self.installed(index)?.repo).ok()?;
+                Some((self.entries[index].found.manifest.id.clone(), repo))
+            })
+            .collect()
+    }
+
+    /// Mise à jour connue pour l’entrée `index` (version plus récente que l’installée).
+    pub fn update_for(&self, index: usize) -> Option<&str> {
+        let entry = self.entries.get(index)?;
+        let manifest = &entry.found.manifest;
+        let latest = self.updates.get(&manifest.id)?;
+        (package::version_key(latest) > package::version_key(&manifest.version))
+            .then_some(latest.as_str())
+    }
+
+    /// Nombre de mises à jour disponibles (barre latérale).
+    pub fn update_count(&self) -> usize {
+        (0..self.entries.len())
+            .filter(|i| self.update_for(*i).is_some())
+            .count()
     }
 
     /// Relit les accords et les dossiers ; tous les fils sont arrêtés puis relancés.
@@ -279,8 +385,10 @@ impl PluginsState {
             Err(_) => Status::New,
         };
         let generation = self.next_generation + 1;
+        // Version retirée par la liste officielle : jamais lancée.
+        let revoked = self.is_revoked(index);
         let entry = &mut self.entries[index];
-        let ready = matches!(status, Status::Ready(_));
+        let ready = matches!(status, Status::Ready(_)) && !revoked;
         let granted_changed = entry.status != status;
         entry.status = status;
         match (&entry.run, ready) {
@@ -682,8 +790,72 @@ impl App {
                 self.set_section_display(index, section, display);
             }
             PluginMsg::ClosePopup => self.plugin_popup = None,
+            PluginMsg::CheckAll => return self.check_plugins(),
+            PluginMsg::Checked(checked) => self.plugins_checked(*checked),
         }
         Task::none()
+    }
+
+    /// Au démarrage : liste officielle et mises à jour, avec le réglage des mises à jour de
+    /// l’application et au plus une fois par jour.
+    pub(crate) fn startup_plugin_check(&mut self) -> Task<Message> {
+        let now = crate::storage::now_secs();
+        let due = now.saturating_sub(self.settings.last_plugin_check)
+            >= crate::update::CHECK_EVERY.as_secs();
+        if !self.settings.check_updates || !due {
+            return Task::none();
+        }
+        if self.plugins.official_key.is_none() && self.plugins.github_plugins().is_empty() {
+            return Task::none();
+        }
+        self.settings.last_plugin_check = now;
+        self.save_settings();
+        self.check_plugins()
+    }
+
+    /// Lance la vérification (réseau hors du fil de l’interface).
+    fn check_plugins(&mut self) -> Task<Message> {
+        if self.plugins.checking {
+            return Task::none();
+        }
+        self.plugins.checking = true;
+        self.plugins.check_error = None;
+        let key = self.plugins.official_key.clone();
+        let installed = self.plugins.github_plugins();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || plugin_install::check_all(key, installed))
+                    .await
+                    .unwrap_or_default()
+            },
+            |checked| Message::Plugin(PluginMsg::Checked(Box::new(checked))),
+        )
+    }
+
+    /// Résultat de la vérification : liste retenue si elle n’est pas plus ancienne, versions
+    /// publiées notées (rien n’est téléchargé : « Mettre à jour » le fera).
+    pub(crate) fn plugins_checked(&mut self, checked: plugin_install::Checked) {
+        self.plugins.checking = false;
+        let mut errors = Vec::new();
+        match checked.official {
+            Some(Ok(fetched)) => {
+                if let Err(e) = self.plugins.accept_official(&fetched) {
+                    errors.push(e);
+                }
+            }
+            Some(Err(e)) => errors.push(e),
+            None => {}
+        }
+        for (id, latest) in checked.latest {
+            match latest {
+                Ok(version) => {
+                    self.plugins.updates.insert(id, version);
+                }
+                Err(e) => errors.push(format!("{id} : {e}")),
+            }
+        }
+        self.plugins.check_error = (!errors.is_empty()).then(|| errors.join(" · "));
+        self.leave_stopped_plugin_page();
     }
 
     /// Cherche la dernière release d’un dépôt, hors du fil de l’interface.
@@ -695,10 +867,11 @@ impl App {
     ) -> Task<Message> {
         self.plugins.install = InstallState::Fetching(repo.to_string());
         let version = of.as_ref().map(|of| of.version.clone());
+        let trust = self.plugins.trust();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    plugin_install::fetch(&repo, pinned_key.as_deref(), version.as_deref())
+                    plugin_install::fetch(&repo, pinned_key.as_deref(), version.as_deref(), &trust)
                 })
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
@@ -1305,11 +1478,11 @@ mod tests {
         assert_eq!(info.protocol, "ssh");
     }
 
-    /// Faux GitHub local : sert les chemins de `files` (une requête par connexion). Le
-    /// contenu peut changer pendant le test (nouvelle release).
     /// Fichiers servis par le faux GitHub, modifiables pendant le test.
     type Files = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
+    /// Faux GitHub local : sert les chemins de `files` (une requête par connexion). Le
+    /// contenu peut changer pendant le test (nouvelle release).
     fn fake_github() -> (String, Files) {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1401,7 +1574,127 @@ mod tests {
 
     fn fetched(base: &str, key: Option<&str>, installed: Option<&str>) -> Result<Fetched, String> {
         let repo = Repo::parse("me/hello").unwrap();
-        crate::plugin_install::fetch_from(base, true, &repo, key, installed)
+        crate::plugin_install::fetch_from(base, true, &repo, key, installed, &Trust::default())
+    }
+
+    /// Publie la liste officielle signée par la clé « plugins » `key`.
+    fn publish_list(
+        files: &Mutex<HashMap<String, Vec<u8>>>,
+        base: &str,
+        list: &str,
+        key: &sshrust_plugin::test_sign::TestKey,
+    ) {
+        let mut files = files.lock().unwrap();
+        files.insert("dl/official.toml".into(), list.as_bytes().to_vec());
+        files.insert(
+            "dl/official.toml.minisig".into(),
+            key.sign(list.as_bytes(), "official.toml").into_bytes(),
+        );
+        files.insert(
+            format!("repos/{}/releases/latest", crate::plugin_install::OFFICIAL_REPO),
+            format!(
+                "{{\"tag_name\":\"v1\",\"assets\":[\
+                 {{\"name\":\"official.toml\",\"browser_download_url\":\"{base}dl/official.toml\"}},\
+                 {{\"name\":\"official.toml.minisig\",\"browser_download_url\":\"{base}dl/official.toml.minisig\"}}]}}"
+            )
+            .into_bytes(),
+        );
+    }
+
+    #[test]
+    fn official_plugins_are_listed_signed_reserved_revoked_and_updated() {
+        use crate::plugin_install::{check_all_from, fetch_from};
+        use sshrust_plugin::test_sign::TestKey;
+        let root = temp_dir();
+        let plugins_dir = root.join("plugins");
+        let mut app = App::with(None, crate::settings::Settings::default(), None);
+        app.plugins =
+            PluginsState::load(&plugins_dir, &root.join("data"), &root.join("plugins.toml"));
+        let plugins_key = TestKey::new(20);
+        let author = TestKey::new(21);
+        app.plugins.official_key = Some(plugins_key.public());
+        let (base, files) = fake_github();
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let hello = Repo::parse("me/hello").unwrap();
+
+        // Liste n° 2 : « hello » est le plugin officiel publié par me/hello.
+        let list = "serial = 2\n\n[[plugin]]\nid = \"hello\"\nrepo = \"me/hello\"\n";
+        publish_list(&files, &base, list, &plugins_key);
+        let checked = check_all_from(&base, true, Some(&plugins_key.public()), &[]);
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        assert_eq!(app.plugins.official.as_ref().map(|l| l.serial), Some(2));
+        assert!(app.plugins.check_error.is_none());
+        // Gardée sur le disque et relue (revérifiée) au prochain lancement.
+        let again = PluginsState {
+            official_key: Some(plugins_key.public()),
+            ..PluginsState::load(&plugins_dir, &root.join("data"), &root.join("plugins.toml"))
+        };
+        let mut again = again;
+        again.load_official();
+        assert_eq!(again.official.map(|l| l.serial), Some(2));
+
+        // Release signée par l'auteur pour un dépôt officiel : refusée (clé « plugins » exigée).
+        publish(&files, &base, "1.0.0", &author, b"\0asm-v1");
+        let trust = app.plugins.trust();
+        assert!(fetch_from(&base, true, &hello, None, None, &trust).is_err());
+        // Signée par la clé « plugins » : officielle, pastille verte une fois installée.
+        publish(&files, &base, "1.0.0", &plugins_key, b"\0asm-v1");
+        let Ok(Fetched::New(verified)) = fetch_from(&base, true, &hello, None, None, &trust) else {
+            panic!("official release refused");
+        };
+        assert!(verified.official);
+        let _ = app.update(msg(PluginMsg::Fetched(None, Ok(Fetched::New(verified)))));
+        let _ = app.view();
+        let _ = app.update(msg(PluginMsg::ConfirmInstall));
+        assert!(app.plugins.is_official(0));
+        let _ = app.view();
+
+        // Un autre dépôt ne peut pas prendre l'identifiant réservé.
+        let other = Repo::parse("someone/hello").unwrap();
+        let latest = files.lock().unwrap()["repos/me/hello/releases/latest"].clone();
+        files
+            .lock()
+            .unwrap()
+            .insert("repos/someone/hello/releases/latest".into(), latest);
+        let reserved = fetch_from(&base, true, &other, None, None, &trust).unwrap_err();
+        assert!(reserved.contains("réservé"), "{reserved}");
+
+        // Nouvelle version publiée : notée au démarrage (rien de téléchargé), comptée.
+        publish(&files, &base, "1.1.0", &plugins_key, b"\0asm-v2");
+        let checked = check_all_from(
+            &base,
+            true,
+            Some(&plugins_key.public()),
+            &app.plugins.github_plugins(),
+        );
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        assert_eq!(app.plugins.update_for(0), Some("1.1.0"));
+        assert_eq!(app.plugins.update_count(), 1);
+        let _ = app.view();
+
+        // Liste n° 3 : la version 1.0.0 installée est retirée → arrêtée, plus de section.
+        let revoking = format!(
+            "{}\n[[revoked]]\nid = \"hello\"\nversion = \"1.0.0\"\n",
+            list
+        )
+        .replace("serial = 2", "serial = 3");
+        publish_list(&files, &base, &revoking, &plugins_key);
+        let checked = check_all_from(&base, true, Some(&plugins_key.public()), &[]);
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        assert!(app.plugins.is_revoked(0));
+        assert!(app.plugins.entries[0].run.is_none());
+        assert!(app.plugins.sections().is_empty());
+        let _ = app.view();
+        // Et elle ne s'installe plus.
+        publish(&files, &base, "1.0.0", &plugins_key, b"\0asm-v1");
+        assert!(fetch_from(&base, true, &hello, None, None, &app.plugins.trust()).is_err());
+
+        // Une liste plus ancienne (rejouée) est refusée : la n° 3 reste.
+        publish_list(&files, &base, list, &plugins_key);
+        let checked = check_all_from(&base, true, Some(&plugins_key.public()), &[]);
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        assert_eq!(app.plugins.official.as_ref().map(|l| l.serial), Some(3));
+        assert!(app.plugins.check_error.is_some());
     }
 
     #[test]

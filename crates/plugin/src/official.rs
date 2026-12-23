@@ -1,0 +1,158 @@
+//! Liste des plugins officiels (étape 27b) : `official.toml`, publié dans une release du
+//! dépôt `sshrust-plugins` et signé par la clé minisign « plugins » (distincte de celle de
+//! l'application).
+//!
+//! Un plugin est officiel si son dépôt est dans la liste ET si sa release est signée par la
+//! clé « plugins ». Les identifiants de la liste sont réservés : un autre dépôt ne peut pas
+//! les prendre. Le numéro de liste ne redescend jamais (une liste plus ancienne, rejouée par
+//! un réseau hostile, est refusée) et les versions retirées ne se lancent plus.
+
+use minisign_verify::PublicKey;
+use serde::Deserialize;
+
+use crate::manifest::is_slug;
+use crate::package::{PackageError, Repo, check_signature};
+
+/// Nom du fichier signé dans la release.
+pub const OFFICIAL_FILE: &str = "official.toml";
+/// Taille maximale de la liste et de sa signature.
+pub const MAX_LIST: u64 = 256 * 1024;
+
+/// Plugin officiel : identifiant et dépôt GitHub (`auteur/dépôt`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfficialPlugin {
+    pub id: String,
+    pub repo: String,
+}
+
+/// Version retirée : elle ne se lance plus et ne s'installe plus.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Revoked {
+    pub id: String,
+    pub version: String,
+}
+
+/// Liste signée et vérifiée.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfficialList {
+    /// Numéro de la liste : le plus haut vu est retenu.
+    pub serial: u64,
+    #[serde(default, rename = "plugin")]
+    pub plugins: Vec<OfficialPlugin>,
+    #[serde(default)]
+    pub revoked: Vec<Revoked>,
+}
+
+/// Place d'un plugin par rapport à la liste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listing {
+    /// Dépôt listé pour cet identifiant.
+    Official,
+    /// Identifiant réservé à un autre dépôt.
+    Reserved,
+    /// Absent de la liste : plugin communautaire.
+    Community,
+}
+
+/// Liste refusée.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OfficialError {
+    #[error("official list: {0}")]
+    Signature(PackageError),
+    #[error("unreadable official list: {0}")]
+    Syntax(String),
+    #[error("invalid entry in the official list: {0}")]
+    Entry(String),
+    #[error("official list {found} is older than the known list {known}")]
+    Older { known: u64, found: u64 },
+}
+
+impl OfficialList {
+    /// Vérifie la signature (clé « plugins », commentaire de confiance qui nomme
+    /// `official.toml`) puis lit la liste.
+    pub fn verify(text: &str, signature: &str, key: &str) -> Result<Self, OfficialError> {
+        let key = PublicKey::from_base64(key.trim())
+            .map_err(|_| OfficialError::Signature(PackageError::NoKey))?;
+        check_signature(&key, text.as_bytes(), signature, OFFICIAL_FILE)
+            .map_err(OfficialError::Signature)?;
+        let list: OfficialList =
+            toml::from_str(text).map_err(|e| OfficialError::Syntax(e.message().to_owned()))?;
+        for plugin in &list.plugins {
+            if !is_slug(&plugin.id, 3, 40) || Repo::parse(&plugin.repo).is_err() {
+                return Err(OfficialError::Entry(format!(
+                    "{} {}",
+                    plugin.id, plugin.repo
+                )));
+            }
+        }
+        Ok(list)
+    }
+
+    /// Refuse une liste plus ancienne que celle déjà retenue.
+    pub fn not_older_than(&self, known: Option<&OfficialList>) -> Result<(), OfficialError> {
+        match known {
+            Some(known) if self.serial < known.serial => Err(OfficialError::Older {
+                known: known.serial,
+                found: self.serial,
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Place de `id` publié par `repo` (dépôts comparés sans casse, comme GitHub).
+    pub fn listing(&self, id: &str, repo: &Repo) -> Listing {
+        let mut reserved = false;
+        for plugin in self.plugins.iter().filter(|p| p.id == id) {
+            if Repo::parse(&plugin.repo).is_ok_and(|listed| same_repo(&listed, repo)) {
+                return Listing::Official;
+            }
+            reserved = true;
+        }
+        if reserved {
+            Listing::Reserved
+        } else {
+            Listing::Community
+        }
+    }
+
+    pub fn is_revoked(&self, id: &str, version: &str) -> bool {
+        self.revoked
+            .iter()
+            .any(|r| r.id == id && r.version == version)
+    }
+}
+
+fn same_repo(a: &Repo, b: &Repo) -> bool {
+    a.to_string().eq_ignore_ascii_case(&b.to_string())
+}
+
+/// Copie locale de la dernière liste retenue, dans le dossier des plugins (fichiers ignorés
+/// par la recherche de plugins) : revérifiée à chaque lecture.
+fn cache_files(plugins_dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    (
+        plugins_dir.join(OFFICIAL_FILE),
+        plugins_dir.join(format!("{OFFICIAL_FILE}.minisig")),
+    )
+}
+
+/// Liste gardée lors d'une vérification précédente, si elle est encore valide.
+pub fn load_cached(plugins_dir: &std::path::Path, key: &str) -> Option<OfficialList> {
+    let (list, sig) = cache_files(plugins_dir);
+    let text = std::fs::read_to_string(list).ok()?;
+    let signature = std::fs::read_to_string(sig).ok()?;
+    OfficialList::verify(&text, &signature, key).ok()
+}
+
+/// Garde la liste vérifiée (0600, écriture atomique).
+pub fn save_cached(
+    plugins_dir: &std::path::Path,
+    text: &str,
+    signature: &str,
+) -> std::io::Result<()> {
+    let (list, sig) = cache_files(plugins_dir);
+    crate::files::write_private(&sig, signature.as_bytes())?;
+    crate::files::write_private(&list, text.as_bytes())
+}

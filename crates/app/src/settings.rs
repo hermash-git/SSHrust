@@ -79,6 +79,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Dernière recherche de mise à jour (secondes Unix).
     pub last_update_check: u64,
+    /// Dernière vérification des plugins : liste officielle et mises à jour (secondes Unix).
+    pub last_plugin_check: u64,
     /// Préréglages de surlignage activés (aucun par défaut : beaucoup d'utilisateurs ne
     /// gèrent pas d'équipements réseau).
     pub highlight_presets: Vec<Preset>,
@@ -118,6 +120,7 @@ impl Default for Settings {
             auto_lock_minutes: 15,
             check_updates: true,
             last_update_check: 0,
+            last_plugin_check: 0,
             show_button_bar: true,
             password_prompts: true,
             log_all: false,
@@ -232,6 +235,7 @@ mod tests {
             auto_lock_minutes: 0,
             check_updates: false,
             last_update_check: 1_765_600_000,
+            last_plugin_check: 1_765_600_100,
             show_button_bar: false,
             password_prompts: false,
             log_all: true,

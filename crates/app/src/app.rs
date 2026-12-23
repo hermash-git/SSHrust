@@ -2161,6 +2161,7 @@ impl App {
         }
         let mut app = Self::new();
         let check = app.startup_update_check();
+        let plugins = app.startup_plugin_check();
         let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
         } else {
@@ -2175,7 +2176,7 @@ impl App {
                 app.settings.terminal_font_size,
             )
         };
-        (app, Task::batch([focus, font, check]))
+        (app, Task::batch([focus, font, check, plugins]))
     }
 
     /// Onglets « pilules » des sessions d'un type (page Terminal ou SFTP).
@@ -2643,10 +2644,17 @@ impl App {
             Page::Keychain => ui::caption(t, t!("status-keychain")),
             Page::Snippets => ui::caption(t, t!("status-snippets")),
             Page::Plugin(page) => match self.plugins.page(page) {
-                Some((entry, _)) => ui::caption(
-                    t,
-                    t!("status-plugin", name = entry.found.manifest.name.as_str()),
-                ),
+                Some((entry, _)) => {
+                    let name = entry.found.manifest.name.as_str();
+                    ui::caption(
+                        t,
+                        if self.plugins.is_official(usize::from(page.entry)) {
+                            t!("status-plugin-official", name = name)
+                        } else {
+                            t!("status-plugin", name = name)
+                        },
+                    )
+                }
                 None => ui::caption(t, ""),
             },
             Page::Tunnels => {

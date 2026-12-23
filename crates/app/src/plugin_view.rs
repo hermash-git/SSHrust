@@ -22,6 +22,22 @@ const PAGE_WIDTH: f32 = 820.0;
 /// Champ « auteur/dépôt » (focus donné par la palette).
 pub const PLUGIN_REPO_INPUT: &str = "plugin-repo-input";
 
+/// Pastille de provenance : verte pour un plugin officiel (dépôt listé et clé « plugins »),
+/// orange sinon. Toujours affichée, jamais fournie par le plugin.
+fn origin_pill<'a>(t: &Theme, official: bool) -> Element<'a, Message> {
+    let c = t.colors;
+    let (label, color, tint) = if official {
+        (t!("plugin-official"), c.success, c.primary_tint)
+    } else {
+        (t!("plugin-unofficial"), c.warning, c.warning_tint)
+    };
+    ui::pill(
+        t,
+        text(label).size(t.text.xs).font(ui::SEMIBOLD).color(color),
+        tint,
+    )
+}
+
 /// Texte d'une permission pour l'utilisateur.
 pub fn permission_label(permission: Permission) -> String {
     match permission {
@@ -100,26 +116,27 @@ impl App {
                         text(format!("· {}", manifest.version))
                             .size(t.text.md)
                             .color(c.text_muted),
-                        ui::pill(
-                            t,
-                            text(t!("plugin-unofficial"))
-                                .size(t.text.xs)
-                                .font(ui::SEMIBOLD)
-                                .color(c.warning),
-                            c.warning_tint,
-                        ),
+                        origin_pill(t, self.plugins.is_official(index)),
                     ]
                     .spacing(t.spacing.x(1.0))
                     .align_y(Alignment::Center),
-                    text(t!(
-                        "plugin-header-detail",
-                        section = section.title.get(lang),
-                        author = if manifest.author.is_empty() {
+                    text({
+                        let section = section.title.get(lang);
+                        let author = if manifest.author.is_empty() {
                             t!("plugin-author-unknown")
                         } else {
                             manifest.author.clone()
+                        };
+                        if self.plugins.is_official(index) {
+                            t!(
+                                "plugin-header-detail-official",
+                                section = section,
+                                author = author
+                            )
+                        } else {
+                            t!("plugin-header-detail", section = section, author = author)
                         }
-                    ))
+                    })
                     .size(t.text.sm)
                     .color(c.text_subtle),
                 ]
@@ -265,6 +282,33 @@ impl App {
         .spacing(t.spacing.x(2.0));
 
         list = list.push(self.plugin_install_block());
+        // Vérification : liste officielle et mises à jour (au démarrage, ou maintenant).
+        let state = if plugins.checking {
+            t!("plugins-checking")
+        } else if let Some(error) = &plugins.check_error {
+            t!("plugins-check-failed", error = error.as_str())
+        } else {
+            match (&plugins.official_key, &plugins.official) {
+                (None, _) => t!("plugins-official-unavailable"),
+                (Some(_), Some(list)) => t!("plugins-official-list", serial = list.serial),
+                (Some(_), None) => t!("plugins-official-none"),
+            }
+        };
+        list = list.push(
+            row![
+                text(state)
+                    .size(t.text.sm)
+                    .color(c.text_muted)
+                    .width(Length::Fill),
+                ui::secondary_button(
+                    t,
+                    t!("plugins-check-now"),
+                    (!plugins.checking).then(|| msg(PluginMsg::CheckAll)),
+                ),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .align_y(Alignment::Center),
+        );
         if let Err(e) = &plugins.approvals
             && !e.is_empty()
         {
@@ -294,13 +338,7 @@ impl App {
                 text(format!("{} · {}", manifest.version, manifest.id))
                     .size(t.text.sm)
                     .color(c.text_subtle),
-                ui::pill(
-                    t,
-                    text(t!("plugin-unofficial"))
-                        .size(t.text.xs)
-                        .color(c.warning),
-                    c.warning_tint,
-                ),
+                origin_pill(t, plugins.is_official(index)),
                 Space::new().width(Length::Fill),
                 text(badge).size(t.text.sm).font(ui::SEMIBOLD).color(tone),
             ]
@@ -480,6 +518,30 @@ impl App {
                     ));
                 }
             }
+            if plugins.is_revoked(index) {
+                card = card.push(ui::danger_box(
+                    t,
+                    t!("plugins-revoked", version = manifest.version.as_str()),
+                ));
+            }
+            if let Some(latest) = plugins.update_for(index) {
+                card = card.push(
+                    row![
+                        text(t!("plugins-update-available", version = latest))
+                            .size(t.text.md)
+                            .font(ui::SEMIBOLD)
+                            .color(c.accent)
+                            .width(Length::Fill),
+                        ui::primary_button(
+                            t,
+                            t!("plugins-update-now"),
+                            Some(msg(PluginMsg::CheckUpdate(index))),
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.5))
+                    .align_y(Alignment::Center),
+                );
+            }
             card = card.push(self.plugin_actions(index));
             list = list.push(
                 container(card)
@@ -574,13 +636,7 @@ impl App {
                 text(format!("{} · {}", manifest.version, manifest.id))
                     .size(t.text.sm)
                     .color(c.text_subtle),
-                ui::pill(
-                    t,
-                    text(t!("plugin-unofficial"))
-                        .size(t.text.xs)
-                        .color(c.warning),
-                    c.warning_tint,
-                ),
+                origin_pill(t, verified.official),
             ]
             .spacing(t.spacing.x(1.0))
             .align_y(Alignment::Center),
@@ -617,6 +673,7 @@ impl App {
                     version = old.as_str()
                 ),
             ),
+            None if verified.official => ui::caption(t, t!("plugins-install-official-key")),
             None => text(t!("plugins-install-key", key = key.as_str()))
                 .size(t.text.md)
                 .color(c.warning)
@@ -650,7 +707,11 @@ impl App {
         };
         card = card.push(
             column![
-                ui::danger_box(t, t!("plugins-ask-warning")),
+                if verified.official {
+                    ui::success_box(t, t!("plugins-official-note"))
+                } else {
+                    ui::danger_box(t, t!("plugins-ask-warning"))
+                },
                 text(t!("plugins-ask-permissions"))
                     .size(t.text.sm)
                     .color(c.text_muted),

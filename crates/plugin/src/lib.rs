@@ -14,6 +14,7 @@ pub mod approvals;
 pub mod discovery;
 mod files;
 pub mod manifest;
+pub mod official;
 pub mod package;
 pub mod runtime;
 pub mod storage;

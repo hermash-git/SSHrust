@@ -167,6 +167,7 @@ fn forged_renamed_replayed_or_rekeyed_packages_are_refused() {
             Expect {
                 pinned_key: Some(&pinned),
                 installed_version: Some("1.0.0"),
+                ..Expect::default()
             }
         ),
         Err(PackageError::KeyChanged { .. })
@@ -182,6 +183,7 @@ fn forged_renamed_replayed_or_rekeyed_packages_are_refused() {
             Expect {
                 pinned_key: Some(&pinned),
                 installed_version: Some("1.0.0"),
+                ..Expect::default()
             }
         ),
         Err(PackageError::NotNewer { .. })
@@ -229,6 +231,7 @@ fn install_keeps_the_previous_version_and_rolls_back() {
         Expect {
             pinned_key: Some(&pinned),
             installed_version: Some("1.0.0"),
+            ..Expect::default()
         },
     )
     .unwrap();
@@ -262,4 +265,98 @@ fn install_keeps_the_previous_version_and_rolls_back() {
     package::uninstall(&plugins, "hello").unwrap();
     assert!(scan(&plugins).is_empty());
     assert!(package::uninstall(&plugins, "../etc").is_err());
+}
+
+const LIST: &str = "serial = 3\n\n[[plugin]]\nid = \"hello\"\nrepo = \"SSHRUST/hello\"\n\n\
+                    [[revoked]]\nid = \"hello\"\nversion = \"1.0.1\"\n";
+
+#[test]
+fn the_official_list_is_signed_named_and_never_goes_back() {
+    use sshrust_plugin::official::{Listing, OFFICIAL_FILE, OfficialError, OfficialList};
+    let plugins = TestKey::new(9);
+    let other = TestKey::new(10);
+    let list = OfficialList::verify(
+        LIST,
+        &plugins.sign(LIST.as_bytes(), OFFICIAL_FILE),
+        &plugins.public(),
+    )
+    .unwrap();
+    assert_eq!(list.serial, 3);
+
+    // Dépôt listé (casse ignorée, comme GitHub), identifiant réservé, communautaire.
+    assert_eq!(
+        list.listing("hello", &Repo::parse("sshrust/Hello").unwrap()),
+        Listing::Official
+    );
+    assert_eq!(list.listing("hello", &repo()), Listing::Reserved);
+    assert_eq!(list.listing("other", &repo()), Listing::Community);
+    assert!(list.is_revoked("hello", "1.0.1"));
+    assert!(!list.is_revoked("hello", "1.0.2"));
+
+    // Autre clé, autre fichier signé, texte modifié : refusés.
+    let key = plugins.public();
+    assert!(OfficialList::verify(LIST, &other.sign(LIST.as_bytes(), OFFICIAL_FILE), &key).is_err());
+    assert!(
+        OfficialList::verify(LIST, &plugins.sign(LIST.as_bytes(), "hello.toml"), &key).is_err()
+    );
+    let changed = LIST.replace("serial = 3", "serial = 4");
+    assert!(
+        OfficialList::verify(
+            &changed,
+            &plugins.sign(LIST.as_bytes(), OFFICIAL_FILE),
+            &key
+        )
+        .is_err()
+    );
+
+    // Une liste plus ancienne que celle retenue est refusée ; la même est acceptée.
+    let old_text = LIST.replace("serial = 3", "serial = 2");
+    let old = OfficialList::verify(
+        &old_text,
+        &plugins.sign(old_text.as_bytes(), OFFICIAL_FILE),
+        &key,
+    )
+    .unwrap();
+    assert_eq!(
+        old.not_older_than(Some(&list)),
+        Err(OfficialError::Older { known: 3, found: 2 })
+    );
+    assert!(list.not_older_than(Some(&list)).is_ok());
+    assert!(old.not_older_than(None).is_ok());
+
+    // Entrée invalide.
+    let bad = LIST.replace("SSHRUST/hello", "pas un dépôt");
+    assert!(matches!(
+        OfficialList::verify(&bad, &plugins.sign(bad.as_bytes(), OFFICIAL_FILE), &key),
+        Err(OfficialError::Entry(_))
+    ));
+}
+
+#[test]
+fn an_official_release_must_be_signed_by_the_plugins_key() {
+    let plugins = TestKey::new(9);
+    let author = TestKey::new(11);
+    let wasm = b"\0asm\x01\0\0\0".to_vec();
+    let official = Expect {
+        official_key: Some(&plugins.public()),
+        ..Expect::default()
+    };
+    // Signée par la clé « plugins » : officielle, et la clé retenue est celle-là.
+    let (release, files) = published("1.0.0", &plugins, &wasm);
+    let verified = package::verify(&repo(), &release, files, official).unwrap();
+    assert!(verified.official);
+    assert_eq!(verified.key, plugins.public());
+    // Signée par l'auteur (même avec sa clé dans le manifeste) : refusée.
+    let (release, files) = published("1.0.0", &author, &wasm);
+    assert!(matches!(
+        package::verify(&repo(), &release, files, official),
+        Err(PackageError::BadSignature(_))
+    ));
+    // Hors liste, la même release signée par l'auteur reste communautaire.
+    let (release, files) = published("1.0.0", &author, &wasm);
+    assert!(
+        !package::verify(&repo(), &release, files, Expect::default())
+            .unwrap()
+            .official
+    );
 }

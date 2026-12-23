@@ -775,6 +775,25 @@ pub fn warning_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -
         .into()
 }
 
+/// Encadré vert : provenance vérifiée (plugin officiel).
+pub fn success_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.primary_tint)),
+            border: Border {
+                color: c.success,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// Encadré rouge : risque à ne pas masquer (connexion non chiffrée).
 pub fn danger_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
     let c = t.colors;

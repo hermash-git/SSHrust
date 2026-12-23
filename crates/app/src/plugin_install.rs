@@ -4,7 +4,8 @@
 
 use std::io::Read;
 
-use sshrust_plugin::package::{self, Downloaded, Expect, Repo, Verified};
+use sshrust_plugin::official::{Listing, MAX_LIST, OFFICIAL_FILE, OfficialList};
+use sshrust_plugin::package::{self, Downloaded, Expect, PackageError, Repo, Verified};
 
 use crate::t;
 use crate::update::{agent, http_error};
@@ -13,7 +14,28 @@ use crate::update::{agent, http_error};
 /// permis seulement dans ce cas).
 const GITHUB_API: &str = "https://api.github.com/";
 
-fn api_base() -> (String, bool) {
+/// Dépôt de la liste des plugins officiels.
+pub const OFFICIAL_REPO: &str = "hermash-git/sshrust-plugins";
+
+/// Clé minisign « plugins » (base64), distincte de celle de l’application : elle signe la
+/// liste officielle et les releases des plugins officiels. PAS ENCORE GÉNÉRÉE : tant qu’elle
+/// manque, aucun plugin n’est officiel (tous sont communautaires, avec leurs avertissements).
+pub const PLUGINS_PUBLIC_KEY: Option<&str> = None;
+
+/// Clé « plugins » utilisée. `SSHRUST_PLUGINS_KEY` la remplace SEULEMENT avec le serveur
+/// d’essai (`SSHRUST_GITHUB_API`) : jamais face au vrai GitHub.
+pub fn plugins_key() -> Option<String> {
+    let (_, test_server) = api_base();
+    if test_server
+        && let Ok(key) = std::env::var("SSHRUST_PLUGINS_KEY")
+        && !key.trim().is_empty()
+    {
+        return Some(key.trim().to_owned());
+    }
+    PLUGINS_PUBLIC_KEY.map(str::to_owned)
+}
+
+pub(crate) fn api_base() -> (String, bool) {
     match std::env::var("SSHRUST_GITHUB_API") {
         Ok(base) if !base.is_empty() => {
             let base = if base.ends_with('/') {
@@ -62,15 +84,30 @@ pub enum Fetched {
     UpToDate,
 }
 
+/// Liste officielle connue et clé « plugins », pour une recherche.
+#[derive(Debug, Clone, Default)]
+pub struct Trust {
+    pub list: Option<OfficialList>,
+    pub key: Option<String>,
+}
+
 /// Cherche la dernière release de `repo`, télécharge le plugin et le vérifie. `pinned_key`
 /// et `installed_version` : mise à jour d'un plugin déjà installé depuis ce dépôt.
 pub fn fetch(
     repo: &Repo,
     pinned_key: Option<&str>,
     installed_version: Option<&str>,
+    trust: &Trust,
 ) -> Result<Fetched, String> {
     let (base, test_server) = api_base();
-    fetch_from(&base, test_server, repo, pinned_key, installed_version)
+    fetch_from(
+        &base,
+        test_server,
+        repo,
+        pinned_key,
+        installed_version,
+        trust,
+    )
 }
 
 /// Comme [`fetch`], avec l’adresse de l’API donnée (`test_server` : `http` permis).
@@ -80,6 +117,7 @@ pub(crate) fn fetch_from(
     repo: &Repo,
     pinned_key: Option<&str>,
     installed_version: Option<&str>,
+    trust: &Trust,
 ) -> Result<Fetched, String> {
     let url = format!("{base}{}", repo.latest_release_path());
     let json = match get(&url, package::MAX_RELEASE_JSON, test_server) {
@@ -90,6 +128,34 @@ pub(crate) fn fetch_from(
         Err(e) => return Err(e),
     };
     let release = package::parse_release(&json).map_err(|e| crate::errors::plugin_package(&e))?;
+    // Liste officielle : identifiant réservé à un autre dépôt, version retirée, ou dépôt
+    // officiel dont la release doit être signée par la clé « plugins ».
+    let refuse = |e: PackageError| Err(crate::errors::plugin_package(&e));
+    let mut official_key = None;
+    if let Some(list) = &trust.list {
+        match list.listing(&release.id, repo) {
+            Listing::Reserved => {
+                let official = list
+                    .plugins
+                    .iter()
+                    .find(|p| p.id == release.id)
+                    .map(|p| p.repo.clone())
+                    .unwrap_or_default();
+                return refuse(PackageError::Reserved {
+                    id: release.id.clone(),
+                    official,
+                });
+            }
+            Listing::Official => official_key = trust.key.as_deref(),
+            Listing::Community => {}
+        }
+        if list.is_revoked(&release.id, &release.version) {
+            return refuse(PackageError::Revoked {
+                id: release.id.clone(),
+                version: release.version.clone(),
+            });
+        }
+    }
     let manifest = get(&release.manifest.url, package::MAX_MANIFEST, test_server)?;
     let manifest_sig = text(
         get(
@@ -120,10 +186,101 @@ pub(crate) fn fetch_from(
         Expect {
             pinned_key,
             installed_version,
+            official_key,
         },
     ) {
         Ok(verified) => Ok(Fetched::New(Box::new(verified))),
         Err(package::PackageError::NotNewer { .. }) => Ok(Fetched::UpToDate),
         Err(e) => Err(crate::errors::plugin_package(&e)),
+    }
+}
+
+/// Liste officielle téléchargée et vérifiée, avec son texte et sa signature (à garder).
+#[derive(Debug, Clone)]
+pub struct FetchedList {
+    pub list: OfficialList,
+    pub text: String,
+    pub signature: String,
+}
+
+/// Dernière liste officielle (release de [`OFFICIAL_REPO`]), vérifiée avec `key`.
+pub(crate) fn fetch_official_from(
+    base: &str,
+    test_server: bool,
+    key: &str,
+) -> Result<FetchedList, String> {
+    let repo = Repo::parse(OFFICIAL_REPO).map_err(|e| crate::errors::plugin_package(&e))?;
+    let url = format!("{base}{}", repo.latest_release_path());
+    let json = text(
+        get(&url, package::MAX_RELEASE_JSON, test_server)?,
+        "release",
+    )?;
+    let (_, assets) =
+        package::parse_assets(&json).map_err(|e| crate::errors::plugin_package(&e))?;
+    let find = |name: &str| {
+        assets
+            .iter()
+            .find(|a| a.name == name)
+            .ok_or_else(|| crate::errors::plugin_package(&PackageError::Missing(name.to_owned())))
+    };
+    let list_asset = find(OFFICIAL_FILE)?;
+    let sig_asset = find(&format!("{OFFICIAL_FILE}.minisig"))?;
+    let list_text = text(get(&list_asset.url, MAX_LIST, test_server)?, OFFICIAL_FILE)?;
+    let signature = text(
+        get(&sig_asset.url, package::MAX_SIGNATURE, test_server)?,
+        &sig_asset.name,
+    )?;
+    let list = OfficialList::verify(&list_text, &signature, key)
+        .map_err(|e| crate::errors::official(&e))?;
+    Ok(FetchedList {
+        list,
+        text: list_text,
+        signature,
+    })
+}
+
+/// Version de la dernière release d’un plugin (sans rien télécharger d’autre).
+pub(crate) fn latest_version_from(
+    base: &str,
+    test_server: bool,
+    repo: &Repo,
+) -> Result<String, String> {
+    let url = format!("{base}{}", repo.latest_release_path());
+    let json = text(
+        get(&url, package::MAX_RELEASE_JSON, test_server)?,
+        "release",
+    )?;
+    package::parse_release(&json)
+        .map(|r| r.version)
+        .map_err(|e| crate::errors::plugin_package(&e))
+}
+
+/// Résultat d’une vérification des plugins (au démarrage, ou demandée).
+#[derive(Debug, Clone, Default)]
+pub struct Checked {
+    /// Liste officielle (absente sans clé « plugins »).
+    pub official: Option<Result<FetchedList, String>>,
+    /// Dernière version publiée de chaque plugin installé depuis GitHub.
+    pub latest: Vec<(String, Result<String, String>)>,
+}
+
+/// Liste officielle puis dernière version de chaque plugin `(id, dépôt)`.
+pub fn check_all(key: Option<String>, installed: Vec<(String, Repo)>) -> Checked {
+    let (base, test_server) = api_base();
+    check_all_from(&base, test_server, key.as_deref(), &installed)
+}
+
+pub(crate) fn check_all_from(
+    base: &str,
+    test_server: bool,
+    key: Option<&str>,
+    installed: &[(String, Repo)],
+) -> Checked {
+    Checked {
+        official: key.map(|key| fetch_official_from(base, test_server, key)),
+        latest: installed
+            .iter()
+            .map(|(id, repo)| (id.clone(), latest_version_from(base, test_server, repo)))
+            .collect(),
     }
 }

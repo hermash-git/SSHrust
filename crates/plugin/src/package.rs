@@ -61,6 +61,10 @@ pub enum PackageError {
     VersionMismatch { manifest: String, release: String },
     #[error("version {found} is not newer than the installed {installed}")]
     NotNewer { installed: String, found: String },
+    #[error("plugin id {id:?} is reserved for the official plugin from {official}")]
+    Reserved { id: String, official: String },
+    #[error("version {version} of plugin {id:?} was withdrawn")]
+    Revoked { id: String, version: String },
 }
 
 /// Dépôt GitHub `auteur/nom`.
@@ -150,6 +154,22 @@ struct GhAsset {
     size: u64,
 }
 
+/// Fichiers d'une release quelconque (liste officielle) : tag et pièces jointes.
+pub fn parse_assets(json: &str) -> Result<(String, Vec<Asset>), PackageError> {
+    let release: GhRelease =
+        serde_json::from_str(json).map_err(|e| PackageError::BadJson(e.to_string()))?;
+    let assets = release
+        .assets
+        .into_iter()
+        .map(|a| Asset {
+            name: a.name,
+            url: a.browser_download_url,
+            size: a.size,
+        })
+        .collect();
+    Ok((release.tag_name, assets))
+}
+
 /// Version `x.y.z` comparable.
 pub fn version_key(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
@@ -237,6 +257,9 @@ pub struct Expect<'a> {
     pub pinned_key: Option<&'a str>,
     /// Version installée : la release doit être plus récente.
     pub installed_version: Option<&'a str>,
+    /// Dépôt de la liste officielle : la release doit être signée par cette clé (« plugins »),
+    /// qui remplace celle du manifeste et la clé retenue (la liste signée fait foi).
+    pub official_key: Option<&'a str>,
 }
 
 /// Paquet vérifié, prêt à être installé après l'accord de l'utilisateur.
@@ -249,6 +272,8 @@ pub struct Verified {
     pub sha256: String,
     /// Clé de l'auteur (base64) qui a signé les deux fichiers.
     pub key: String,
+    /// Signé par la clé « plugins » pour un dépôt de la liste officielle.
+    pub official: bool,
 }
 
 /// Identifiant d'une clé publique minisign, comme l'affiche `minisign` (16 chiffres hexa).
@@ -285,7 +310,7 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn check_signature(
+pub(crate) fn check_signature(
     key: &PublicKey,
     bytes: &[u8],
     signature: &str,
@@ -316,16 +341,21 @@ pub fn verify(
     let manifest_text = String::from_utf8(files.manifest)
         .map_err(|_| PackageError::NotText(release.manifest.name.clone()))?;
     let manifest = Manifest::parse(&manifest_text).map_err(PackageError::Manifest)?;
-    let own_key = manifest.public_key.clone().ok_or(PackageError::NoKey)?;
-    let key_text = match expect.pinned_key {
-        Some(pinned) if pinned.trim() != own_key.trim() => {
-            return Err(PackageError::KeyChanged {
-                pinned: key_id(pinned).unwrap_or_else(|| "?".into()),
-                found: key_id(&own_key).unwrap_or_else(|| "?".into()),
-            });
+    let key_text = match expect.official_key {
+        Some(official) => official.trim().to_owned(),
+        None => {
+            let own_key = manifest.public_key.clone().ok_or(PackageError::NoKey)?;
+            match expect.pinned_key {
+                Some(pinned) if pinned.trim() != own_key.trim() => {
+                    return Err(PackageError::KeyChanged {
+                        pinned: key_id(pinned).unwrap_or_else(|| "?".into()),
+                        found: key_id(&own_key).unwrap_or_else(|| "?".into()),
+                    });
+                }
+                Some(pinned) => pinned.trim().to_owned(),
+                None => own_key.trim().to_owned(),
+            }
         }
-        Some(pinned) => pinned.trim().to_owned(),
-        None => own_key.trim().to_owned(),
     };
     let key = PublicKey::from_base64(&key_text)
         .map_err(|_| PackageError::Manifest(ManifestError::PublicKey(key_text.clone())))?;
@@ -370,6 +400,7 @@ pub fn verify(
         module: files.module,
         sha256,
         key: key_text,
+        official: expect.official_key.is_some(),
     })
 }
 
