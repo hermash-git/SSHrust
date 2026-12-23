@@ -695,6 +695,14 @@ sshd de test : appel, réponse en morceaux, journaux suivis avec un caractère U
 annulation, identifiant en double, socket absent), `worker::docker_requests_go_out_only_for_ticked_hosts`,
 `approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
 
+## Repli Docker et sudo (28c-1) — 2026-12-23, à relire
+
+- **Chemin choisi une fois par connexion, avant toute demande :** le socket (`direct-streamlocal`) ; si le serveur le refuse, `docker system dial-stdio` lancé par SSH (Docker 18.09+), qui fait passer **la même API** par l’entrée et la sortie standard : les demandes du plugin sont vérifiées exactement comme avant ; si le démon refuse l’utilisateur (`permission denied`), `sudo -n docker system dial-stdio` (seulement sans mot de passe) ; si sudo veut un mot de passe, SSHRUST demande.
+- **Le plugin ne choisit jamais le chemin et ne voit jamais le mot de passe.** La question « Utiliser sudo pour Docker ? » est une fenêtre de SSHRUST (encadré rouge : accès root, mot de passe pour cette connexion seulement, Annuler = Docker sans sudo) ; 3 mots de passe au plus par connexion ; sans réponse en 5 minutes = sans sudo. Un mot de passe enregistré de l’hôte (étape 25) s’utilise d’un clic, seulement s’il est connu sans invite (mémorisé ou trousseau ouvert).
+- **Le mot de passe :** `Zeroizing`, écrit en première ligne de `sudo -k -S -p '' docker system dial-stdio`, puis la requête HTTP. `-k` : sudo lit toujours le mot de passe, qui n’est donc jamais remis à Docker comme octets de requête (avec un horodatage sudo en cours, la ligne arriverait sinon au démon). Il est gardé en mémoire **pour la connexion** (chaque requête relance sudo ; une authentification sudo par requête dans les journaux du serveur) et oublié avec elle ; « Mémoriser pour cette session » le garde jusqu’au verrouillage du trousseau, jamais sur le disque, jamais dans le coffre. Le `Debug` du chemin et de la réponse le masque. Même limite que pour tout mot de passe : russh copie les octets dans ses propres tampons (non effacés).
+- **Les erreurs** de `docker` et de `sudo` sont classées d’après leur sortie d’erreur (première ligne, 300 caractères au plus, 4 Kio lus) : mot de passe nécessaire, mot de passe refusé, permission refusée, pas de `dial-stdio`, autre.
+- **Outils de test seulement** (jamais distribués) : faux `docker` (`docker/docker/fake-docker`, `dial-stdio` vers le faux démon, mode « denied ») et faux `sudo` (`-n`, `-k`, `-S`, `-p`). Non vérifié : un vrai Docker, un vrai sudo (PAM, `requiretty`, `timestamp_type`).
+
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
 Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).

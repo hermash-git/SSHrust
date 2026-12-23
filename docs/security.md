@@ -671,6 +671,14 @@ test sshd: call, chunked answer, followed logs with a split UTF-8 character, can
 id, missing socket), `worker::docker_requests_go_out_only_for_ticked_hosts`,
 `approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
 
+## Docker fallback and sudo (28c-1) — 2026-12-23, to be reviewed
+
+- **Route chosen once per connection, before any request:** the socket (`direct-streamlocal`); if the server refuses it, `docker system dial-stdio` run over SSH (Docker 18.09+), which carries the **same API** on stdin/stdout, so the plugin requests are checked exactly as before; if the daemon refuses the user (`permission denied`), `sudo -n docker system dial-stdio` (works only without a password); if sudo wants a password, SSHRUST asks.
+- **The plugin never chooses the route and never sees the password.** The question "Use sudo for Docker?" is a SSHRUST window (red box: root access, password for this connection only, Cancel = Docker without sudo); at most 3 passwords per connection; no answer within 5 minutes = no sudo. A saved password of the host (step 25) can be used with one click, only if it is known without a prompt (remembered or open keychain).
+- **The password:** `Zeroizing`, written as the first line of `sudo -k -S -p '' docker system dial-stdio`, then the HTTP request. `-k`: sudo always reads the password, so it is never handed to Docker as request bytes (with a cached sudo timestamp, the line would otherwise reach the daemon). It is kept in memory **for the connection** (each request runs sudo again; one sudo authentication per request in the server logs) and forgotten with it; "Remember for this session" keeps it until the keychain locks, never on disk, never in the vault. `Debug` of the route and of the answer hides it. Same limit as for every password: russh copies the bytes into its own buffers (not wiped).
+- **Errors** of `docker` and `sudo` are classified from their error output (first line, 300 characters at most, 4 KiB read): password needed, password refused, permission denied, no `dial-stdio`, other.
+- **Test tools only** (never distributed): fake `docker` (`docker/docker/fake-docker`, `dial-stdio` to the fake daemon, "denied" mode) and fake `sudo` (`-n`, `-k`, `-S`, `-p`). Not verified: a real Docker, a real sudo (PAM, `requiretty`, `timestamp_type`).
+
 ## Folders and inherited settings (22) — 2026-12-15
 
 Code: `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
