@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+// Faux `docker` du serveur de test du conteneur Pi (étape 28c), qui n'a pas Docker. Outil de
+// TEST seulement. `docker system dial-stdio` relie l'entrée et la sortie standard au faux
+// démon (socket lu dans ~/sshtest/run/fakedocker.target, sinon ~/sshtest/run/docker.sock).
+// Si ~/sshtest/run/fakedocker.mode contient « denied », le démon refuse l'utilisateur
+// (comme hors du groupe docker), sauf sous le faux sudo (FAKE_SUDO=1).
+const fs = require("fs");
+const net = require("net");
+const path = require("path");
+// Le script est installé dans ~/sshtest/tools/bin : le dossier run est deux niveaux au-dessus
+// (le HOME des sessions de test est ailleurs).
+const run = path.resolve(__dirname, "..", "..", "run");
+const read = (name) => { try { return fs.readFileSync(path.join(run, name), "utf8").trim(); } catch { return ""; } };
+const args = process.argv.slice(2);
+const sock = read("fakedocker.target") || path.join(run, "docker.sock");
+const denied = read("fakedocker.mode") === "denied" && process.env.FAKE_SUDO !== "1";
+function fail(message, code = 1) { process.stderr.write(message + "\n"); process.exit(code); }
+
+if (args[0] === "system" && args[1] === "dial-stdio") {
+  if (denied) fail(`permission denied while trying to connect to the Docker daemon socket at unix://${sock}: connect: permission denied`);
+  const conn = net.connect(sock);
+  conn.on("error", (e) => fail(`Cannot connect to the Docker daemon at unix://${sock}. Is the docker daemon running? (${e.code})`));
+  process.stdin.pipe(conn);
+  conn.pipe(process.stdout);
+  conn.on("end", () => process.exit(0));
+} else {
+  fail(`docker: '${args.join(" ")}' is not a docker command.`);
+}
