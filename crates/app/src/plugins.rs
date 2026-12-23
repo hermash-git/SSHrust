@@ -144,6 +144,8 @@ pub enum PluginMsg {
     Grant(usize, Permission, bool),
     Forget(usize),
     Restart(usize),
+    /// Permettre (ou non) Docker sur un hôte.
+    DockerHost(usize, u64, bool),
     RepoInput(String),
     /// Installer depuis le dépôt du champ.
     Install,
@@ -451,6 +453,20 @@ impl PluginsState {
     }
 
     /// Envoie un événement au fil (ou le garde jusqu'à ce qu'il soit prêt).
+    /// Numéro du lancement en cours d'un plugin.
+    pub fn generation(&self, index: usize) -> Option<u64> {
+        self.entries
+            .get(index)?
+            .run
+            .as_ref()
+            .map(|run| run.generation)
+    }
+
+    /// Envoie un événement au plugin (réponses Docker).
+    pub(crate) fn send_event(&mut self, index: usize, event: Event) {
+        self.send(index, event);
+    }
+
     fn send(&mut self, index: usize, event: Event) {
         let Some(run) = self.entries.get_mut(index).and_then(|e| e.run.as_mut()) else {
             return;
@@ -487,13 +503,13 @@ impl PluginsState {
                 let Status::Ready(granted) = &entry.status else {
                     return None;
                 };
-                let sha256 = self
+                let approval = self
                     .approvals
                     .as_ref()
                     .ok()?
-                    .get(&entry.found.manifest.id)?
-                    .sha256
-                    .clone();
+                    .get(&entry.found.manifest.id)?;
+                let sha256 = approval.sha256.clone();
+                let docker_hosts = approval.docker_hosts.clone();
                 let launch = Launch {
                     entry: index,
                     generation: run.generation,
@@ -501,6 +517,7 @@ impl PluginsState {
                     found: entry.found.clone(),
                     sha256,
                     granted: granted.clone(),
+                    docker_hosts,
                     storage: self
                         .data_dir
                         .join(&entry.found.manifest.id)
@@ -555,6 +572,7 @@ struct Launch {
     found: Found,
     sha256: String,
     granted: Vec<Permission>,
+    docker_hosts: Vec<u64>,
     storage: PathBuf,
     hosts: SharedHosts,
 }
@@ -581,6 +599,7 @@ fn stream(launch: &Launch) -> impl Stream<Item = (usize, u64, PluginEvent)> + us
                 wasm,
                 lang: launch.lang,
                 granted: launch.granted,
+                docker_hosts: launch.docker_hosts,
                 storage: Storage::open(&launch.storage),
                 hosts: launch.hosts,
                 fuel: FUEL_PER_EVENT,
@@ -626,7 +645,7 @@ impl App {
     pub(crate) fn plugin_update(&mut self, msg: PluginMsg) -> Task<Message> {
         match msg {
             PluginMsg::Event(index, generation, event) => {
-                self.plugin_event(index, generation, event)
+                return self.plugin_event(index, generation, event);
             }
             PluginMsg::Ui(index, event) => {
                 if let UiEvent::Input { id, value } = &event
@@ -712,6 +731,13 @@ impl App {
                 self.leave_stopped_plugin_page();
             }
             PluginMsg::Restart(index) => self.plugins.restart(index),
+            PluginMsg::DockerHost(index, host, on) => {
+                self.change_approval(index, |approvals, found| {
+                    approvals.set_docker_host(&found.manifest.id, host, on)
+                });
+                // Les hôtes permis sont donnés au démarrage : relance.
+                self.plugins.restart(index);
+            }
             PluginMsg::RepoInput(text) => self.plugins.repo_input = text,
             PluginMsg::Install => match Repo::parse(&self.plugins.repo_input) {
                 Ok(repo) => return self.fetch_plugin(repo, None, None),
@@ -1107,7 +1133,13 @@ impl App {
         }
     }
 
-    fn plugin_event(&mut self, index: usize, generation: u64, event: PluginEvent) {
+    fn plugin_event(&mut self, index: usize, generation: u64, event: PluginEvent) -> Task<Message> {
+        if let PluginEvent::Output(Output::Docker(request)) = event {
+            if self.plugins.generation(index) != Some(generation) {
+                return Task::none();
+            }
+            return self.plugin_docker_request(index, generation, request);
+        }
         let current = match (self.page, self.plugin_popup) {
             (_, Some(page)) | (Page::Plugin(page), None) if usize::from(page.entry) == index => {
                 Some(page)
@@ -1122,7 +1154,7 @@ impl App {
             .filter(|run| run.generation == generation)
         else {
             // Ancien lancement : ignoré.
-            return;
+            return Task::none();
         };
         match event {
             PluginEvent::Ready(worker) => {
@@ -1166,7 +1198,9 @@ impl App {
                 run.worker = None;
                 run.stopped = Some(message);
             }
+            PluginEvent::Output(Output::Docker(_)) => {}
         }
+        Task::none()
     }
 }
 

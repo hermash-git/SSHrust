@@ -871,6 +871,13 @@ palette-plugin-section = { $name }
 palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Lire la liste des hôtes (noms, adresses, utilisateurs ; jamais de secret)
 plugin-permission-storage = Garder ses propres données (1 Mio au plus)
+plugin-permission-docker = Utiliser Docker sur les hôtes choisis (par la connexion SSH)
+plugins-docker-root = Accès Docker = accès root : ce plugin pourra tout faire sur les hôtes cochés (lancer des conteneurs, lire leurs fichiers).
+plugins-docker-hosts = Hôtes où Docker est permis :
+plugins-docker-no-host = Aucun hôte SSH enregistré.
+err-plugin-docker-host = Docker n’est pas permis sur cet hôte (à cocher dans la carte du plugin)
+docker-link-lost = connexion SSH perdue
+docker-link-failed = Docker sur { $name } : { $error }
 plugin-gone = Plugin introuvable
 plugin-gone-detail = La liste des plugins a changé. Ouvrez Réglages › Plugins.
 plugin-unofficial = Plugin non officiel

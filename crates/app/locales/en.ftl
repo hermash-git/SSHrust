@@ -856,6 +856,13 @@ palette-plugin-section = { $name }
 palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Read the host list (names, addresses, users; never a secret)
 plugin-permission-storage = Keep its own data (1 MiB at most)
+plugin-permission-docker = Use Docker on the chosen hosts (through the SSH connection)
+plugins-docker-root = Docker access = root access: this plugin will be able to do anything on the ticked hosts (run containers, read their files).
+plugins-docker-hosts = Hosts where Docker is allowed:
+plugins-docker-no-host = No SSH host saved.
+err-plugin-docker-host = Docker is not allowed on this host (tick it in the plugin card)
+docker-link-lost = SSH connection lost
+docker-link-failed = Docker on { $name }: { $error }
 plugin-gone = Plugin not found
 plugin-gone-detail = The plugin list changed. Open Settings › Plugins.
 plugin-unofficial = Unofficial plugin

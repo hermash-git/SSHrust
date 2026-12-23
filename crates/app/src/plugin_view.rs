@@ -43,10 +43,56 @@ pub fn permission_label(permission: Permission) -> String {
     match permission {
         Permission::HostsRead => t!("plugin-permission-hosts-read"),
         Permission::Storage => t!("plugin-permission-storage"),
+        Permission::Docker => t!("plugin-permission-docker"),
     }
 }
 
 impl App {
+    /// Hôtes SSH où le plugin peut joindre Docker, cochés un par un.
+    fn docker_hosts_choice(&self, index: usize, id: &str) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = &t.colors;
+        let chosen: &[u64] = self
+            .plugins
+            .approvals
+            .as_ref()
+            .ok()
+            .and_then(|a| a.get(id))
+            .map(|a| a.docker_hosts.as_slice())
+            .unwrap_or(&[]);
+        let mut list = column![
+            ui::danger_box(t, t!("plugins-docker-root")),
+            text(t!("plugins-docker-hosts"))
+                .size(t.text.sm)
+                .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(1.0))
+        .padding(iced::Padding::ZERO.left(t.spacing.x(4.0)));
+        let hosts: Vec<&sshrust_core::Host> = self
+            .store
+            .as_ref()
+            .map(|s| s.hosts().iter().filter(|h| h.protocol.is_ssh()).collect())
+            .unwrap_or_default();
+        if hosts.is_empty() {
+            list = list.push(ui::caption(t, t!("plugins-docker-no-host")));
+        }
+        for host in hosts {
+            let host_id = host.id;
+            let on = chosen.contains(&host_id);
+            list = list.push(
+                row![
+                    ui::switch(t, on, move |on| Message::Plugin(PluginMsg::DockerHost(
+                        index, host_id, on
+                    ))),
+                    text(host.name.clone()).size(t.text.md).color(c.text),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center),
+            );
+        }
+        list.into()
+    }
+
     /// Page d'une section de plugin.
     pub(crate) fn plugin_view(&self, page: PluginPage) -> Element<'_, Message> {
         let t = &self.theme;
@@ -393,6 +439,9 @@ impl App {
                             .align_y(Alignment::Center),
                         );
                     }
+                    if ask.granted.contains(&Permission::Docker) {
+                        card = card.push(ui::danger_box(t, t!("plugins-docker-root")));
+                    }
                     card = card.push(
                         column![
                             ui::danger_box(t, t!("plugins-ask-warning")),
@@ -468,6 +517,9 @@ impl App {
                                 .spacing(t.spacing.x(1.5))
                                 .align_y(Alignment::Center),
                             );
+                            if permission == Permission::Docker && has {
+                                card = card.push(self.docker_hosts_choice(index, &manifest.id));
+                            }
                         }
                     }
                     // Chaque section : page entière ou fenêtre surgissante (choix de

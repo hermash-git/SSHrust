@@ -202,6 +202,8 @@ pub struct App {
     pub(crate) palette: Option<crate::palette::PaletteState>,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
     pub(crate) tunnel_opening: HashSet<u64>,
+    /// Connexions Docker des plugins (une par hôte).
+    pub(crate) docker: crate::plugin_docker::DockerLinks,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
     pub(crate) chain: Option<Chain>,
     /// Page Terminal divisée en volets (`None` = une seule session affichée).
@@ -226,6 +228,9 @@ pub enum Message {
     Update(crate::update_view::UpdateMsg),
     Settings(SettingsMsg),
     Plugin(crate::plugins::PluginMsg),
+    /// Connexion Docker d'un hôte (plugins).
+    Docker((u64, crate::docker_link::DockerEvent)),
+    DockerTick,
     Select(TabId),
     Close(TabId),
     /// Recherche dans l'historique d'un onglet de terminal.
@@ -406,6 +411,7 @@ impl App {
             snippets: Default::default(),
             palette: None,
             tunnel_opening: HashSet::new(),
+            docker: Default::default(),
             chain: None,
             panes: None,
             plugins: crate::plugins::PluginsState::empty(),
@@ -900,6 +906,10 @@ impl App {
             self.open_tunnel_link(host, connection, secret);
             return Task::none();
         }
+        if self.docker.opening.remove(&host.id) {
+            self.open_docker_link(host, connection, secret);
+            return Task::none();
+        }
         let Some(paths) = &self.paths else {
             return Task::none();
         };
@@ -1257,6 +1267,8 @@ impl App {
             }
             Message::Settings(message) => return self.settings_update(message),
             Message::Plugin(message) => return self.plugin_update(message),
+            Message::Docker((host_id, event)) => self.on_docker_event(host_id, event),
+            Message::DockerTick => self.docker_tick(),
             Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
@@ -2758,6 +2770,18 @@ impl App {
         }
         // Un fil par plugin accordé et activé.
         subscriptions.extend(self.plugins.subscriptions());
+        // Connexions Docker des plugins (une par hôte) et leur minuterie.
+        for (host_id, link) in &self.docker.links {
+            if let Some((connection, secret)) = &link.session {
+                subscriptions.push(
+                    crate::docker_link::subscription(*host_id, connection.clone(), secret.clone())
+                        .map(Message::Docker),
+                );
+            }
+        }
+        if self.docker.needs_tick() {
+            subscriptions.push(time::every(Duration::from_secs(1)).map(|_| Message::DockerTick));
+        }
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {
             subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));

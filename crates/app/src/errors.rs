@@ -451,6 +451,7 @@ pub fn plugin_refusal(reason: &sshrust_plugin::Refusal) -> String {
         Refusal::Storage(StorageError::Io(detail)) => {
             t!("err-plugin-storage-io", error = detail.as_str())
         }
+        Refusal::DockerHost(_) => t!("err-plugin-docker-host"),
     }
 }
 
