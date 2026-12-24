@@ -186,7 +186,7 @@ impl App {
     }
 
     /// La page ou la fenêtre du plugin est affichée.
-    fn plugin_shown(&self, index: usize) -> bool {
+    pub(crate) fn plugin_shown(&self, index: usize) -> bool {
         let shown = |page: crate::plugins::PluginPage| usize::from(page.entry) == index;
         self.plugin_popup.is_some_and(shown)
             || matches!(self.page, crate::app::Page::Plugin(page) if shown(page))

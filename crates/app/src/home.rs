@@ -835,6 +835,70 @@ impl App {
                 .spacing(t.spacing.x(2.0))
                 .into()
             }
+            Modal::ConfirmProposedHosts(proposal) => {
+                let mut list = column![].spacing(t.spacing.x(0.5));
+                for host in proposal.hosts.iter().take(12) {
+                    let mut line = row![
+                        text(host.name.as_str()).size(t.text.md).color(c.text),
+                        text(host.address.as_str())
+                            .size(t.text.sm)
+                            .font(crate::fonts::MONO)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .align_y(iced::Alignment::Center);
+                    for tag in &host.tags {
+                        line = line.push(ui::tag_chip(t, tag));
+                    }
+                    list = list.push(line);
+                }
+                if proposal.hosts.len() > 12 {
+                    list = list.push(
+                        text(t!("proposed-hosts-more", count = proposal.hosts.len() - 12))
+                            .size(t.text.sm)
+                            .color(c.text_subtle),
+                    );
+                }
+                let mut body = column![
+                    text(t!(
+                        "proposed-hosts-title",
+                        plugin = proposal.plugin.as_str(),
+                        count = proposal.hosts.len()
+                    ))
+                    .size(t.text.h4)
+                    .color(c.text),
+                    text(t!("proposed-hosts-body", folder = proposal.folder.as_str()))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                    iced::widget::scrollable(list).height(Length::Shrink),
+                ]
+                .spacing(t.spacing.x(1.5));
+                if !proposal.existing.is_empty() {
+                    body = body.push(
+                        text(t!(
+                            "proposed-hosts-existing",
+                            count = proposal.existing.len()
+                        ))
+                        .size(t.text.sm)
+                        .color(c.text_subtle),
+                    );
+                }
+                column![
+                    body,
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::primary_button(
+                            t,
+                            t!("proposed-hosts-add", count = proposal.hosts.len()),
+                            Some(Message::ConfirmProposedHosts)
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .into()
+            }
             Modal::ConfirmOverwrite {
                 direction,
                 local_dir,

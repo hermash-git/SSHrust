@@ -44,6 +44,8 @@ pub fn permission_label(permission: Permission) -> String {
         Permission::HostsRead => t!("plugin-permission-hosts-read"),
         Permission::Storage => t!("plugin-permission-storage"),
         Permission::Docker => t!("plugin-permission-docker"),
+        Permission::TailscaleRead => t!("plugin-permission-tailscale-read"),
+        Permission::HostsPropose => t!("plugin-permission-hosts-propose"),
     }
 }
 

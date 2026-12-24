@@ -96,6 +96,8 @@ pub enum Modal {
         container: String,
         plugin: String,
     },
+    /// Un plugin propose des hôtes (API 0.4) : SSHRUST demande confirmation.
+    ConfirmProposedHosts(crate::plugin_tailscale::Proposal),
     /// SFTP : la destination existe, l'écraser ?
     ConfirmOverwrite {
         tab: TabId,
@@ -305,6 +307,7 @@ pub enum Message {
     AskDelete(u64),
     ConfirmDelete,
     ConfirmDockerShell,
+    ConfirmProposedHosts,
     ImportSshConfig,
     ToggleGroup(String),
     OnlineOnly(bool),
@@ -1497,6 +1500,7 @@ impl App {
                 self.modal = Some(Modal::ConfirmDelete(id));
             }
             Message::ConfirmDockerShell => return self.confirm_docker_shell(),
+            Message::ConfirmProposedHosts => self.confirm_proposed_hosts(),
             Message::ConfirmDelete => {
                 if let Some(Modal::ConfirmDelete(id)) = self.modal.take() {
                     let removed = self.store.as_mut().ok().and_then(|s| s.remove(id));
@@ -1616,6 +1620,7 @@ impl App {
                 Some(Modal::Secret(SecretPrompt { host_id, .. })) => {
                     self.exec_opening.remove(&host_id);
                 }
+                Some(Modal::ConfirmProposedHosts(proposal)) => self.cancel_proposed_hosts(proposal),
                 _ => {}
             },
             Message::DockerSudoSaved(password) => {

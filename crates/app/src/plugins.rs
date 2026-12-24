@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use iced::futures::{SinkExt, Stream};
 use iced::{Subscription, Task};
 use sshrust_core::{Host, Protocol};
-use sshrust_plugin::api::{Event, HostInfo, Permission, UiEvent, View};
+use sshrust_plugin::api::{Badge, Event, HostInfo, Permission, Tailnet, UiEvent, View};
 use sshrust_plugin::official::{Listing, OfficialList};
 use sshrust_plugin::package::{self, Repo, Verified};
 use sshrust_plugin::runtime::FUEL_PER_EVENT;
@@ -62,6 +62,10 @@ pub struct Run {
     pub stopped: Option<String>,
     /// Demandes refusées, les plus récentes à la fin (traduites).
     pub refusals: VecDeque<String>,
+    /// Pastille des sections (API 0.4).
+    pub badge: Option<Badge>,
+    /// Lecture de l'état Tailscale en cours.
+    pub tailscale_busy: bool,
 }
 
 /// Accord en cours de saisie (Réglages › Plugins).
@@ -166,6 +170,8 @@ pub enum PluginMsg {
     Display(usize, u8, SectionDisplay),
     /// Ferme la fenêtre surgissante d’un plugin.
     ClosePopup,
+    /// État Tailscale lu (entrée, lancement, identifiant de la demande, résultat).
+    Tailscale(usize, u64, String, Result<Tailnet, String>),
 }
 
 #[derive(Debug, Clone)]
@@ -646,6 +652,9 @@ impl App {
         match msg {
             PluginMsg::Event(index, generation, event) => {
                 return self.plugin_event(index, generation, event);
+            }
+            PluginMsg::Tailscale(index, generation, id, result) => {
+                self.tailscale_done(index, generation, id, result);
             }
             PluginMsg::Ui(index, event) => {
                 if let UiEvent::Input { id, value } = &event
@@ -1140,6 +1149,12 @@ impl App {
             }
             return self.plugin_docker_request(index, generation, request);
         }
+        if let PluginEvent::Output(Output::App(request)) = event {
+            if self.plugins.generation(index) != Some(generation) {
+                return Task::none();
+            }
+            return self.plugin_app_request(index, generation, request);
+        }
         let current = match (self.page, self.plugin_popup) {
             (_, Some(page)) | (Page::Plugin(page), None) if usize::from(page.entry) == index => {
                 Some(page)
@@ -1198,14 +1213,17 @@ impl App {
                 run.worker = None;
                 run.stopped = Some(message);
             }
-            PluginEvent::Output(Output::Docker(_)) => {}
+            PluginEvent::Output(Output::Badge(badge)) => {
+                run.badge = (!badge.text.is_empty()).then_some(badge);
+            }
+            PluginEvent::Output(Output::Docker(_) | Output::App(_)) => {}
         }
         Task::none()
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sshrust_plugin::discovery::{MANIFEST_FILE, MODULE_FILE};
 

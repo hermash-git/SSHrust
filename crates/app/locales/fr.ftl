@@ -877,6 +877,8 @@ palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Lire la liste des hôtes (noms, adresses, utilisateurs ; jamais de secret)
 plugin-permission-storage = Garder ses propres données (1 Mio au plus)
 plugin-permission-docker = Utiliser Docker sur les hôtes choisis (par la connexion SSH)
+plugin-permission-tailscale-read = Lire l’état Tailscale de cet ordinateur (noms, adresses et tags des machines ; jamais de clé)
+plugin-permission-hosts-propose = Proposer des hôtes à ajouter (SSHRUST vous demande à chaque fois ; ne supprime ni ne modifie aucun hôte)
 plugins-docker-root = Accès Docker = accès root : ce plugin pourra tout faire sur les hôtes cochés (lancer des conteneurs, lire leurs fichiers).
 plugins-docker-hosts = Hôtes où Docker est permis :
 plugins-docker-no-host = Aucun hôte SSH enregistré.
@@ -888,6 +890,23 @@ docker-shell-body = Le plugin « { $plugin } » demande à ouvrir un terminal da
 docker-shell-sudo = Cet hôte joint Docker par sudo : sudo vous demandera votre mot de passe dans le terminal.
 docker-shell-open = Ouvrir le shell
 docker-shell-busy = Une connexion vers { $name } est déjà en cours : réessayez dans un instant.
+proposed-hosts-title = { $plugin } propose { $count ->
+    [0] { $count } hôte
+    [one] un hôte
+   *[other] { $count } hôtes
+}
+proposed-hosts-body = Ils seront ajoutés au dossier « { $folder } ». Rien d’autre ne change, et la clé de chaque hôte est confirmée à la première connexion.
+proposed-hosts-more = …et { $count } de plus
+proposed-hosts-existing = { $count ->
+    [0] Aucune machine déjà présente.
+    [one] Une machine est déjà dans vos hôtes (même adresse) : laissée telle quelle.
+   *[other] { $count } machines sont déjà dans vos hôtes (même adresse) : laissées telles quelles.
+}
+proposed-hosts-add = { $count ->
+    [0] Ajouter
+    [one] Ajouter l’hôte
+   *[other] Ajouter { $count } hôtes
+}
 plugin-gone = Plugin introuvable
 plugin-gone-detail = La liste des plugins a changé. Ouvrez Réglages › Plugins.
 plugin-unofficial = Plugin non officiel

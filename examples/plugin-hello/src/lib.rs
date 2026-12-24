@@ -219,6 +219,7 @@ impl Plugin for Hello {
         Response {
             view: Some(self.page()),
             requests,
+            ..Default::default()
         }
     }
 }

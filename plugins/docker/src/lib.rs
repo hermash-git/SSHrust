@@ -1085,6 +1085,7 @@ impl Plugin for DockerPlugin {
         Response {
             view: Some(self.view()),
             requests,
+            ..Default::default()
         }
     }
 }

@@ -103,10 +103,25 @@ impl App {
         .spacing(t.spacing.x(0.5));
         for (section, title) in self.plugins.sections() {
             let open = page == Page::Plugin(section) || self.plugin_popup == Some(section);
-            plugins = plugins.push(ui::nav_item(
+            // Pastille donnée par le plugin (API 0.4), couleur choisie dans le thème.
+            let badge = self
+                .plugins
+                .entries
+                .get(usize::from(section.entry))
+                .and_then(|e| e.run.as_ref()?.badge.as_ref())
+                .map(|badge| {
+                    let color = match badge.tone {
+                        sshrust_plugin::api::Tone::Neutral => c.text_subtle,
+                        sshrust_plugin::api::Tone::Success => c.success,
+                        sshrust_plugin::api::Tone::Warning => c.warning,
+                        sshrust_plugin::api::Tone::Error => c.error,
+                    };
+                    (badge.text.clone(), color)
+                });
+            plugins = plugins.push(ui::nav_item_with(
                 t,
                 title,
-                None,
+                badge,
                 open,
                 Message::ShowPage(Page::Plugin(section)),
             ));

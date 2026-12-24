@@ -70,6 +70,7 @@ impl Plugin for MyPlugin {
         Response {
             view: Some(self.page()),
             requests,
+            ..Default::default()
         }
     }
 }

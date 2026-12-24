@@ -646,6 +646,18 @@ pub fn nav_item<'a, M: Clone + 'a>(
     active: bool,
     on_press: M,
 ) -> Element<'a, M> {
+    let subtle = t.colors.text_subtle;
+    nav_item_with(t, label, badge.map(|b| (b, subtle)), active, on_press)
+}
+
+/// Entrée de navigation dont la pastille a sa propre couleur (sections de plugin).
+pub fn nav_item_with<'a, M: Clone + 'a>(
+    t: &Theme,
+    label: impl text::IntoFragment<'a>,
+    badge: Option<(String, Color)>,
+    active: bool,
+    on_press: M,
+) -> Element<'a, M> {
     let c = t.colors;
     let radius = t.radius.sm;
     let fg = if active { c.primary } else { c.text_muted };
@@ -657,8 +669,8 @@ pub fn nav_item<'a, M: Clone + 'a>(
     ]
     .spacing(t.spacing.x(1.25))
     .align_y(Alignment::Center);
-    if let Some(badge) = badge {
-        content = content.push(text(badge).size(t.text.xs).color(c.text_subtle));
+    if let Some((badge, color)) = badge {
+        content = content.push(text(badge).size(t.text.xs).color(color));
     }
     button(content)
         .width(Length::Fill)

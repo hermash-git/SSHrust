@@ -862,6 +862,8 @@ palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Read the host list (names, addresses, users; never a secret)
 plugin-permission-storage = Keep its own data (1 MiB at most)
 plugin-permission-docker = Use Docker on the chosen hosts (through the SSH connection)
+plugin-permission-tailscale-read = Read the Tailscale status of this computer (machine names, addresses, tags; never a key)
+plugin-permission-hosts-propose = Propose hosts to add (SSHRUST asks you every time; never deletes or changes a host)
 plugins-docker-root = Docker access = root access: this plugin will be able to do anything on the ticked hosts (run containers, read their files).
 plugins-docker-hosts = Hosts where Docker is allowed:
 plugins-docker-no-host = No SSH host saved.
@@ -873,6 +875,20 @@ docker-shell-body = The plugin “{ $plugin }” asks to open a terminal in this
 docker-shell-sudo = This host reaches Docker through sudo: sudo will ask for your password in the terminal.
 docker-shell-open = Open the shell
 docker-shell-busy = A connection to { $name } is already in progress: try again in a moment.
+proposed-hosts-title = { $plugin } proposes { $count ->
+    [one] one host
+   *[other] { $count } hosts
+}
+proposed-hosts-body = They will be added to the “{ $folder }” folder. Nothing else changes, and each host key is confirmed at the first connection.
+proposed-hosts-more = …and { $count } more
+proposed-hosts-existing = { $count ->
+    [one] One machine is already in your hosts (same address): left as it is.
+   *[other] { $count } machines are already in your hosts (same address): left as they are.
+}
+proposed-hosts-add = { $count ->
+    [one] Add the host
+   *[other] Add { $count } hosts
+}
 plugin-gone = Plugin not found
 plugin-gone-detail = The plugin list changed. Open Settings › Plugins.
 plugin-unofficial = Unofficial plugin
