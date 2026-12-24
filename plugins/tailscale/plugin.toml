@@ -1,0 +1,14 @@
+# Plugin Tailscale de SSHRUST, en lecture seule. SSHRUST lance lui-même `tailscale status --json`
+# sur CET ordinateur et ne donne au plugin que des champs filtrés ; les hôtes proposés ne sont
+# ajoutés qu'après confirmation dans une fenêtre de SSHRUST.
+id = "tailscale"
+name = "Tailscale"
+version = "0.1.0"
+api = "0.4"
+author = "SSHRUST"
+description = { fr = "Les machines de votre tailnet en hôtes SSHRUST, avec leur statut et leurs tags. Lecture seule.", en = "The machines of your tailnet as SSHRUST hosts, with their status and tags. Read only." }
+permissions = ["tailscale.read", "hosts.propose", "hosts.read"]
+
+[[section]]
+id = "main"
+title = { fr = "Tailscale", en = "Tailscale" }

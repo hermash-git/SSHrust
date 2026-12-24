@@ -1,0 +1,16 @@
+#!/bin/sh
+# Faux `tailscale` pour les essais de SSHRUST (jamais distribué) : répond à
+# `tailscale status --json` avec `status.json` posé à côté de ce script.
+# `mode` à côté du script : `down` = démon injoignable, `stopped` = Tailscale arrêté.
+dir=$(dirname "$0")
+[ "$*" = "status --json" ] || { echo "fake tailscale: only 'status --json'" >&2; exit 2; }
+mode=$(cat "$dir/mode" 2>/dev/null)
+case "$mode" in
+  down)
+    echo "failed to connect to local tailscaled; it doesn't appear to be running" >&2
+    exit 1 ;;
+  stopped)
+    echo '{"BackendState":"Stopped","Self":null,"Peer":null,"MagicDNSSuffix":""}'
+    exit 1 ;;
+esac
+cat "$dir/status.json"

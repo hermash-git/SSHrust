@@ -1,0 +1,18 @@
+{
+  "Version": "1.76.1-fake",
+  "BackendState": "Running",
+  "AuthURL": "",
+  "Self": {"ID": "n1", "PublicKey": "nodekey:1", "HostName": "pi", "DNSName": "pi.tail1234.ts.net.",
+           "OS": "linux", "TailscaleIPs": ["100.64.0.1"], "Online": true, "LastSeen": "0001-01-01T00:00:00Z"},
+  "Peer": {
+    "nodekey:2": {"ID": "n2", "PublicKey": "nodekey:2", "HostName": "web-prod", "DNSName": "web-prod.tail1234.ts.net.",
+                  "OS": "linux", "TailscaleIPs": ["100.64.0.2"], "Online": true, "Tags": ["tag:prod", "tag:web"],
+                  "LastSeen": "2026-12-24T09:00:00Z"},
+    "nodekey:3": {"ID": "n3", "PublicKey": "nodekey:3", "HostName": "laptop", "DNSName": "laptop.tail1234.ts.net.",
+                  "OS": "windows", "TailscaleIPs": ["100.64.0.3"], "Online": true, "LastSeen": "2026-12-24T08:00:00Z"},
+    "nodekey:4": {"ID": "n4", "PublicKey": "nodekey:4", "HostName": "nas", "DNSName": "nas.tail1234.ts.net.",
+                  "OS": "linux", "TailscaleIPs": ["100.64.0.4"], "Online": false, "Tags": ["tag:storage"],
+                  "LastSeen": "2026-12-01T20:00:00Z"}
+  },
+  "MagicDNSSuffix": "tail1234.ts.net"
+}

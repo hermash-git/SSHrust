@@ -348,3 +348,69 @@ fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
         .collect();
     assert_eq!(paths, ["/containers/json?all=0", "/version"]);
 }
+
+#[test]
+#[ignore = "builds the Tailscale plugin (wasm32-unknown-unknown target needed)"]
+fn the_tailscale_plugin_loads_reads_the_status_and_sets_its_badge() {
+    use sshrust_plugin::api::{Machine, Request, Tailnet};
+
+    let manifest = Manifest::parse(
+        &std::fs::read_to_string(root().join("plugins/tailscale/plugin.toml")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest.api, "0.4");
+    let target_dir = root().join("target/plugin-example");
+    let status = std::process::Command::new(env!("CARGO"))
+        .current_dir(root())
+        .args([
+            "build",
+            "-p",
+            "sshrust-plugin-tailscale",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .status()
+        .expect("cargo");
+    assert!(status.success(), "the Tailscale plugin did not build");
+    let wasm = std::fs::read(
+        target_dir.join("wasm32-unknown-unknown/release/sshrust_plugin_tailscale.wasm"),
+    )
+    .unwrap();
+    println!("tailscale plugin.wasm: {} KiB", wasm.len() / 1024);
+    let mut plugin = Plugin::load(&wasm).unwrap();
+    let init = plugin
+        .handle(&Event::Init {
+            api: "0.4".into(),
+            lang: "en".into(),
+            granted: manifest.permissions.clone(),
+            docker_hosts: Vec::new(),
+        })
+        .unwrap();
+    let id = match &init.requests[..] {
+        [Request::TailscaleStatus { id }, Request::Hosts] => id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let machine = |id: &str, online| Machine {
+        id: id.into(),
+        name: id.into(),
+        dns_name: format!("{id}.ts.net"),
+        online,
+        ..Machine::default()
+    };
+    let answered = plugin
+        .handle(&Event::TailscaleStatus {
+            id,
+            status: Some(Tailnet {
+                state: "Running".into(),
+                self_id: "a".into(),
+                machines: vec![machine("a", true), machine("b", true), machine("c", false)],
+                ..Tailnet::default()
+            }),
+            error: None,
+        })
+        .unwrap();
+    assert_eq!(answered.badge.unwrap().text, "2 online");
+}

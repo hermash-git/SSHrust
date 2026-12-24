@@ -5215,6 +5215,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sshrust-plugin-tailscale"
+version = "0.1.0"
+dependencies = [
+ "sshrust-plugin-sdk",
+]
+
+[[package]]
 name = "sshrust-terminal"
 version = "0.3.0"
 dependencies = [
