@@ -248,6 +248,19 @@ impl Session {
         Ok(Shell::new(channel, self.slots.end.clone()))
     }
 
+    /// Comme [`Session::open_shell`], mais lance `command` dans le PTY au lieu du shell de
+    /// connexion (onglet « Shell dans le conteneur »).
+    pub async fn open_exec(&self, cols: u32, rows: u32, command: &str) -> Result<Shell> {
+        let mut channel = self.handle.channel_open_session().await?;
+        channel
+            .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
+            .await?;
+        expect_success(&mut channel, ChannelRequest::Pty).await?;
+        channel.exec(true, command).await?;
+        expect_success(&mut channel, ChannelRequest::Shell).await?;
+        Ok(Shell::new(channel, self.slots.end.clone()))
+    }
+
     /// Ouvre une session SFTP sur un nouveau canal de cette connexion.
     pub async fn open_sftp(&self) -> Result<crate::Sftp> {
         let mut channel = self.handle.channel_open_session().await?;
