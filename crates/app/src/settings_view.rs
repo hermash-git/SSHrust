@@ -33,6 +33,7 @@ pub enum Section {
 #[derive(Debug, Clone)]
 pub enum SettingsMsg {
     Section(Section),
+    LocalShell(String),
     Language(LanguageChoice),
     Theme(ThemeChoice),
     Cursor(CursorChoice),
@@ -258,6 +259,11 @@ impl App {
                 if on != self.settings.show_button_bar {
                     self.toggle_button_bar();
                 }
+            }
+            SettingsMsg::LocalShell(line) => {
+                // Pris au prochain onglet local ; vide = shell du système.
+                self.settings.local_shell = line;
+                self.save_settings();
             }
             SettingsMsg::PasswordPrompts(on) => {
                 self.settings.password_prompts = on;
@@ -630,6 +636,18 @@ impl App {
                 ]
                 .spacing(t.spacing.x(1.5))
                 .align_y(Alignment::Center),
+            ]
+            .spacing(t.spacing.x(1.0)),
+            column![
+                self.label(t!("settings-local-shell")),
+                ui::text_field(
+                    t,
+                    &sshrust_core::local_shell::default_shell(),
+                    &self.settings.local_shell,
+                    false,
+                    |v| Message::Settings(SettingsMsg::LocalShell(v))
+                ),
+                ui::caption(t, t!("settings-local-shell-hint", shift = t!("key-shift"))),
             ]
             .spacing(t.spacing.x(1.0)),
         ]

@@ -50,6 +50,7 @@ fn connection(port: &str, log: Option<Box<LogSpec>>) -> Connection {
             flow: FlowControl::None,
         }),
         exec: None,
+        local: None,
     }
 }
 

@@ -840,6 +840,18 @@ pub fn serial_pill<'a, M: 'a>(
     )
 }
 
+/// Pastille « Local » d'un terminal sur cette machine (étape 30) : ni réseau ni serveur.
+pub fn local_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("local-pill"))
+            .size(t.text.xs)
+            .color(c.violet),
+        c.violet_tint,
+    )
+}
+
 /// Pastille rouge « Telnet · non chiffré », impossible à masquer (en-tête de session,
 /// barre d'état, carte d'hôte).
 pub fn unencrypted_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {

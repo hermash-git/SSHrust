@@ -139,6 +139,7 @@ async fn a_five_megabyte_paste_arrives_whole_and_does_not_hold_a_resize() {
         protocol: Protocol::Ssh,
         serial: None,
         exec: None,
+        local: None,
     };
     let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
     let mut events = Box::pin(session::stream(&(4, connection, secret)));

@@ -126,6 +126,11 @@ pub fn core(error: &Error) -> String {
         Error::Agent(problem) => t!("err-agent", error = agent(problem)),
         Error::Timeout { addr } => t!("err-timeout", addr = addr.as_str()),
         Error::Serial { port, source } => serial(port, source),
+        Error::Local { program, source } => t!(
+            "err-local-shell",
+            program = program.as_str(),
+            error = source.to_string()
+        ),
         Error::Jump { jump, source } => t!("err-jump", jump = jump.as_str(), error = core(source)),
         Error::JumpRefused {
             jump,

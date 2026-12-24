@@ -1045,3 +1045,16 @@ err-official-signature = Liste officielle refusée : { $error }
 err-official-syntax = Liste officielle illisible : { $error }
 err-official-entry = Liste officielle refusée, entrée invalide : { $entry }
 err-official-older = Liste officielle n° { $found } refusée : plus ancienne que la liste n° { $known } déjà retenue.
+
+## Étape 30 · Terminal local
+local-label = Local
+local-pill = Local · cette machine
+local-open = + Terminal local
+palette-open-local = Ouvrir un terminal local
+settings-local-shell = Shell local
+settings-local-shell-hint = Programme puis arguments, pour les prochains onglets locaux (Ctrl { $shift } N). Vide = shell du système.
+err-local-shell = impossible de lancer le shell local « { $program } » : { $error }
+app-session-ended-title = Session terminée
+local-ended = Le shell local s’est arrêté.
+local-ended-code = Le shell local s’est arrêté (code { $code }).
+local-restart = Relancer

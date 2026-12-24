@@ -95,6 +95,8 @@ pub enum Action {
     ToggleBroadcast,
     /// Page Plugins, champ « auteur/dépôt » prêt à la saisie.
     InstallPlugin,
+    /// Terminal local (étape 30).
+    OpenLocal,
 }
 
 /// Un résultat affiché.
@@ -166,7 +168,7 @@ impl App {
     }
 
     /// Tous les résultats possibles, dans l'ordre naturel (avant recherche).
-    fn palette_items(&self) -> Vec<Item> {
+    pub(crate) fn palette_items(&self) -> Vec<Item> {
         let mut items = Vec::new();
         if let Some(PaletteState {
             mode: Mode::Snippets(only),
@@ -235,6 +237,12 @@ impl App {
             ));
         }
         items.push(action(t!("palette-new-host"), "", "", Action::NewHost));
+        items.push(action(
+            t!("palette-open-local"),
+            "",
+            &format!("Ctrl {} N", t!("key-shift")),
+            Action::OpenLocal,
+        ));
         items.push(action(
             t!("palette-new-snippet"),
             "",
@@ -518,6 +526,7 @@ impl App {
             }
             Action::ClosePane => self.update(Message::ClosePane),
             Action::ToggleBroadcast => self.update(Message::ToggleBroadcast),
+            Action::OpenLocal => self.open_local(),
             Action::NewSnippet => {
                 let _ = self.update(Message::ShowPage(Page::Snippets));
                 self.update(Message::Snippets(crate::snippets::SnippetMsg::New))

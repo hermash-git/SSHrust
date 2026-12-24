@@ -13,7 +13,7 @@ use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use sshrust_core::{
     Auth, CloseReason, ConnectOptions, HostAuth, LostReason, Protocol, Session, ShellEvent, Target,
-    Zeroizing, serial::SerialSettings,
+    Zeroizing, local_shell::LocalSpec, serial::SerialSettings,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -41,6 +41,9 @@ pub struct Connection {
     /// Commande lancée dans le PTY à la place du shell de connexion (SSH seulement) :
     /// onglet « Shell dans le conteneur » du plugin Docker. Une reconnexion la relance.
     pub exec: Option<String>,
+    /// Terminal local (étape 30) : shell de CETTE machine dans un pseudo-terminal, sans
+    /// réseau ni secret (`host_id` = 0, `target` vide).
+    pub local: Option<Box<LocalSpec>>,
 }
 
 /// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
@@ -116,6 +119,9 @@ impl fmt::Debug for SecretSlot {
 impl Connection {
     /// `utilisateur@hôte:port`
     pub fn label(&self) -> String {
+        if let Some(spec) = &self.local {
+            return format!("{} · {}", crate::t!("local-label"), spec.shell_name());
+        }
         let t = &self.target;
         match self.protocol {
             Protocol::Ssh => format!("{}@{}:{}", t.user, t.host, t.port),
@@ -129,8 +135,35 @@ impl Connection {
         self.protocol == Protocol::Telnet
     }
 
+    /// Session SSH (pas Telnet, série ni terminal local) : SFTP, tunnels, rebonds,
+    /// reconnexion automatique.
     pub fn is_ssh(&self) -> bool {
-        self.protocol == Protocol::Ssh
+        self.protocol == Protocol::Ssh && self.local.is_none()
+    }
+
+    /// Terminal local (étape 30).
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Onglet de terminal local : shell de cette machine.
+    pub fn local(spec: LocalSpec) -> Self {
+        Self {
+            host_id: 0,
+            target: Target {
+                host: String::new(),
+                port: 0,
+                user: String::new(),
+                host_key: sshrust_core::HostKeyPolicy::Fingerprint(String::new()),
+            },
+            auth: HostAuth::Password,
+            jumps: Vec::new(),
+            log: None,
+            protocol: Protocol::Ssh,
+            serial: None,
+            exec: None,
+            local: Some(Box::new(spec)),
+        }
     }
 
     /// Réglages de la ligne d'une session série (9600 8N1 par défaut).
@@ -313,6 +346,9 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(TabId, SessionEvent)>,
 ) -> sshrust_core::Result<()> {
+    if let Some(spec) = &connection.local {
+        return run_local(id, connection, spec, output).await;
+    }
     match connection.protocol {
         Protocol::Telnet => return run_telnet(id, connection, output).await,
         Protocol::Serial => return run_serial(id, connection, output).await,
@@ -561,6 +597,75 @@ async fn run_serial(
     Ok(())
 }
 
+/// Terminal local (étape 30) : shell de cette machine dans un pseudo-terminal ; mêmes
+/// événements qu'une session SSH, sans algorithmes. Fermer l'onglet arrête le shell.
+#[allow(clippy::result_large_err)]
+async fn run_local(
+    id: TabId,
+    connection: &Connection,
+    spec: &LocalSpec,
+    output: &mut Sender<(TabId, SessionEvent)>,
+) -> sshrust_core::Result<()> {
+    use sshrust_core::local_shell::{LocalEvent, LocalShell};
+
+    // Taille provisoire : l'interface envoie la vraie dès `Ready`.
+    let mut shell =
+        LocalShell::spawn(spec, 80, 24).map_err(|source| sshrust_core::Error::Local {
+            program: spec.shell_name(),
+            source,
+        })?;
+    let (commands, mut orders) = unbounded_channel();
+    let _ = output.send((id, SessionEvent::Ready(commands, None))).await;
+    let log = start_log(id, connection, output).await;
+
+    let mut outbox = Outbox::default();
+    let code = loop {
+        tokio::select! {
+            _ = std::future::ready(()), if !outbox.is_empty() => {
+                // Écriture impossible : le shell est parti, sa fin arrive par `next`.
+                let _ = match outbox.pop() {
+                    Some(Command::Write(bytes)) => shell.write(&bytes).await,
+                    Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await,
+                    _ => Ok(()),
+                };
+            }
+            event = shell.next() => match event {
+                Some(LocalEvent::Output(bytes)) => {
+                    if let Some(log) = &log {
+                        log.write(&bytes);
+                    }
+                    let _ = output.send((id, SessionEvent::Output(bytes))).await;
+                }
+                Some(LocalEvent::Exited(code)) => break code,
+                None => break None,
+            },
+            order = orders.recv() => match order {
+                Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => outbox.push(write),
+                Some(Command::Resize(cols, rows)) => shell.resize(
+                    u16::try_from(cols).unwrap_or(u16::MAX),
+                    u16::try_from(rows).unwrap_or(u16::MAX),
+                ),
+                Some(Command::Close) | None => {
+                    shell.close();
+                    close_log(log).await;
+                    let _ = output
+                        .send((id, SessionEvent::Closed(None, CloseReason::Exited)))
+                        .await;
+                    return Ok(());
+                }
+            },
+        }
+    };
+    shell.close();
+    close_log(log).await;
+    // Code négatif (Windows) : gardé tel quel en bits.
+    let status = code.map(|c| c as u32);
+    let _ = output
+        .send((id, SessionEvent::Closed(status, CloseReason::Exited)))
+        .await;
+    Ok(())
+}
+
 /// Termine le journal (ligne en cours écrite, fichier sur le disque) hors de la tâche
 /// asynchrone.
 async fn close_log(log: Option<crate::session_log::SessionLog>) {
@@ -657,6 +762,7 @@ mod tests {
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
             exec: None,
+            local: None,
         };
         let secrets = || {
             SecretSlot::with_jumps(

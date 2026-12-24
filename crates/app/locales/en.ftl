@@ -1027,3 +1027,16 @@ err-official-signature = Official list refused: { $error }
 err-official-syntax = Unreadable official list: { $error }
 err-official-entry = Official list refused, invalid entry: { $entry }
 err-official-older = Official list #{ $found } refused: older than list #{ $known } already kept.
+
+## Step 30 · Local terminal
+local-label = Local
+local-pill = Local · this machine
+local-open = + Local terminal
+palette-open-local = Open a local terminal
+settings-local-shell = Local shell
+settings-local-shell-hint = Program then arguments, for the next local tabs (Ctrl { $shift } N). Empty = the system shell.
+err-local-shell = cannot start the local shell “{ $program }”: { $error }
+app-session-ended-title = Session ended
+local-ended = The local shell stopped.
+local-ended-code = The local shell stopped (code { $code }).
+local-restart = Restart

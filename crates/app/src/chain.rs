@@ -115,6 +115,7 @@ impl App {
                 protocol: sshrust_core::Protocol::Ssh,
                 serial: None,
                 exec: None,
+                local: None,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -162,6 +163,7 @@ impl App {
                         protocol: sshrust_core::Protocol::Ssh,
                         serial: None,
                         exec: None,
+                        local: None,
                     },
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
@@ -180,6 +182,7 @@ impl App {
                     protocol: sshrust_core::Protocol::Ssh,
                     serial: None,
                     exec: None,
+                    local: None,
                 },
                 SecretSlot::new(secret),
             ),

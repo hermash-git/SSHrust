@@ -289,6 +289,8 @@ pub enum Message {
     PaneResized(iced::widget::pane_grid::ResizeEvent),
     /// Saisie envoyée à tous les volets (Ctrl+Maj+I).
     ToggleBroadcast,
+    /// Terminal local (Ctrl+Maj+N, étape 30).
+    OpenLocal,
     /// Bouton enfoncé sur un onglet (début possible d'un glisser vers un volet).
     TabPressed(TabId),
     TabDragMoved(iced::Point),
@@ -990,6 +992,46 @@ impl App {
         Task::none()
     }
 
+    /// Terminal local (étape 30) : shell de cette machine, dans le dossier personnel. Ni
+    /// hôte, ni secret, ni réseau ; le shell vient de Réglages › Terminal (vide = système).
+    pub(crate) fn open_local(&mut self) -> Task<Message> {
+        // Sans dossier personnel connu (démo, tests) : dossier courant, et pas de journal.
+        let home = self.paths.as_ref().map(|p| p.home.clone());
+        let spec = sshrust_core::local_shell::LocalSpec::from_command_line(
+            &self.settings.local_shell,
+            home.clone(),
+        );
+        let mut connection = crate::session::Connection::local(spec.clone());
+        connection.log = home
+            .and_then(|home| {
+                crate::session_log::local_spec(
+                    &self.settings,
+                    &spec.shell_name(),
+                    &home,
+                    &jiff::ZonedDateTime::now(),
+                )
+            })
+            .map(Box::new);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.notice = None;
+        let rules = self.highlights_for(0);
+        self.tabs.push(Tab::new(
+            id,
+            spec.shell_name(),
+            connection,
+            SecretSlot::default(),
+            self.grid_for(Some(id), 0),
+            self.theme.terminal_palette(),
+        ));
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.set_cursor(self.settings.cursor.shape());
+            tab.set_highlights(&rules);
+        }
+        self.set_active(Some(id));
+        Task::none()
+    }
+
     fn close(&mut self, id: TabId) {
         // Voisin du même type : fermer un terminal laisse sur la page Terminal.
         let ids: Vec<TabId> = match self.kind_of(id) {
@@ -1343,6 +1385,7 @@ impl App {
             Message::PaneFocus(pane) => self.focus_pane(pane),
             Message::PaneResized(event) => self.resize_pane(event),
             Message::ToggleBroadcast => self.toggle_broadcast(),
+            Message::OpenLocal => return self.open_local(),
             Message::TabPressed(id) => self.tab_pressed(id),
             Message::TabDragMoved(at) => self.drag_moved(at),
             Message::TabDragEnd => self.drag_ended(),
@@ -2008,6 +2051,10 @@ impl App {
             self.set_active(None);
             return Task::none();
         }
+        // Terminal local (Ctrl+N seul reste au shell : ligne suivante de l'historique).
+        if ctrl_shift && is("n") && self.form.is_none() {
+            return self.open_local();
+        }
         if ctrl_shift && is("w") {
             if let Some(id) = self.active {
                 self.close(id);
@@ -2312,6 +2359,13 @@ impl App {
             ));
         }
         tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));
+        if kind == TabKind::Terminal {
+            tabs = tabs.push(ui::ghost_button(
+                t,
+                t!("local-open"),
+                Some(Message::OpenLocal),
+            ));
+        }
         if kind == TabKind::Terminal && !self.tabs.is_empty() {
             let full = self
                 .panes
@@ -2351,12 +2405,18 @@ impl App {
             TabKind::Terminal => (t!("app-no-session"), t!("app-no-session-hint")),
             TabKind::Sftp => (t!("app-no-sftp"), t!("app-no-sftp-hint")),
         };
-        ui::empty_state(
-            t,
-            title,
-            body,
-            ui::primary_button(t, t!("app-see-hosts"), Some(Message::ShowHome)),
-        )
+        let hosts = ui::primary_button(t, t!("app-see-hosts"), Some(Message::ShowHome));
+        let action: Element<'_, Message> = match kind {
+            // Terminal local (étape 30) : aussi sans aucun hôte enregistré.
+            TabKind::Terminal => row![
+                hosts,
+                ui::secondary_button(t, t!("local-open"), Some(Message::OpenLocal)),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .into(),
+            TabKind::Sftp => hosts,
+        };
+        ui::empty_state(t, title, body, action)
     }
 
     pub(crate) fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
@@ -2502,6 +2562,9 @@ impl App {
         if let Some(line) = &tab.connection.serial {
             header = header.push(ui::serial_pill(t, line));
         }
+        if tab.connection.is_local() {
+            header = header.push(ui::local_pill(t));
+        }
         // Journal en cours : pastille, chemin du fichier au survol.
         if let Some(path) = &tab.log {
             let pill = ui::pill(
@@ -2623,10 +2686,30 @@ impl App {
     fn connection_banner<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
         let t = &self.theme;
         let c = t.colors;
-        let (title, detail) = match &tab.state {
-            TabState::Lost(why) => (t!("app-connection-lost"), why.as_str()),
-            TabState::Failed(why) => (t!("app-connection-failed"), why.as_str()),
+        let local = tab.connection.is_local();
+        // Terminal local terminé (`exit`) : bandeau neutre « Relancer » (étape 30).
+        let ended = match &tab.state {
+            TabState::Exited(code) if local => Some(match code {
+                Some(code) => t!("local-ended-code", code = code.to_string()),
+                None => t!("local-ended"),
+            }),
+            _ => None,
+        };
+        let (title, detail) = match (&tab.state, &ended) {
+            (_, Some(ended)) => (t!("app-session-ended-title"), ended.clone()),
+            (TabState::Lost(why), _) => (t!("app-connection-lost"), why.clone()),
+            (TabState::Failed(why), _) => (t!("app-connection-failed"), why.clone()),
             _ => return None,
+        };
+        let restart = if local {
+            t!("local-restart")
+        } else {
+            t!("app-reconnect")
+        };
+        let (fill, edge) = if ended.is_some() {
+            (c.surface_2, c.border_strong)
+        } else {
+            (c.error_tint, c.error)
         };
         let countdown = tab.retry.map(|retry| {
             let left = retry.at.saturating_duration_since(Instant::now()).as_secs() + 1;
@@ -2649,9 +2732,16 @@ impl App {
         let radius = t.radius.md;
         let banner = container(
             row![
-                ui::status_dot(t, ui::Status::Error),
+                ui::status_dot(
+                    t,
+                    if ended.is_some() {
+                        ui::Status::Idle
+                    } else {
+                        ui::Status::Error
+                    }
+                ),
                 container(text_col).width(Length::Fill),
-                ui::primary_button(t, t!("app-reconnect"), Some(Message::Reconnect(tab.id))),
+                ui::primary_button(t, restart, Some(Message::Reconnect(tab.id))),
                 ui::ghost_button(t, t!("app-close"), Some(Message::Close(tab.id))),
             ]
             .spacing(t.spacing.x(1.5))
@@ -2660,9 +2750,9 @@ impl App {
         .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
         .width(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(iced::Background::Color(c.error_tint)),
+            background: Some(iced::Background::Color(fill)),
             border: iced::Border {
-                color: c.error,
+                color: edge,
                 width: 1.0,
                 radius: radius.into(),
             },
@@ -2697,6 +2787,11 @@ impl App {
                     if let Some(line) = &tab.connection.serial {
                         left = left.push(ui::caption(t, tab.connection.label()));
                         left = left.push(ui::serial_pill(t, line));
+                        parts.push(String::new());
+                    }
+                    if tab.connection.is_local() {
+                        left = left.push(ui::caption(t, tab.connection.label()));
+                        left = left.push(ui::local_pill(t));
                         parts.push(String::new());
                     }
                     if let Some(algorithms) = &tab.algorithms {
@@ -2939,6 +3034,7 @@ fn direct_connection(host: &Host) -> Connection {
         protocol: host.protocol,
         serial: (host.protocol == Protocol::Serial).then(|| host.serial_settings()),
         exec: None,
+        local: None,
     }
 }
 
@@ -3085,5 +3181,81 @@ mod tests {
     fn durations() {
         assert_eq!(format_duration(Duration::from_secs(65)), "01:05");
         assert_eq!(format_duration(Duration::from_secs(3725)), "1:02:05");
+    }
+}
+
+#[cfg(test)]
+mod local_terminal_tests {
+    use iced::keyboard::{Key, Location, Modifiers};
+    use sshrust_core::CloseReason;
+
+    use super::*;
+    use crate::session::SessionEvent;
+    use crate::settings::Settings;
+
+    fn ctrl_shift(app: &mut App, letter: &str) {
+        let key = Key::Character(letter.into());
+        let _ = app.key(
+            &key,
+            &key,
+            Location::Standard,
+            Modifiers::CTRL | Modifiers::SHIFT,
+            None,
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_n_opens_a_local_terminal_without_host_secret_or_network() {
+        let settings = Settings {
+            local_shell: "/bin/sh -i".into(),
+            ..Settings::default()
+        };
+        let mut app = App::with(None, settings, None);
+        ctrl_shift(&mut app, "n");
+        assert_eq!(app.tabs.len(), 1);
+        let tab = &app.tabs[0];
+        assert_eq!(app.active, Some(tab.id));
+        assert_eq!(app.current_page(), Page::Terminal);
+        assert!(tab.connection.is_local() && !tab.connection.is_ssh());
+        assert_eq!(tab.connection.host_id, 0);
+        assert_eq!(tab.title, "sh");
+        let spec = tab.connection.local.as_ref().unwrap();
+        assert_eq!(spec.program.as_deref(), Some("/bin/sh"));
+        assert_eq!(spec.args, ["-i"]);
+        // Pas de journal sans « journaliser toutes les sessions ».
+        assert!(tab.connection.log.is_none());
+        // Ni barre de boutons ni mot de passe : rien n'est rattaché à un hôte.
+        assert!(!app.bar_shown(0));
+        // Le bouton de la barre d'onglets et la palette mènent au même endroit.
+        let _ = app.update(Message::OpenLocal);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(
+            app.palette_items()
+                .iter()
+                .any(|i| i.action == crate::palette::Action::OpenLocal)
+        );
+    }
+
+    #[test]
+    fn an_ended_local_shell_is_never_relaunched_alone_but_restarts_on_demand() {
+        let mut app = App::with(None, Settings::default(), None);
+        let _ = app.update(Message::OpenLocal);
+        let id = app.tabs[0].id;
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        app.tabs[0].on_session(SessionEvent::Ready(sender, None));
+        let ended = SessionEvent::Closed(Some(0), CloseReason::Exited);
+        assert!(!app.tabs[0].wants_auto_reconnect(&ended));
+        let lost = SessionEvent::Closed(
+            None,
+            CloseReason::ConnectionLost(sshrust_core::LostReason::Cut),
+        );
+        assert!(!app.tabs[0].wants_auto_reconnect(&lost));
+        app.tabs[0].on_session(ended);
+        assert!(matches!(app.tabs[0].state, TabState::Exited(Some(0))));
+        assert!(app.connection_banner(&app.tabs[0]).is_some());
+        // « Relancer » : sans invite de secret, dans le même onglet.
+        let _ = app.update(Message::Reconnect(id));
+        assert!(app.modal.is_none());
+        assert!(matches!(app.tabs[0].state, TabState::Connecting));
     }
 }

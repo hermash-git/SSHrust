@@ -88,6 +88,9 @@ pub struct Settings {
     pub show_button_bar: bool,
     /// Proposer un mot de passe enregistré quand une invite apparaît (rien ne part sans geste).
     pub password_prompts: bool,
+    /// Shell du terminal local (étape 30) : programme puis arguments ; vide = celui du
+    /// système (`$SHELL` en shell de connexion, PowerShell sous Windows).
+    pub local_shell: String,
     /// Journaliser toutes les sessions terminal (sinon : seulement les hôtes qui le demandent).
     pub log_all: bool,
     /// Dossier des journaux (absent = `Documents/SSHRUST/logs`).
@@ -123,6 +126,7 @@ impl Default for Settings {
             last_plugin_check: 0,
             show_button_bar: true,
             password_prompts: true,
+            local_shell: String::new(),
             log_all: false,
             log_dir: None,
             log_name: crate::session_log::DEFAULT_TEMPLATE.into(),
@@ -238,6 +242,7 @@ mod tests {
             last_plugin_check: 1_765_600_100,
             show_button_bar: false,
             password_prompts: false,
+            local_shell: "/bin/zsh -l".into(),
             log_all: true,
             log_dir: Some(PathBuf::from("/tmp/journaux")),
             log_name: "{user}@{host}.log".into(),
@@ -287,6 +292,8 @@ mod tests {
         // Fichier d'avant l'étape 20 : aucun journal.
         assert!(!partial.log_all && partial.log_dir.is_none());
         assert_eq!(partial.log_max_mb, 50);
+        // Fichier d’avant l’étape 30 : shell du système.
+        assert!(partial.local_shell.is_empty());
     }
 
     #[test]

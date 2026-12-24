@@ -120,6 +120,7 @@ async fn plugins_reach_docker_through_the_link_task() {
         protocol: Protocol::Ssh,
         serial: None,
         exec: None,
+        local: None,
     };
     let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
     let data = (9, connection, secret, socket.to_string_lossy().into_owned());
@@ -345,6 +346,7 @@ async fn compose_arguments_are_quoted_and_the_shell_tab_runs_docker_exec() {
         protocol: Protocol::Ssh,
         serial: None,
         exec: None,
+        local: None,
     };
     let open = |socket: String| {
         let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));

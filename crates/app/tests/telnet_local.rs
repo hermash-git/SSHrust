@@ -131,6 +131,7 @@ async fn a_telnet_session_logs_in_resizes_runs_vim_and_ends() {
         protocol: Protocol::Telnet,
         serial: None,
         exec: None,
+        local: None,
     };
     let mut events = Box::pin(session::stream(&(7, connection, SecretSlot::default())));
 
