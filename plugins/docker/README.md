@@ -8,6 +8,9 @@ Nothing is installed on the server; SSHRUST reaches `/var/run/docker.sock` over 
 
 - Containers: running or all, start, stop, restart, statistics, delete (two clicks), live log.
 - Images, volumes, networks: list, delete (two clicks).
+- Compose projects: list, `up -d`, restart, pull, `down` (two clicks), with the command output.
+- "Shell" in a running container: SSHRUST asks you, then opens a terminal tab with `docker exec -it`.
+- Without the forwarded socket, the same through `docker system dial-stdio`, and `sudo` after a SSHRUST window.
 - Host chosen among the hosts where you ticked Docker in the plugin card; the last one is remembered.
 
 Permissions: `docker` (given host by host; Docker access is root access on that server),

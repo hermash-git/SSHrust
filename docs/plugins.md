@@ -110,7 +110,21 @@ after 10 minutes without a request.
   together). `docker_cancel` stops it.
 - At most 16 requests and 4 streams at once per plugin; an `id` already running is refused.
 
-A complete example is the official Docker plugin in `plugins/docker/` (lists, actions, followed logs, statistics).
+### API 0.3: compose and shell in a container
+
+- `docker_compose`: `action` among `ls`, `up` (`up -d`), `down`, `restart`, `pull`;
+  `project` (`[a-z0-9][a-z0-9_-]*`) and `files` (absolute paths, 8 at most) for every
+  action but `ls`, which takes neither. SSHRUST quotes the arguments and uses sudo if the host
+  needs it. Answer: `docker_output` (`status`, `stdout`, `stderr`, `truncated`; 512 KiB
+  at most each; compose writes its progress on `stderr`), or `docker_end` with an error
+  (invalid project, connection…). `ls` gives the JSON of `docker compose ls --all --format
+  json` (`Name`, `Status`, `ConfigFiles` separated by commas).
+- `docker_shell`: `host` and `container` (id or name). SSHRUST asks the user, then opens a
+  terminal tab running `docker exec -it` (bash, else sh). Nothing comes back to the plugin; a
+  refusal (invalid name, page not shown, another window open) arrives as `refused`.
+- A plugin written for 0.2 keeps working; declare `api = "0.3"` to use these requests.
+
+A complete example is the official Docker plugin in `plugins/docker/` (lists, actions, followed logs, statistics, compose, shell).
 
 ## Limits
 

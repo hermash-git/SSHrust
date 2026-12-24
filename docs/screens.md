@@ -112,9 +112,11 @@ Goal: the main screen, the one used most.
 ## 12. Docker plugin [v0.4]
 
 - Official plugin developed in `plugins/docker/` (its own repository at v0.4.0). One section "Docker"; it asks for `docker`, `hosts.read` and `storage`.
-- Top: host choice (hosts where you ticked Docker; the last one is remembered), engine badge "Docker 27.3.1 · API 1.47", "Refresh". Tabs Containers / Images / Volumes / Networks. Nothing is asked to Docker before the page is shown.
+- Top: host choice (hosts where you ticked Docker; the last one is remembered), engine badge "Docker 27.3.1 · API 1.47", "Refresh". Tabs Containers / Images / Volumes / Networks / Compose. Nothing is asked to Docker before the page is shown.
 - Containers: switch "Also show stopped containers", table name · image · state · ports. A row opens a card: name, running/stopped pill, short id, "Start" or "Stop", "Restart", "Statistics" (one line like `docker stats`), "Delete" in two clicks (red box). Live log below (last 200 lines, then followed; 500 lines kept), "Stop following".
 - Images, volumes, networks: a table; a row gives "Delete" in two clicks. The daemon's refusals are shown as they are (for example HTTP 409 or 403).
+- Running container card: "Shell" first. SSHRUST asks "Open a shell in “web” on docker?" (plugin name; with sudo, a box says sudo will ask its password in the terminal), then opens a terminal tab "docker · web".
+- Compose tab: table project · status · files. A row gives "Start (up -d)", "Restart", "Pull images" and "Stop and remove (down)" in two clicks (box: volumes are kept); "Running…" while the command runs, then "Done." and the command output, or the exit code and the error output.
 - No host ticked: the page says where to tick one (the plugin card on the Plugins page).
 
 ## Cross-cutting

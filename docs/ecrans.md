@@ -112,9 +112,11 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 12. Plugin Docker [v0.4]
 
 - Plugin officiel développé dans `plugins/docker/` (son propre dépôt à la v0.4.0). Une section « Docker » ; il demande `docker`, `hosts.read` et `storage`.
-- En haut : choix de l’hôte (les hôtes où vous avez coché Docker ; le dernier est retenu), pastille du moteur « Docker 27.3.1 · API 1.47 », « Actualiser ». Onglets Conteneurs / Images / Volumes / Réseaux. Rien n’est demandé à Docker avant que la page soit affichée.
+- En haut : choix de l’hôte (les hôtes où vous avez coché Docker ; le dernier est retenu), pastille du moteur « Docker 27.3.1 · API 1.47 », « Actualiser ». Onglets Conteneurs / Images / Volumes / Réseaux / Compose. Rien n’est demandé à Docker avant que la page soit affichée.
 - Conteneurs : interrupteur « Afficher aussi les conteneurs arrêtés », tableau nom · image · état · ports. Une ligne ouvre une fiche : nom, pastille en marche/arrêté, id court, « Démarrer » ou « Arrêter », « Redémarrer », « Statistiques » (une ligne comme `docker stats`), « Supprimer » en deux clics (encadré rouge). Journal en direct dessous (200 dernières lignes, puis suivi ; 500 lignes gardées), « Arrêter le suivi ».
 - Images, volumes, réseaux : un tableau ; une ligne donne « Supprimer » en deux clics. Les refus du démon sont affichés tels quels (par exemple HTTP 409 ou 403).
+- Fiche d’un conteneur en marche : « Shell » en premier. SSHRUST demande « Ouvrir un shell dans « web » sur docker ? » (nom du plugin ; avec sudo, un encadré dit que sudo demandera son mot de passe dans le terminal), puis ouvre un onglet terminal « docker · web ».
+- Onglet Compose : tableau projet · état · fichiers. Une ligne donne « Démarrer (up -d) », « Redémarrer », « Mettre à jour les images » et « Arrêter et supprimer (down) » en deux clics (encadré : les volumes sont gardés) ; « Commande en cours… » pendant la commande, puis « Fait. » et la sortie de la commande, ou le code de sortie et la sortie d’erreur.
 - Aucun hôte coché : la page dit où en cocher un (la carte du plugin sur la page Plugins).
 
 ## Transverse

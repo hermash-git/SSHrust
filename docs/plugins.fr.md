@@ -96,7 +96,21 @@ champ.
 
 ## Docker (API 0.2)
 
-Exemple complet : le plugin Docker officiel dans `plugins/docker/` (listes, actions, journaux suivis, statistiques).
+### API 0.3 : compose et shell dans un conteneur
+
+- `docker_compose` : `action` parmi `ls`, `up` (`up -d`), `down`, `restart`, `pull` ;
+  `project` (`[a-z0-9][a-z0-9_-]*`) et `files` (chemins absolus, 8 au plus) pour toute action
+  sauf `ls`, qui ne prend ni l’un ni l’autre. SSHRUST protège les arguments et utilise sudo si
+  l’hôte en a besoin. Réponse : `docker_output` (`status`, `stdout`, `stderr`, `truncated` ;
+  512 Kio au plus chacun ; compose écrit sa progression sur `stderr`), ou `docker_end` avec une
+  erreur (projet invalide, connexion…). `ls` donne le JSON de `docker compose ls --all --format
+  json` (`Name`, `Status`, `ConfigFiles` séparés par des virgules).
+- `docker_shell` : `host` et `container` (id ou nom). SSHRUST demande à l’utilisateur, puis
+  ouvre un onglet terminal qui lance `docker exec -it` (bash, sinon sh). Rien ne revient au
+  plugin ; un refus (nom invalide, page non affichée, autre fenêtre ouverte) arrive en `refused`.
+- Un plugin écrit pour la 0.2 continue de marcher ; déclarez `api = "0.3"` pour ces demandes.
+
+Exemple complet : le plugin Docker officiel dans `plugins/docker/` (listes, actions, journaux suivis, statistiques, compose, shell).
 
 `init` donne `docker_hosts`, les identifiants des hôtes où vous avez coché Docker. Une demande
 en nomme un ; tout autre hôte est refusé. SSHRUST ouvre **une connexion SSH par hôte** pour
