@@ -1,5 +1,5 @@
-//! Plugin Docker de SSHRUST (étape 28b) : conteneurs, images, volumes et réseaux des hôtes où
-//! l'utilisateur a permis Docker.
+//! Plugin Docker de SSHRUST (étapes 28b et 28c) : conteneurs, images, volumes, réseaux et
+//! projets compose des hôtes où l'utilisateur a permis Docker, shell dans un conteneur.
 //!
 //! Le plugin ne voit ni adresse ni secret : il envoie des requêtes de l'API Docker Engine
 //! (méthode, chemin, corps) que SSHRUST vérifie puis fait passer par SA connexion SSH. Tout ce
@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use sshrust_plugin_sdk::Plugin;
 use sshrust_plugin_sdk::api::{
-    ButtonStyle, Event, Permission, Request, Response, TableRow, TextStyle, Tone, UiEvent, View,
+    ButtonStyle, ComposeAction, Event, Permission, Request, Response, TableRow, TextStyle, Tone,
+    UiEvent, View,
 };
 use sshrust_plugin_sdk::view::{button, card, column, muted, row, table, text, title};
 
@@ -26,14 +27,16 @@ pub enum Tab {
     Images,
     Volumes,
     Networks,
+    Compose,
 }
 
 impl Tab {
-    const ALL: [Tab; 4] = [
+    const ALL: [Tab; 5] = [
         Self::Containers,
         Self::Images,
         Self::Volumes,
         Self::Networks,
+        Self::Compose,
     ];
 
     fn id(self) -> &'static str {
@@ -42,6 +45,7 @@ impl Tab {
             Self::Images => "tab-images",
             Self::Volumes => "tab-volumes",
             Self::Networks => "tab-networks",
+            Self::Compose => "tab-compose",
         }
     }
 }
@@ -55,6 +59,15 @@ pub struct Container {
     pub state: String,
     pub status: String,
     pub ports: String,
+}
+
+/// Projet listé par `docker compose ls --all --format json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub name: String,
+    pub status: String,
+    /// Fichiers compose (chemins absolus seulement).
+    pub files: Vec<String>,
 }
 
 /// Ce qui est affiché à droite du tableau des conteneurs.
@@ -88,6 +101,9 @@ pub struct DockerPlugin {
     images: Vec<TableRow>,
     volumes: Vec<TableRow>,
     networks: Vec<TableRow>,
+    projects: Vec<Project>,
+    /// Sortie de la dernière commande compose (affichée sous le projet).
+    compose_log: Vec<String>,
     /// Ligne choisie dans les tableaux images, volumes, réseaux (suppression confirmée).
     selected: Option<String>,
     confirm_remove: bool,
@@ -140,6 +156,95 @@ impl DockerPlugin {
         })
     }
 
+    /// `docker compose` : SSHRUST vérifie le projet et les fichiers et protège les arguments.
+    fn compose(
+        &mut self,
+        purpose: &'static str,
+        action: ComposeAction,
+        project: Option<&Project>,
+    ) -> Option<Request> {
+        let host = self.host?;
+        self.seq += 1;
+        let id = format!("{purpose}-{}", self.seq);
+        self.waiting.insert(purpose, id.clone());
+        Some(Request::DockerCompose {
+            id,
+            host,
+            action,
+            project: project.map(|p| p.name.clone()),
+            files: project.map(|p| p.files.clone()).unwrap_or_default(),
+        })
+    }
+
+    /// Action sur le projet choisi (`down` en deux clics : il supprime les conteneurs).
+    fn compose_action(&mut self, action: &str) -> Vec<Request> {
+        let Some(project) = self
+            .selected
+            .as_ref()
+            .and_then(|name| self.projects.iter().find(|p| &p.name == name))
+            .cloned()
+        else {
+            return Vec::new();
+        };
+        let action = match action {
+            "compose-up" => ComposeAction::Up,
+            "compose-restart" => ComposeAction::Restart,
+            "compose-pull" => ComposeAction::Pull,
+            "compose-down" => {
+                if !self.confirm_remove {
+                    self.confirm_remove = true;
+                    return Vec::new();
+                }
+                ComposeAction::Down
+            }
+            _ => return Vec::new(),
+        };
+        self.confirm_remove = false;
+        self.compose_log.clear();
+        self.notice = Some(self.tr("En cours…", "Running…").into());
+        self.compose("compose", action, Some(&project))
+            .into_iter()
+            .collect()
+    }
+
+    /// Fin d'une commande compose.
+    fn on_output(
+        &mut self,
+        id: &str,
+        status: Option<u32>,
+        stdout: &str,
+        stderr: &str,
+    ) -> Vec<Request> {
+        let Some(purpose) = self.purpose_of(id) else {
+            return Vec::new();
+        };
+        if status != Some(0) {
+            self.notice = None;
+            self.error = Some(format!(
+                "docker compose : {} {}",
+                self.tr("code", "exit code"),
+                status.map_or_else(|| "?".to_owned(), |s| s.to_string())
+            ));
+            self.compose_log = lines_of(stderr, stdout);
+            return Vec::new();
+        }
+        self.error = None;
+        match purpose {
+            "list" => {
+                let json: Value = serde_json::from_str(stdout).unwrap_or(Value::Null);
+                self.projects = projects(&json);
+                Vec::new()
+            }
+            "compose" => {
+                self.notice = Some(self.tr("Fait.", "Done.").into());
+                // compose écrit sa progression sur la sortie d'erreur.
+                self.compose_log = lines_of(stderr, stdout);
+                self.refresh()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// Usage d'une réponse, seulement si c'est la dernière demandée pour cet usage.
     fn purpose_of(&mut self, id: &str) -> Option<&'static str> {
         let purpose = self
@@ -157,6 +262,16 @@ impl DockerPlugin {
             Tab::Images => "/images/json".into(),
             Tab::Volumes => "/volumes".into(),
             Tab::Networks => "/networks".into(),
+            Tab::Compose => {
+                let mut requests: Vec<Request> = self
+                    .compose("list", ComposeAction::Ls, None)
+                    .into_iter()
+                    .collect();
+                if self.version.is_none() {
+                    requests.extend(self.call("version", "GET", "/version".into()));
+                }
+                return requests;
+            }
         };
         let mut requests: Vec<Request> = self.call("list", "GET", path).into_iter().collect();
         if self.version.is_none() {
@@ -184,6 +299,8 @@ impl DockerPlugin {
         self.images.clear();
         self.volumes.clear();
         self.networks.clear();
+        self.projects.clear();
+        self.compose_log.clear();
         self.detail = None;
         self.selected = None;
         self.confirm_remove = false;
@@ -267,6 +384,15 @@ impl DockerPlugin {
                 .into_iter()
                 .collect(),
             "logs" => self.follow_logs(&id).into_iter().collect(),
+            // SSHRUST demande confirmation puis ouvre un onglet terminal ; rien ne revient ici.
+            "shell" => self
+                .host
+                .map(|host| Request::DockerShell {
+                    host,
+                    container: id.clone(),
+                })
+                .into_iter()
+                .collect(),
             "logs-stop" => self.stop_following(),
             _ => Vec::new(),
         }
@@ -286,7 +412,7 @@ impl DockerPlugin {
             Tab::Images => format!("/images/{name}"),
             Tab::Volumes => format!("/volumes/{name}"),
             Tab::Networks => format!("/networks/{name}"),
-            Tab::Containers => return Vec::new(),
+            Tab::Containers | Tab::Compose => return Vec::new(),
         };
         self.call("remove", "DELETE", path).into_iter().collect()
     }
@@ -309,6 +435,7 @@ impl DockerPlugin {
                     self.detail = None;
                     self.selected = None;
                     self.confirm_remove = false;
+                    self.compose_log.clear();
                     requests.extend(self.refresh());
                     return requests;
                 }
@@ -323,6 +450,7 @@ impl DockerPlugin {
                         requests
                     }
                     "remove-selected" => self.remove_selected(),
+                    action if action.starts_with("compose-") => self.compose_action(action),
                     "cancel-remove" => {
                         self.confirm_remove = false;
                         if let Some(detail) = &mut self.detail {
@@ -346,6 +474,9 @@ impl DockerPlugin {
                 if id == "containers" {
                     self.open_container(row)
                 } else {
+                    if id == "projects" {
+                        self.compose_log.clear();
+                    }
                     self.selected = Some(row);
                     Vec::new()
                 }
@@ -391,6 +522,7 @@ impl DockerPlugin {
                     Tab::Images => self.images = images(&json),
                     Tab::Volumes => self.volumes = volumes(&json),
                     Tab::Networks => self.networks = networks(&json),
+                    Tab::Compose => {}
                 }
                 Vec::new()
             }
@@ -510,6 +642,7 @@ impl DockerPlugin {
                     Tab::Images => "Images",
                     Tab::Volumes => "Volumes",
                     Tab::Networks => self.tr("Réseaux", "Networks"),
+                    Tab::Compose => "Compose",
                 };
                 let style = if tab == self.tab {
                     ButtonStyle::Primary
@@ -527,6 +660,7 @@ impl DockerPlugin {
         }
         match self.tab {
             Tab::Containers => page.extend(self.containers_view()),
+            Tab::Compose => page.extend(self.compose_view()),
             tab => page.extend(self.other_view(tab)),
         }
         column(page)
@@ -607,6 +741,11 @@ impl DockerPlugin {
         ));
         let mut actions = Vec::new();
         if running {
+            actions.push(button(
+                "shell",
+                self.tr("Shell", "Shell"),
+                ButtonStyle::Primary,
+            ));
             actions.push(button(
                 "stop",
                 self.tr("Arrêter", "Stop"),
@@ -693,6 +832,104 @@ impl DockerPlugin {
             lines: detail.logs.clone(),
         });
         card(children)
+    }
+
+    fn compose_view(&self) -> Vec<View> {
+        let mut out = Vec::new();
+        if self.projects.is_empty() {
+            out.push(muted(if self.waiting.contains_key("list") {
+                self.tr("Chargement…", "Loading…")
+            } else {
+                self.tr(
+                    "Aucun projet compose (ou `docker compose` absent du serveur).",
+                    "No compose project (or `docker compose` missing on the server).",
+                )
+            }));
+            if !self.compose_log.is_empty() {
+                out.push(View::Log {
+                    lines: self.compose_log.clone(),
+                });
+            }
+            return out;
+        }
+        let rows = self
+            .projects
+            .iter()
+            .map(|p| TableRow {
+                id: p.name.clone(),
+                cells: vec![p.name.clone(), p.status.clone(), p.files.join(", ")],
+            })
+            .collect();
+        let columns = [
+            self.tr("Projet", "Project"),
+            self.tr("État", "Status"),
+            self.tr("Fichiers", "Files"),
+        ];
+        out.push(table("projects", &columns, rows));
+        let Some(project) = self
+            .selected
+            .as_ref()
+            .and_then(|name| self.projects.iter().find(|p| &p.name == name))
+        else {
+            return out;
+        };
+        let busy = self.waiting.contains_key("compose");
+        let mut actions = vec![text(project.name.clone(), TextStyle::Title)];
+        if busy {
+            actions.push(muted(self.tr("Commande en cours…", "Command running…")));
+        } else if self.confirm_remove {
+            actions.push(button(
+                "compose-down",
+                self.tr("Confirmer l'arrêt (down)", "Confirm down"),
+                ButtonStyle::Danger,
+            ));
+            actions.push(button(
+                "cancel-remove",
+                self.tr("Annuler", "Cancel"),
+                ButtonStyle::Secondary,
+            ));
+        } else {
+            actions.push(button(
+                "compose-up",
+                self.tr("Démarrer (up -d)", "Start (up -d)"),
+                ButtonStyle::Primary,
+            ));
+            actions.push(button(
+                "compose-restart",
+                self.tr("Redémarrer", "Restart"),
+                ButtonStyle::Secondary,
+            ));
+            actions.push(button(
+                "compose-pull",
+                self.tr("Mettre à jour les images", "Pull images"),
+                ButtonStyle::Secondary,
+            ));
+            actions.push(button(
+                "compose-down",
+                self.tr("Arrêter et supprimer (down)", "Stop and remove (down)"),
+                ButtonStyle::Danger,
+            ));
+        }
+        let mut children = vec![row(actions)];
+        if self.confirm_remove {
+            children.push(text(
+                self.tr(
+                    "Les conteneurs et réseaux du projet seront supprimés (les volumes sont gardés).",
+                    "The containers and networks of the project will be removed (volumes are kept).",
+                ),
+                TextStyle::Warning,
+            ));
+        }
+        if !project.files.is_empty() {
+            children.push(muted(project.files.join("\n")));
+        }
+        if !self.compose_log.is_empty() {
+            children.push(View::Log {
+                lines: self.compose_log.clone(),
+            });
+        }
+        out.push(card(children));
+        out
     }
 
     fn other_view(&self, tab: Tab) -> Vec<View> {
@@ -813,6 +1050,13 @@ impl Plugin for DockerPlugin {
             }
             Event::Ui(ui) => self.on_ui(ui),
             Event::DockerReply { id, status, body } => self.on_reply(id, status, body),
+            Event::DockerOutput {
+                id,
+                status,
+                stdout,
+                stderr,
+                ..
+            } => self.on_output(&id, status, &stdout, &stderr),
             Event::DockerData { id, data } => {
                 self.on_data(&id, &data);
                 Vec::new()
@@ -835,6 +1079,59 @@ impl Plugin for DockerPlugin {
 }
 
 sshrust_plugin_sdk::plugin!(DockerPlugin);
+
+/// Nom de projet compose tel que Docker l'accepte (`[a-z0-9][a-z0-9_-]*`, 128 au plus) :
+/// SSHRUST refuserait les autres.
+pub fn is_project_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 128
+        && chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Projets de `docker compose ls --format json` (`Name`, `Status`, `ConfigFiles` séparés
+/// par des virgules) ; noms invalides et chemins non absolus écartés.
+pub fn projects(json: &Value) -> Vec<Project> {
+    json.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let name = p["Name"].as_str()?.to_owned();
+            if !is_project_name(&name) {
+                return None;
+            }
+            let files = p["ConfigFiles"]
+                .as_str()
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|f| f.starts_with('/') && !f.chars().any(char::is_control))
+                .map(str::to_owned)
+                .take(8)
+                .collect();
+            Some(Project {
+                name,
+                status: p["Status"].as_str().unwrap_or_default().to_owned(),
+                files,
+            })
+        })
+        .collect()
+}
+
+/// Lignes d'une sortie de commande (erreur d'abord), 200 au plus.
+fn lines_of(stderr: &str, stdout: &str) -> Vec<String> {
+    let mut lines: Vec<String> = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(|l| l.trim_end_matches('\r').to_owned())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let extra = lines.len().saturating_sub(200);
+    lines.drain(..extra);
+    lines
+}
 
 /// Nom ou identifiant venu du serveur, utilisable dans un chemin : lettres, chiffres, `_.-:`,
 /// 1 à 128 caractères, sans `..`.
@@ -1382,5 +1679,143 @@ mod tests {
         ] {
             assert!(!is_safe_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn compose_projects_are_listed_checked_and_driven() {
+        let mut plugin = DockerPlugin::default();
+        init(&mut plugin, vec![4]);
+        let tab = click(&mut plugin, "tab-compose");
+        let ls = tab
+            .requests
+            .iter()
+            .find_map(|r| match r {
+                Request::DockerCompose {
+                    id,
+                    action: ComposeAction::Ls,
+                    project: None,
+                    files,
+                    ..
+                } if files.is_empty() => Some(id.clone()),
+                _ => None,
+            })
+            .expect("compose ls");
+        let listed = plugin.handle(Event::DockerOutput {
+            id: ls,
+            status: Some(0),
+            stdout: r#"[{"Name":"web","Status":"running(2)","ConfigFiles":"/srv/web/compose.yml,relative.yml"},
+                {"Name":"; rm -rf /","Status":"running(1)","ConfigFiles":"/x.yml"}]"#
+                .into(),
+            stderr: String::new(),
+            truncated: false,
+        });
+        let text = shown(&listed);
+        assert!(
+            text.contains("running(2)") && !text.contains("rm -rf"),
+            "{text}"
+        );
+        assert_eq!(
+            plugin.projects[0].files,
+            vec!["/srv/web/compose.yml".to_owned()]
+        );
+        // Un projet piégé ne peut même pas être choisi : il n'est pas dans la liste.
+        plugin.handle(Event::Ui(UiEvent::Row {
+            id: "projects".into(),
+            row: "; rm -rf /".into(),
+        }));
+        assert!(click(&mut plugin, "compose-up").requests.is_empty());
+
+        plugin.handle(Event::Ui(UiEvent::Row {
+            id: "projects".into(),
+            row: "web".into(),
+        }));
+        let up = click(&mut plugin, "compose-up");
+        let Some(Request::DockerCompose {
+            id,
+            action: ComposeAction::Up,
+            project: Some(project),
+            files,
+            ..
+        }) = up.requests.first()
+        else {
+            panic!("compose up attendu : {:?}", up.requests);
+        };
+        assert_eq!(project, "web");
+        assert_eq!(files, &vec!["/srv/web/compose.yml".to_owned()]);
+        let done = plugin.handle(Event::DockerOutput {
+            id: id.clone(),
+            status: Some(0),
+            stdout: String::new(),
+            stderr: " Container web-1  Started\n".into(),
+            truncated: false,
+        });
+        let text = shown(&done);
+        assert!(
+            text.contains("Fait.") && text.contains("web-1  Started"),
+            "{text}"
+        );
+        // La liste est relue après l'action.
+        assert!(done.requests.iter().any(|r| matches!(
+            r,
+            Request::DockerCompose {
+                action: ComposeAction::Ls,
+                ..
+            }
+        )));
+
+        // down : deux clics ; un échec montre le code et la sortie d'erreur.
+        assert!(click(&mut plugin, "compose-down").requests.is_empty());
+        let down = click(&mut plugin, "compose-down");
+        let Some(Request::DockerCompose {
+            id,
+            action: ComposeAction::Down,
+            ..
+        }) = down.requests.first()
+        else {
+            panic!("compose down attendu");
+        };
+        let failed = plugin.handle(Event::DockerOutput {
+            id: id.clone(),
+            status: Some(1),
+            stdout: String::new(),
+            stderr: "no such service".into(),
+            truncated: false,
+        });
+        let text = shown(&failed);
+        assert!(
+            text.contains("code 1") && text.contains("no such service"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_shell_button_asks_sshrust_for_a_shell_in_a_running_container() {
+        let mut plugin = DockerPlugin::default();
+        init(&mut plugin, vec![4]);
+        let opened = plugin.handle(Event::Open {
+            section: "main".into(),
+        });
+        let list = docker_ids(&opened)[0].0.clone();
+        reply(&mut plugin, &list, 200, CONTAINERS);
+        let chosen = plugin.handle(Event::Ui(UiEvent::Row {
+            id: "containers".into(),
+            row: "aaaaaaaaaaaa1111".into(),
+        }));
+        assert!(shown(&chosen).contains("Shell"));
+        let shell = click(&mut plugin, "shell");
+        assert!(
+            shell.requests.contains(&Request::DockerShell {
+                host: 4,
+                container: "aaaaaaaaaaaa1111".into()
+            }),
+            "{:?}",
+            shell.requests
+        );
+        // Conteneur arrêté : pas de bouton Shell.
+        let stopped = plugin.handle(Event::Ui(UiEvent::Row {
+            id: "containers".into(),
+            row: "bbbbbbbbbbbb2222".into(),
+        }));
+        assert!(!shown(&stopped).contains("Shell"), "{}", shown(&stopped));
     }
 }

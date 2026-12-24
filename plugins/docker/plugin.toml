@@ -2,8 +2,8 @@
 # par la connexion SSH, seulement sur les hôtes cochés dans la carte du plugin.
 id = "docker"
 name = "Docker"
-version = "0.1.0"
-api = "0.2"
+version = "0.2.0"
+api = "0.3"
 author = "SSHRUST"
 description = { fr = "Conteneurs, images, volumes et réseaux de vos serveurs, par la connexion SSH. Rien à installer sur le serveur.", en = "Containers, images, volumes and networks of your servers, through the SSH connection. Nothing to install on the server." }
 permissions = ["docker", "hosts.read", "storage"]

@@ -309,14 +309,14 @@ fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
         &std::fs::read_to_string(root().join("plugins/docker/plugin.toml")).unwrap(),
     )
     .unwrap();
-    assert_eq!(manifest.api, "0.2");
+    assert_eq!(manifest.api, "0.3");
     assert!(manifest.permissions.contains(&Permission::Docker));
     let wasm = build_docker();
     println!("docker plugin.wasm: {} KiB", wasm.len() / 1024);
     let mut plugin = Plugin::load(&wasm).unwrap();
     let init = plugin
         .handle(&Event::Init {
-            api: "0.2".into(),
+            api: "0.3".into(),
             lang: "en".into(),
             granted: vec![Permission::Docker],
             docker_hosts: vec![3],
