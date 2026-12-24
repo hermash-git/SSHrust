@@ -788,6 +788,53 @@ impl App {
                 .spacing(t.spacing.x(2.0))
                 .into()
             }
+            Modal::ConfirmDockerShell {
+                host_id,
+                container,
+                plugin,
+            } => {
+                let host = self
+                    .host(*host_id)
+                    .map(|h| h.name.clone())
+                    .unwrap_or_default();
+                let sudo = self
+                    .docker
+                    .links
+                    .get(host_id)
+                    .and_then(|l| l.sudo)
+                    .unwrap_or(false);
+                let mut body = column![
+                    text(t!(
+                        "docker-shell-title",
+                        container = container.as_str(),
+                        host = host.as_str()
+                    ))
+                    .size(t.text.h4)
+                    .color(c.text),
+                    text(t!("docker-shell-body", plugin = plugin.as_str()))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                ]
+                .spacing(t.spacing.x(1.5));
+                if sudo {
+                    body = body.push(ui::warning_box(t, t!("docker-shell-sudo")));
+                }
+                column![
+                    body,
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::primary_button(
+                            t,
+                            t!("docker-shell-open"),
+                            Some(Message::ConfirmDockerShell)
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .into()
+            }
             Modal::ConfirmOverwrite {
                 direction,
                 local_dir,

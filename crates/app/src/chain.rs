@@ -114,6 +114,7 @@ impl App {
                 log: None,
                 protocol: sshrust_core::Protocol::Ssh,
                 serial: None,
+                exec: None,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -160,6 +161,7 @@ impl App {
                         log: None,
                         protocol: sshrust_core::Protocol::Ssh,
                         serial: None,
+                        exec: None,
                     },
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
@@ -177,6 +179,7 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Ssh,
                     serial: None,
+                    exec: None,
                 },
                 SecretSlot::new(secret),
             ),
@@ -231,7 +234,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use sshrust_core::{HostAuth, HostStore};
@@ -242,7 +245,7 @@ mod tests {
 
     /// Application sur un dossier temporaire : bastion (1) ← interne (2) ← base (3), et un
     /// hôte direct (4). Tous par mot de passe.
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         static N: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
             "sshrust-chain-{}-{}",

@@ -38,6 +38,9 @@ pub struct Connection {
     pub protocol: Protocol,
     /// Réglages de la ligne (port série seulement).
     pub serial: Option<SerialSettings>,
+    /// Commande lancée dans le PTY à la place du shell de connexion (SSH seulement) :
+    /// onglet « Shell dans le conteneur » du plugin Docker. Une reconnexion la relance.
+    pub exec: Option<String>,
 }
 
 /// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
@@ -317,7 +320,10 @@ async fn run(
     }
     let session = open(connection, secret).await?;
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
-    let mut shell = session.open_shell(80, 24).await?;
+    let mut shell = match &connection.exec {
+        Some(command) => session.open_exec(80, 24, command).await?,
+        None => session.open_shell(80, 24).await?,
+    };
 
     let (commands, mut orders) = unbounded_channel();
     let algorithms = session.algorithms();
@@ -650,6 +656,7 @@ mod tests {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
         };
         let secrets = || {
             SecretSlot::with_jumps(

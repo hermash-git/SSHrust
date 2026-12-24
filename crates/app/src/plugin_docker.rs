@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use sshrust_core::Host;
-use sshrust_plugin::api::{Event, Request};
+use sshrust_core::docker_cli;
+use sshrust_plugin::api::{ComposeAction, Event, Request};
 use tokio::sync::mpsc::UnboundedSender;
 
 use sshrust_core::Zeroizing;
@@ -89,6 +90,23 @@ impl App {
                 body,
             },
             Request::DockerStream { id, path, .. } => DockerCommand::Stream { owner, id, path },
+            Request::DockerCompose {
+                id,
+                action,
+                project,
+                files,
+                ..
+            } => DockerCommand::Compose {
+                owner,
+                id,
+                action: compose_action(action),
+                project,
+                files,
+            },
+            Request::DockerShell { host, container } => {
+                self.ask_docker_shell(index, host, container);
+                return Task::none();
+            }
             Request::DockerCancel { id } => {
                 // Le plugin ne dit pas l'hôte : l'ordre va à la connexion qui porte ce flux.
                 let key = (owner, id.clone());
@@ -257,6 +275,24 @@ impl App {
                 self.docker_done(host_id, owner, &id);
                 self.docker_to_plugin(owner, Event::DockerReply { id, status, body });
             }
+            DockerEvent::Output {
+                owner,
+                id,
+                status,
+                stdout,
+                stderr,
+                truncated,
+            } => {
+                self.docker_done(host_id, owner, &id);
+                let event = Event::DockerOutput {
+                    id,
+                    status,
+                    stdout,
+                    stderr,
+                    truncated,
+                };
+                self.docker_to_plugin(owner, event);
+            }
             DockerEvent::Data { owner, id, data } => {
                 if let Some(link) = self.docker.links.get_mut(&host_id) {
                     link.last_used = Instant::now();
@@ -347,10 +383,99 @@ impl App {
     }
 
     /// Réponse au plugin, seulement s'il s'agit toujours du même lancement.
+    /// `docker_shell` d'un plugin : rien ne s'ouvre sans la confirmation de l'utilisateur.
+    fn ask_docker_shell(&mut self, index: usize, host_id: u64, container: String) {
+        let refuse = |app: &mut Self, reason: &str| {
+            app.plugins.send_event(
+                index,
+                Event::Refused {
+                    request: "docker_shell".into(),
+                    reason: reason.into(),
+                },
+            );
+        };
+        if !docker_cli::is_container_name(&container) {
+            return refuse(self, "invalid container name");
+        }
+        if !self.host(host_id).is_some_and(|h| h.protocol.is_ssh()) {
+            return refuse(self, "Docker needs an SSH host");
+        }
+        if !self.plugin_shown(index) {
+            return refuse(self, "the plugin page is not shown");
+        }
+        if self.modal.is_some() || self.lock_screen.is_some() {
+            return refuse(self, "another window is open");
+        }
+        let plugin = self
+            .plugins
+            .entries
+            .get(index)
+            .map(|e| e.found.manifest.name.clone())
+            .unwrap_or_default();
+        self.modal = Some(Modal::ConfirmDockerShell {
+            host_id,
+            container,
+            plugin,
+        });
+    }
+
+    /// L'utilisateur a confirmé : onglet terminal ouvert par le parcours habituel (clé
+    /// d'hôte, secret), qui lance `docker exec` au lieu du shell. Avec sudo, c'est `sudo`
+    /// lui-même qui demande son mot de passe dans le terminal.
+    pub(crate) fn confirm_docker_shell(&mut self) -> Task<Message> {
+        let Some(Modal::ConfirmDockerShell {
+            host_id, container, ..
+        }) = self.modal.take()
+        else {
+            return Task::none();
+        };
+        let Some(name) = self.host(host_id).map(|h| h.name.clone()) else {
+            return Task::none();
+        };
+        // Un parcours déjà en cours vers cet hôte ignorerait celui-ci : la demande resterait
+        // en attente et détournerait la connexion suivante.
+        if self.probing.contains(&host_id)
+            || self.docker.opening.contains(&host_id)
+            || self.chain_pending(host_id)
+        {
+            self.error(crate::t!("docker-shell-busy", name = name.as_str()));
+            return Task::none();
+        }
+        let sudo = self
+            .docker
+            .links
+            .get(&host_id)
+            .and_then(|l| l.sudo)
+            .unwrap_or(false);
+        let Ok(command) = docker_cli::shell_command(sudo, &container) else {
+            return Task::none();
+        };
+        self.opening.remove(&host_id);
+        self.tunnel_opening.remove(&host_id);
+        self.exec_opening.insert(
+            host_id,
+            crate::app::ExecTab {
+                command,
+                title: format!("{name} · {container}"),
+            },
+        );
+        self.connect(host_id)
+    }
+
     fn docker_to_plugin(&mut self, (index, generation): Owner, event: Event) {
         if self.plugins.generation(index) == Some(generation) {
             self.plugins.send_event(index, event);
         }
+    }
+}
+
+fn compose_action(action: ComposeAction) -> docker_cli::ComposeAction {
+    match action {
+        ComposeAction::Ls => docker_cli::ComposeAction::Ls,
+        ComposeAction::Up => docker_cli::ComposeAction::Up,
+        ComposeAction::Down => docker_cli::ComposeAction::Down,
+        ComposeAction::Restart => docker_cli::ComposeAction::Restart,
+        ComposeAction::Pull => docker_cli::ComposeAction::Pull,
     }
 }
 
@@ -416,5 +541,62 @@ mod tests {
         app.modal = None;
         app.on_docker_event(7, DockerEvent::Route { sudo: true });
         assert_eq!(app.docker.links[&7].sudo, Some(true));
+    }
+
+    #[test]
+    fn a_container_shell_opens_only_after_sshrust_asks_and_uses_sudo_when_needed() {
+        let mut app = crate::chain::tests::app();
+        let request = || Request::DockerShell {
+            host: 4,
+            container: "web".into(),
+        };
+        // Page du plugin non affichée : rien.
+        let _ = app.plugin_docker_request(0, 0, request());
+        assert!(app.modal.is_none());
+
+        app.page = crate::app::Page::Plugin(crate::plugins::PluginPage {
+            entry: 0,
+            section: 0,
+        });
+        // Nom piégé : refusé, aucune fenêtre.
+        let _ = app.plugin_docker_request(
+            0,
+            0,
+            Request::DockerShell {
+                host: 4,
+                container: "web; id".into(),
+            },
+        );
+        assert!(app.modal.is_none());
+
+        // Fenêtre de SSHRUST ; Annuler = rien n'est ouvert.
+        let _ = app.plugin_docker_request(0, 0, request());
+        assert!(matches!(
+            &app.modal,
+            Some(Modal::ConfirmDockerShell { host_id: 4, container, .. }) if container == "web"
+        ));
+        let _ = app.update(Message::CancelModal);
+        assert!(app.exec_opening.is_empty());
+        assert!(app.probing.is_empty());
+
+        // Confirmé, hôte joint par sudo : parcours de connexion habituel, onglet attendu
+        // avec `sudo docker exec`.
+        let mut link = Link::new();
+        link.sudo = Some(true);
+        app.docker.links.insert(4, link);
+        let _ = app.plugin_docker_request(0, 0, request());
+        let _ = app.update(Message::ConfirmDockerShell);
+        assert!(app.modal.is_none());
+        let exec = &app.exec_opening[&4];
+        assert!(
+            exec.command.starts_with("sudo docker exec -it 'web' "),
+            "{}",
+            exec.command
+        );
+        assert_eq!(exec.title, "direct · web");
+        assert!(
+            app.probing.contains(&4),
+            "clé d'hôte lue d'abord, comme un terminal"
+        );
     }
 }

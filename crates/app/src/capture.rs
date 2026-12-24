@@ -254,6 +254,7 @@ impl App {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -742,6 +743,7 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Telnet,
                     serial: None,
+                    exec: None,
                 };
                 let mut tab = Tab::new(
                     500,
@@ -794,6 +796,7 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Serial,
                     serial: Some(sshrust_core::serial::SerialSettings::default()),
+                    exec: None,
                 };
                 let mut tab = Tab::new(
                     510,

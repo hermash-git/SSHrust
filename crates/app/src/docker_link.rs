@@ -19,6 +19,7 @@ use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use sshrust_core::docker::{DEFAULT_SOCKET, DockerError, DockerRoute, Sudo};
+use sshrust_core::docker_cli::{self, ComposeAction};
 use sshrust_core::{Session, Zeroizing};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
@@ -86,6 +87,14 @@ pub enum DockerCommand {
         owner: Owner,
         id: String,
     },
+    /// `docker compose` (arguments vérifiés et protégés par le cœur).
+    Compose {
+        owner: Owner,
+        id: String,
+        action: ComposeAction,
+        project: Option<String>,
+        files: Vec<String>,
+    },
     /// Réponse à [`DockerEvent::NeedSudo`].
     Sudo(SudoAnswer),
 }
@@ -93,16 +102,20 @@ pub enum DockerCommand {
 impl DockerCommand {
     pub fn owner(&self) -> Owner {
         match self {
-            Self::Call { owner, .. } | Self::Stream { owner, .. } | Self::Cancel { owner, .. } => {
-                *owner
-            }
+            Self::Call { owner, .. }
+            | Self::Stream { owner, .. }
+            | Self::Cancel { owner, .. }
+            | Self::Compose { owner, .. } => *owner,
             Self::Sudo(_) => (usize::MAX, 0),
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Self::Call { id, .. } | Self::Stream { id, .. } | Self::Cancel { id, .. } => id,
+            Self::Call { id, .. }
+            | Self::Stream { id, .. }
+            | Self::Cancel { id, .. }
+            | Self::Compose { id, .. } => id,
             Self::Sudo(_) => "",
         }
     }
@@ -131,6 +144,15 @@ pub enum DockerEvent {
         owner: Owner,
         id: String,
         data: String,
+    },
+    /// Résultat d'un `docker compose`.
+    Output {
+        owner: Owner,
+        id: String,
+        status: Option<u32>,
+        stdout: String,
+        stderr: String,
+        truncated: bool,
     },
     /// Fin d'une requête : `None` = fin normale d'un flux.
     End {
@@ -246,7 +268,10 @@ async fn run(
                 }
             }
             Some(event) = done.recv() => {
-                if let DockerEvent::Reply { owner, id, .. } | DockerEvent::End { owner, id, .. } = &event {
+                if let DockerEvent::Reply { owner, id, .. }
+                | DockerEvent::Output { owner, id, .. }
+                | DockerEvent::End { owner, id, .. } = &event
+                {
                     // Annulé entre-temps : déjà terminé pour l'interface.
                     if running.remove(&(*owner, id.clone())).is_none() {
                         continue;
@@ -402,6 +427,34 @@ async fn execute(
                 .err()
                 .map(|e| describe(&e));
             let _ = results.send(DockerEvent::End { owner, id, error });
+        }
+        DockerCommand::Compose {
+            owner,
+            id,
+            action,
+            project,
+            files,
+        } => {
+            let result = match docker_cli::compose_args(action, project.as_deref(), &files) {
+                Ok(args) => session.docker_cli(&route, &args, MAX_REPLY).await,
+                Err(e) => Err(e),
+            };
+            let event = match result {
+                Ok(out) => DockerEvent::Output {
+                    owner,
+                    id,
+                    status: out.status,
+                    stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                    truncated: out.truncated,
+                },
+                Err(e) => DockerEvent::End {
+                    owner,
+                    id,
+                    error: Some(describe(&e)),
+                },
+            };
+            let _ = results.send(event);
         }
         DockerCommand::Cancel { .. } | DockerCommand::Sudo(_) => {}
     }

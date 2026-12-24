@@ -90,6 +90,12 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 pub enum Modal {
     Secret(SecretPrompt),
     ConfirmDelete(u64),
+    /// Un plugin demande un shell dans un conteneur : SSHRUST demande confirmation.
+    ConfirmDockerShell {
+        host_id: u64,
+        container: String,
+        plugin: String,
+    },
     /// SFTP : la destination existe, l'écraser ?
     ConfirmOverwrite {
         tab: TabId,
@@ -126,6 +132,13 @@ pub enum Modal {
     },
 }
 
+/// Onglet terminal qui lance une commande au lieu du shell (plugin Docker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecTab {
+    pub command: String,
+    pub title: String,
+}
+
 /// Page choisie dans la barre latérale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -157,6 +170,8 @@ pub struct App {
     pub(crate) sftp_tabs: Vec<SftpTab>,
     /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
     pub(crate) opening: HashMap<u64, TabKind>,
+    /// Onglet « Shell dans le conteneur » attendu au terme du parcours de connexion.
+    pub(crate) exec_opening: HashMap<u64, ExecTab>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
     pub(crate) next_id: TabId,
@@ -289,6 +304,7 @@ pub enum Message {
     DuplicateHost(u64),
     AskDelete(u64),
     ConfirmDelete,
+    ConfirmDockerShell,
     ImportSshConfig,
     ToggleGroup(String),
     OnlineOnly(bool),
@@ -413,6 +429,7 @@ impl App {
             closing: Vec::new(),
             sftp_tabs: Vec::new(),
             opening: HashMap::new(),
+            exec_opening: HashMap::new(),
             auto_lock_after: locking::auto_lock_after(settings.auto_lock()),
             settings,
             settings_path,
@@ -449,12 +466,14 @@ impl App {
     /// Lance le parcours de connexion (clé d'hôte, secret) pour la connexion des tunnels.
     pub(crate) fn connect_for_tunnels(&mut self, host_id: u64) -> Task<Message> {
         self.opening.remove(&host_id);
+        self.exec_opening.remove(&host_id);
         self.tunnel_opening.insert(host_id);
         self.connect(host_id)
     }
 
     /// Ouvre un onglet du type demandé au terme du parcours de connexion.
     fn connect_as(&mut self, host_id: u64, kind: TabKind) -> Task<Message> {
+        self.exec_opening.remove(&host_id);
         self.opening.insert(host_id, kind);
         self.connect(host_id)
     }
@@ -940,6 +959,11 @@ impl App {
         }
         let rules = self.highlights_for(host.id);
         let mut connection = connection;
+        let mut title = host.name.clone();
+        if let Some(exec) = self.exec_opening.remove(&host.id) {
+            connection.exec = Some(exec.command);
+            title = exec.title;
+        }
         connection.log = crate::session_log::spec(
             &self.settings,
             host,
@@ -949,7 +973,7 @@ impl App {
         .map(Box::new);
         self.tabs.push(Tab::new(
             id,
-            host.name.clone(),
+            title,
             connection,
             secret,
             self.grid_for(Some(id), host.id),
@@ -1472,6 +1496,7 @@ impl App {
                 self.menu = None;
                 self.modal = Some(Modal::ConfirmDelete(id));
             }
+            Message::ConfirmDockerShell => return self.confirm_docker_shell(),
             Message::ConfirmDelete => {
                 if let Some(Modal::ConfirmDelete(id)) = self.modal.take() {
                     let removed = self.store.as_mut().ok().and_then(|s| s.remove(id));
@@ -1587,6 +1612,10 @@ impl App {
                     host_id,
                     ..
                 })) => self.docker_sudo_answer(host_id, None),
+                // Parcours abandonné : un onglet du conteneur ne doit pas s'ouvrir plus tard.
+                Some(Modal::Secret(SecretPrompt { host_id, .. })) => {
+                    self.exec_opening.remove(&host_id);
+                }
                 _ => {}
             },
             Message::DockerSudoSaved(password) => {
@@ -2904,6 +2933,7 @@ fn direct_connection(host: &Host) -> Connection {
         log: None,
         protocol: host.protocol,
         serial: (host.protocol == Protocol::Serial).then(|| host.serial_settings()),
+        exec: None,
     }
 }
 
