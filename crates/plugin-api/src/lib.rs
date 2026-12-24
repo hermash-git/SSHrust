@@ -1,5 +1,6 @@
-//! Protocole des plugins SSHRUST, version 0.2 (INSTABLE : peut changer jusqu'à la 1.0). Un
-//! plugin écrit pour la 0.1 est toujours accepté (la 0.2 n'ajoute que Docker).
+//! Protocole des plugins SSHRUST, version 0.3 (INSTABLE : peut changer jusqu'à la 1.0). Un
+//! plugin écrit pour la 0.1 ou la 0.2 est toujours accepté (la 0.2 ajoute Docker, la 0.3
+//! `docker compose` et « Shell dans le conteneur »).
 //!
 //! Un plugin est un module WebAssembly SANS aucun import : il ne peut rien faire seul. C'est
 //! une machine à messages : SSHRUST lui envoie un [`Event`], il répond par une [`Response`]
@@ -22,9 +23,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.2"`).
-pub const API: &str = "0.2";
+pub const API: &str = "0.3";
 /// Versions acceptées dans un manifeste.
-pub const SUPPORTED_APIS: [&str; 2] = ["0.1", "0.2"];
+pub const SUPPORTED_APIS: [&str; 3] = ["0.1", "0.2", "0.3"];
 /// Version du protocole renvoyée par l'export `sshrust_api`.
 pub const API_NUMBER: i32 = 1;
 
@@ -88,6 +89,17 @@ pub enum Event {
         id: String,
         status: u16,
         body: String,
+    },
+    /// Résultat de [`Request::DockerCompose`] (API 0.3) : code de sortie (`None` si le serveur
+    /// n'en a pas donné) et sorties, bornées (`truncated`). Une commande qui échoue n'est
+    /// pas une erreur : son code et sa sortie d'erreur sont donnés ici.
+    DockerOutput {
+        id: String,
+        status: Option<u32>,
+        stdout: String,
+        stderr: String,
+        #[serde(default)]
+        truncated: bool,
     },
     /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques).
     DockerData { id: String, data: String },
@@ -179,6 +191,35 @@ pub enum Request {
     DockerStream { id: String, host: u64, path: String },
     /// Arrête un flux ; [`Event::DockerEnd`] suit.
     DockerCancel { id: String },
+    /// `docker compose` (API 0.3), liste fermée d'actions : SSHRUST vérifie le projet
+    /// (`[a-z0-9][a-z0-9_-]*`) et les fichiers (chemins absolus, 8 au plus), protège chaque
+    /// argument et lance la commande (avec `sudo` si l'hôte en a besoin). `ls` ne prend ni
+    /// projet ni fichier. Réponse [`Event::DockerOutput`] ou [`Event::DockerEnd`] en erreur.
+    DockerCompose {
+        id: String,
+        host: u64,
+        action: ComposeAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
+    },
+    /// Demande à SSHRUST d'ouvrir un onglet terminal dans le conteneur (API 0.3) : SSHRUST
+    /// demande d'abord confirmation à l'utilisateur ; aucune réponse au plugin.
+    DockerShell { host: u64, container: String },
+}
+
+/// Actions `docker compose` permises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComposeAction {
+    /// Liste des projets (`compose ls --all --format json`).
+    Ls,
+    /// `up -d`.
+    Up,
+    Down,
+    Restart,
+    Pull,
 }
 
 impl Request {
@@ -187,9 +228,11 @@ impl Request {
         match self {
             Self::Hosts => Permission::HostsRead,
             Self::StorageGet { .. } | Self::StorageSet { .. } => Permission::Storage,
-            Self::Docker { .. } | Self::DockerStream { .. } | Self::DockerCancel { .. } => {
-                Permission::Docker
-            }
+            Self::Docker { .. }
+            | Self::DockerStream { .. }
+            | Self::DockerCancel { .. }
+            | Self::DockerCompose { .. }
+            | Self::DockerShell { .. } => Permission::Docker,
         }
     }
 
@@ -202,13 +245,18 @@ impl Request {
             Self::Docker { .. } => "docker",
             Self::DockerStream { .. } => "docker_stream",
             Self::DockerCancel { .. } => "docker_cancel",
+            Self::DockerCompose { .. } => "docker_compose",
+            Self::DockerShell { .. } => "docker_shell",
         }
     }
 
     /// Hôte visé par une demande Docker.
     pub fn docker_host(&self) -> Option<u64> {
         match self {
-            Self::Docker { host, .. } | Self::DockerStream { host, .. } => Some(*host),
+            Self::Docker { host, .. }
+            | Self::DockerStream { host, .. }
+            | Self::DockerCompose { host, .. }
+            | Self::DockerShell { host, .. } => Some(*host),
             _ => None,
         }
     }

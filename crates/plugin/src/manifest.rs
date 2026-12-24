@@ -286,10 +286,11 @@ title = { fr = "Bonjour", en = "Hello" }
             Err(ManifestError::Syntax(_))
         ));
         assert!(matches!(
-            with(r#"api = "0.1""#, r#"api = "0.3""#),
+            with(r#"api = "0.1""#, r#"api = "0.4""#),
             Err(ManifestError::Api { .. })
         ));
         assert!(with(r#"api = "0.1""#, r#"api = "0.2""#).is_ok());
+        assert!(with(r#"api = "0.1""#, r#"api = "0.3""#).is_ok());
         assert!(matches!(
             with(r#"id = "hello""#, r#"id = "Hello World""#),
             Err(ManifestError::Id(_))

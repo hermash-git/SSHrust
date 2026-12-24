@@ -204,7 +204,9 @@ impl Host<'_> {
                 .map(|e| refuse(name, e.into(), out)),
             Request::Docker { .. }
             | Request::DockerStream { .. }
-            | Request::DockerCancel { .. } => {
+            | Request::DockerCancel { .. }
+            | Request::DockerCompose { .. }
+            | Request::DockerShell { .. } => {
                 out(Output::Docker(request));
                 None
             }
