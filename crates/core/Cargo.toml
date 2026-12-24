@@ -16,6 +16,8 @@ ssh2-config.workspace = true
 russh-sftp.workspace = true
 serialport.workspace = true
 tokio = { workspace = true, features = ["time", "fs", "io-util", "net", "sync", "macros"] }
+# Étape 30 : pseudo-terminal local (openpty / ConPTY), déjà dans l’arbre par crates/terminal.
+alacritty_terminal.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync"] }

@@ -142,6 +142,14 @@ pub enum Error {
         source: serialport::Error,
     },
 
+    /// Terminal local (étape 30) : shell impossible à lancer (introuvable, droits…).
+    #[error("local shell {program}: {source}")]
+    Local {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+
     /// Échec sur un rebond nommé (clé, authentification, réseau) : le message dit lequel.
     #[error("jump host \"{jump}\": {source}")]
     Jump {
