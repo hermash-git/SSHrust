@@ -6,9 +6,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-24
+
 ### Added
 
-- **Plugins** (API 0.1, unstable): WebAssembly plugins copied into the plugin folder add up to two sections under "PLUGINS" in the sidebar. Sandbox without any import (no files, network or secrets), 64 MiB of memory, about one second of computing per event, its own thread; runs only once allowed in Settings › Plugins, with one switch per permission (`hosts.read` without any secret, `storage`), and again after any change to its file. Each plugin page has a SSHRUST header it cannot hide; SSHRUST page names are reserved. Guide in `docs/plugins.md`, example plugin in `examples/plugin-hello`, Rust library `crates/plugin-sdk`.
+- **Plugins** (API 0.1 to 0.4, unstable): WebAssembly plugins copied into the plugin folder add up to two sections under "PLUGINS" in the sidebar. Sandbox without any import (no files, network or secrets), 64 MiB of memory, about one second of computing per event, its own thread; runs only once allowed in Settings › Plugins, with one switch per permission (`hosts.read` without any secret, `storage`), and again after any change to its file. Each plugin page has a SSHRUST header it cannot hide; SSHRUST page names are reserved. Guide in `docs/plugins.md`, example plugin in `examples/plugin-hello`, Rust library `crates/plugin-sdk`.
 - **Plugins from GitHub**: install with `owner/repository` from the plugin’s latest release; every file signed with minisign (the signature names the file), downloaded in memory, nothing written before the confirmation card; the author key is kept at the first installation and another key is refused; update check at startup (at most once a day) and on demand, "Update" asks again for new permissions, "Go back to version …", "Uninstall".
 - **Official plugins**: signed list from `hermash-git/sshrust-plugins` (serial never going back, withdrawn versions) and a "plugins" key distinct from the app key; green "Official plugin" pill, official ids reserved.
 - **Plugins page** always in the sidebar (number of plugins or available updates), also in the command palette; a plugin section opens as a page or as a window over the current page (`display` in the manifest, the user’s choice wins).

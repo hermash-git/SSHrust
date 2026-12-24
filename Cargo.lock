@@ -5121,7 +5121,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "directories",
  "fluent-bundle",
@@ -5150,7 +5150,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "crossterm",
  "rand",
@@ -5167,7 +5167,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-plugin"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "blake2",
  "ed25519-dalek",
@@ -5185,7 +5185,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-plugin-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5208,7 +5208,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-plugin-sdk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde_json",
  "sshrust-plugin-api",
@@ -5223,7 +5223,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-terminal"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "alacritty_terminal",
  "iced",
@@ -5234,7 +5234,7 @@ dependencies = [
 
 [[package]]
 name = "sshrust-vault"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "age",
  "serde",
