@@ -385,14 +385,25 @@ impl DockerPlugin {
                 .collect(),
             "logs" => self.follow_logs(&id).into_iter().collect(),
             // SSHRUST demande confirmation puis ouvre un onglet terminal ; rien ne revient ici.
-            "shell" => self
-                .host
-                .map(|host| Request::DockerShell {
-                    host,
-                    container: id.clone(),
-                })
-                .into_iter()
-                .collect(),
+            // Le nom (« web ») plutôt que l'id de 64 caractères : c'est lui que l'utilisateur
+            // reconnaît dans la confirmation.
+            "shell" => {
+                let name = self
+                    .containers
+                    .iter()
+                    .find(|c| c.id == id)
+                    .or(self.detail.as_ref().and_then(|d| d.known.as_ref()))
+                    .map(|c| c.name.clone())
+                    .filter(|n| is_container_ref(n))
+                    .unwrap_or(id);
+                self.host
+                    .map(|host| Request::DockerShell {
+                        host,
+                        container: name,
+                    })
+                    .into_iter()
+                    .collect()
+            }
             "logs-stop" => self.stop_following(),
             _ => Vec::new(),
         }
@@ -1089,6 +1100,14 @@ pub fn is_project_name(name: &str) -> bool {
             .next()
             .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// Nom ou id de conteneur accepté par SSHRUST pour `docker_shell`.
+pub fn is_container_ref(name: &str) -> bool {
+    let mut chars = name.chars();
+    name.len() <= 128
+        && chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
 /// Projets de `docker compose ls --format json` (`Name`, `Status`, `ConfigFiles` séparés
@@ -1806,7 +1825,7 @@ mod tests {
         assert!(
             shell.requests.contains(&Request::DockerShell {
                 host: 4,
-                container: "aaaaaaaaaaaa1111".into()
+                container: "web".into()
             }),
             "{:?}",
             shell.requests

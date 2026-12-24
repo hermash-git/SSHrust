@@ -806,7 +806,7 @@ impl App {
                 let mut body = column![
                     text(t!(
                         "docker-shell-title",
-                        container = container.as_str(),
+                        container = sshrust_core::docker_cli::short_container(container),
                         host = host.as_str()
                     ))
                     .size(t.text.h4)

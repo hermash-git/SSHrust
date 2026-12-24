@@ -69,6 +69,15 @@ pub fn is_container_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
 }
 
+/// What to show of a container: a full 64-digit id is cut to 12, like `docker ps`.
+pub fn short_container(name: &str) -> &str {
+    if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+        &name[..12]
+    } else {
+        name
+    }
+}
+
 /// Absolute path without control characters.
 fn is_compose_file(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
@@ -288,6 +297,8 @@ mod tests {
         );
         let sudo = shell_command(true, "abc").unwrap();
         assert!(sudo.starts_with("sudo docker exec -it 'abc' "));
+        assert_eq!(short_container(&"ab".repeat(32)), "abababababab");
+        assert_eq!(short_container("web"), "web");
         for bad in ["; id", "-u", "", "a b", "a'b"] {
             assert!(shell_command(false, bad).is_err(), "{bad}");
         }

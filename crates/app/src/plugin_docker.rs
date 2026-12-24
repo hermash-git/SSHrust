@@ -456,7 +456,7 @@ impl App {
             host_id,
             crate::app::ExecTab {
                 command,
-                title: format!("{name} · {container}"),
+                title: format!("{name} · {}", docker_cli::short_container(&container)),
             },
         );
         self.connect(host_id)
