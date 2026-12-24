@@ -43,6 +43,8 @@ Décision du 2026-12-14 : SSHRUST gère aussi Telnet et le port série (étape 2
 # Comment travailler (obligatoire)
 
 - Répondre en français, de façon concise et concrète.
+- Listes de tests (décidé le 2026-12-24) : TOUJOURS une page à cocher (artifact avec db : OK / Problème / note par point, lue par Claude avec db_list), page SSHRUST `c990c020-04fe-44d2-ba50-9b0a9820d3d3` (source hors dépôt : `/workspace/sshrust-tests/index.html`).
+- Pousser l’avancement régulièrement sur `dev` (demandé le 2026-12-24) ; `main` et les tags restent sur demande.
 - « nv » (décidé le 2026-12-24) = « non vérifié, mais continue » : l’étape est acceptée sans essai de l’utilisateur ; la noter ainsi.
 - Travailler UNE étape de la roadmap à la fois. Ne pas passer à la suivante tant que l'utilisateur n'a pas écrit « étape validée ».
 - Avant de modifier un fichier, le lire, puis faire le plus petit changement possible. Jamais de réécriture complète si un petit diff suffit. Ne rien supprimer sans le dire. Ne pas toucher à ce qui n'est pas demandé.
@@ -50,7 +52,7 @@ Décision du 2026-12-14 : SSHRUST gère aussi Telnet et le port série (étape 2
 - Si une API est inconnue ou une version douteuse, le dire : les API d'iced, de russh et d'alacritty_terminal changent. Vérifier dans les sources installées (`~/.cargo/registry/src/...`) ou sur docs.rs avant d'écrire du code, ne pas deviner.
 - Avant toute crate : vérifier version, licence et maintenance (`cargo info`). Ne pas ajouter de dépendance sans l'annoncer en une phrase.
 - Chaque étape se termine par des tests ou une vérification manuelle lançable : donner la commande exacte et ce qu'il faut observer.
-- Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `push` ni de `reset --hard` sans demande. Branche de travail : `dev` (suit `origin/dev`) ; on ne pousse plus directement sur `main`, qui ne reçoit `dev` que par fusion ou pull request demandée.
+- Commits réguliers et petits, messages en anglais au format conventionnel (`feat(core): …`, `chore: …`, `docs: …`, `fix: …`). Compte GitHub : hermash-git (configuré en local dans le dépôt). Jamais de `reset --hard` sans demande ; `push` de `dev` permis (voir plus haut), le reste sur demande. Branche de travail : `dev` (suit `origin/dev`) ; on ne pousse plus directement sur `main`, qui ne reçoit `dev` que par fusion ou pull request demandée.
 - À chaque étape validée, mettre à jour `CLAUDE.md` (section « État actuel ») et les deux README (`README.md` en anglais, qui fait foi ; `README.fr.md`, sa traduction). Même règle pour `docs/` : `security.md` et `screens.md` en anglais font foi, `securite.md` et `ecrans.md` sont leurs traductions (toute modification de sécurité va dans les deux).
 - Dire honnêtement ce qui n'a pas pu être vérifié (par exemple une fenêtre graphique).
 
