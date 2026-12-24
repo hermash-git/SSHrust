@@ -56,6 +56,8 @@ de passe / Password(s). Un champ inconnu est refusé.
 |---|---|
 | `hosts.read` | La liste des hôtes : identifiant, nom, adresse, port, utilisateur, dossier, protocole. **Jamais** un secret, un chemin de clé ni une méthode d'authentification. |
 | `storage` | Son propre stockage clé → texte, 1 Mio au plus, gardé entre deux lancements. |
+| `tailscale.read` (0.4) | L’état Tailscale de **cet ordinateur**, lu par SSHRUST lui-même (voir plus bas) : noms, MagicDNS, adresses, OS, en ligne, tags, dernière connexion, état. Jamais de clé, d’adresse de connexion ni de compte. |
+| `hosts.propose` (0.4) | Proposer des hôtes à ajouter. SSHRUST vous demande **à chaque fois** et se contente de les ajouter, dans le dossier du plugin : il ne supprime ni ne modifie jamais un hôte. |
 | `docker` (0.2) | L’API Docker Engine des hôtes **que vous cochez un par un** dans la carte du plugin, par la connexion SSH de SSHRUST. L’accès Docker est un accès root sur ces hôtes. |
 
 Vous les choisissez en autorisant le plugin et pouvez en retirer une à tout moment ; un plugin qui
@@ -128,6 +130,32 @@ ferme après 10 minutes sans demande.
   64 Kio chacun ; au-delà, une ligne dit combien d’octets ont été sautés), puis un `docker_end`.
   Les journaux sont démultiplexés (stdout et stderr ensemble). `docker_cancel` l’arrête.
 - Au plus 16 demandes et 4 flux à la fois par plugin ; un `id` déjà en cours est refusé.
+
+## API 0.4 : Tailscale, hôtes proposés, pastille
+
+- `tailscale_status` (`id`, permission `tailscale.read`) : SSHRUST lance la commande fixe
+  `tailscale status --json` sur cet ordinateur (cherchée dans le `PATH`, puis
+  `C:\Program Files\Tailscale\tailscale.exe` et
+  `/Applications/Tailscale.app/Contents/MacOS/Tailscale`), 10 s au plus, et répond
+  `tailscale_status` avec `status` (`state`, `magic_dns_suffix`, `self_id`, `machines` :
+  `id`, `name`, `dns_name` sans le point final, `ips`, `os`, `online`, `tags`,
+  `last_seen`) ou `error` : `not_installed`, `timeout`, `failed: <première ligne de
+  l’erreur>` (par exemple démon arrêté), `invalid`. Une lecture à la fois par plugin.
+- `propose_hosts` (`hosts` : `key`, `name`, `address`, `port` = 22 par défaut, `tags` ;
+  permission `hosts.propose`, page affichée, aucune autre fenêtre ouverte) : SSHRUST écarte les
+  entrées invalides (adresse = nom DNS ou IP seulement, nom sans caractère de contrôle,
+  64 caractères), garde les tags en `[A-Za-z0-9_-]` (préfixe `tag:` retiré), met de côté les
+  adresses déjà dans vos hôtes, et affiche sa propre fenêtre « <plugin> propose N hôtes ». Les
+  hôtes ajoutés vont dans le dossier au nom du plugin, utilisateur hérité de ce dossier (sinon
+  l’utilisateur local), sans clé d’hôte : elle est confirmée à la première connexion. Réponse :
+  `hosts_added` (clés `added` et `existing`, `cancelled`). 200 hôtes au plus par proposition.
+- `badge` dans toute réponse (`text` de 24 caractères au plus, `tone`) : un petit texte à côté
+  des sections du plugin dans la barre latérale, dans la couleur du thème pour ce ton. Un texte
+  vide la retire ; sans `badge`, elle ne change pas.
+- Un plugin écrit pour les API 0.1 à 0.3 continue de marcher ; déclarez `api = "0.4"` pour
+  ces demandes.
+
+Exemple complet : le plugin Tailscale officiel dans `plugins/tailscale/`.
 
 ## Limites
 

@@ -119,6 +119,15 @@ Goal: the main screen, the one used most.
 - Compose tab: table project · status · files. A row gives "Start (up -d)", "Restart", "Pull images" and "Stop and remove (down)" in two clicks (box: volumes are kept); "Running…" while the command runs, then "Done." and the command output, or the exit code and the error output.
 - No host ticked: the page says where to tick one (the plugin card on the Plugins page).
 
+## 13. Tailscale plugin [v0.4]
+
+- Official plugin developed in `plugins/tailscale/` (its own repository at v0.4.0), read only. One section "Tailscale"; it asks for `tailscale.read`, `hosts.propose` and `hosts.read`. Its sidebar badge says "3 online" (green), "stopped" (orange), "error" or "missing" (red).
+- Top: "Tailscale", badge "N online" or the state, MagicDNS suffix, "Refresh".
+- Filter field (name, address, OS, tag), switch "Offline too" (offline machines hidden by default), "Add to SSHRUST (N)" (machines shown, not this computer, not already in SSHRUST).
+- Table name · status · OS · address (MagicDNS) · IP · tags · last seen · SSHRUST ("yes" when the address is already a host). A row proposes that machine alone.
+- SSHRUST window "Tailscale proposes N hosts": folder, list with names, addresses and tags, "N machines are already in your hosts", Cancel / "Add N hosts". Then a line "N added, M already there."
+- Tailscale missing, daemon not answering or stopped: a box says what to do ("install it", "is the service running?", "tailscale up"), and "Refresh".
+
 ## Cross-cutting
 
 - Notifications: messages at the bottom right that disappear on their own; connection errors stay until closed.

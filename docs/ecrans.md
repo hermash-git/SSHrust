@@ -119,6 +119,15 @@ Objectif : écran principal, utilisé le plus souvent.
 - Onglet Compose : tableau projet · état · fichiers. Une ligne donne « Démarrer (up -d) », « Redémarrer », « Mettre à jour les images » et « Arrêter et supprimer (down) » en deux clics (encadré : les volumes sont gardés) ; « Commande en cours… » pendant la commande, puis « Fait. » et la sortie de la commande, ou le code de sortie et la sortie d’erreur.
 - Aucun hôte coché : la page dit où en cocher un (la carte du plugin sur la page Plugins).
 
+## 13. Plugin Tailscale [v0.4]
+
+- Plugin officiel développé dans `plugins/tailscale/` (son propre dépôt à la v0.4.0), en lecture seule. Une section « Tailscale » ; il demande `tailscale.read`, `hosts.propose` et `hosts.read`. Sa pastille dans la barre latérale dit « 3 en ligne » (vert), « arrêté » (orange), « erreur » ou « absent » (rouge).
+- En haut : « Tailscale », pastille « N en ligne » ou l’état, suffixe MagicDNS, « Actualiser ».
+- Champ de filtre (nom, adresse, OS, tag), interrupteur « Hors ligne aussi » (machines hors ligne masquées par défaut), « Ajouter à SSHRUST (N) » (machines affichées, sauf cet ordinateur et celles déjà dans SSHRUST).
+- Tableau nom · état · système · adresse (MagicDNS) · IP · tags · vue le · SSHRUST (« oui » quand l’adresse est déjà un hôte). Une ligne propose cette machine seule.
+- Fenêtre de SSHRUST « Tailscale propose N hôtes » : dossier, liste avec noms, adresses et tags, « N machines sont déjà dans vos hôtes », Annuler / « Ajouter N hôtes ». Ensuite une ligne « N ajouté(s), M déjà présent(s). »
+- Tailscale absent, démon qui ne répond pas ou arrêté : un encadré dit quoi faire (« installez-le », « le service est-il lancé ? », « tailscale up »), et « Actualiser ».
+
 ## Transverse
 
 - Notifications : messages en bas à droite, disparition automatique ; les erreurs de connexion restent jusqu'à fermeture.
