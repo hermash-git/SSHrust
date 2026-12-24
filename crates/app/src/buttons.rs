@@ -133,6 +133,8 @@ pub fn bar<'a, M: Clone + 'a>(
     .width(Length::Fill)
     .padding([0.0, t.layout.terminal_padding])
     .align_y(Alignment::Center)
+    // Rien ne dépasse de la barre, même dans un volet plus étroit que « Modifier ».
+    .clip(true)
     .style(move |_| iced::widget::container::Style {
         background: Some(Background::Color(c.terminal)),
         border: Border {

@@ -18,6 +18,10 @@ pub fn fit(widths: &[f32], more: f32, spacing: f32, max: f32) -> (usize, bool) {
     if !max.is_finite() || widths.iter().sum::<f32>() + gaps <= max {
         return (widths.len(), false);
     }
+    // Même « plus » ne tient pas : rien (il déborderait sur « Modifier »).
+    if more > max {
+        return (0, false);
+    }
     // Place laissée aux éléments devant « plus ».
     let room = max - more - spacing;
     let mut end = 0.0;
@@ -269,5 +273,11 @@ mod tests {
     #[test]
     fn a_very_narrow_row_shows_only_more() {
         assert_eq!(fit(&[100.0, 100.0], 30.0, 10.0, 60.0), (0, true));
+    }
+
+    #[test]
+    fn nothing_is_drawn_past_a_row_too_narrow_for_more() {
+        assert_eq!(fit(&[100.0, 100.0], 30.0, 10.0, 20.0), (0, false));
+        assert_eq!(fit(&[100.0, 100.0], 30.0, 10.0, 0.0), (0, false));
     }
 }
