@@ -5152,6 +5152,7 @@ dependencies = [
 name = "sshrust-core"
 version = "0.4.0"
 dependencies = [
+ "alacritty_terminal",
  "crossterm",
  "rand",
  "russh",
