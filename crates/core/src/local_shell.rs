@@ -176,6 +176,8 @@ impl LocalShell {
                     return Err(io::ErrorKind::BrokenPipe.into());
                 };
                 match pty.writer().write(bytes) {
+                    // Le tuyau de ConPTY est plein : `Ok(0)`, pas `WouldBlock`.
+                    Ok(0) => tokio::time::sleep(Duration::from_millis(4)).await,
                     Ok(n) => bytes = &bytes[n..],
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         tokio::time::sleep(Duration::from_millis(4)).await;
@@ -237,7 +239,28 @@ impl LocalShell {
                 None => Ok(0),
             };
             match read {
+                #[cfg(unix)]
                 Ok(0) => break,
+                // Windows : `Ok(0)` = rien pour l'instant (jamais `WouldBlock`) ; la fin
+                // se voit à l'événement de l'enfant, puis ce qui reste est lu.
+                #[cfg(not(unix))]
+                Ok(0) => {
+                    if filled > 0 {
+                        break;
+                    }
+                    if self.status.is_some() {
+                        return Ok(Vec::new());
+                    }
+                    if let Some(pty) = &mut self.pty
+                        && let Some(ChildEvent::Exited(code)) = pty.next_child_event()
+                    {
+                        self.status = Some(code.and_then(|c| c.code()));
+                        // Laisser au fil de lecture le temps de vider la dernière sortie.
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        continue;
+                    }
+                    tokio::time::sleep(Duration::from_millis(4)).await;
+                }
                 Ok(n) => {
                     filled += n;
                     if filled == buffer.len() {
