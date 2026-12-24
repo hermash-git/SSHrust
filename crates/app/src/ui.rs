@@ -404,7 +404,9 @@ pub fn status_bar<'a, M: 'a>(
 ) -> Element<'a, M> {
     let c = t.colors;
     container(
-        row![left, Space::new().width(Length::Fill), right]
+        // La partie droite (état) garde sa largeur ; la gauche (aide) prend le reste et
+        // se coupe dans une fenêtre étroite au lieu de pousser l'état sur trois lignes.
+        row![container(left).width(Length::Fill).clip(true), right]
             .spacing(t.spacing.x(2.0))
             .align_y(Alignment::Center),
     )
