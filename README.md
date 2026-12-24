@@ -59,6 +59,7 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Server passwords on demand**: `sudo`, `su`, `enable`… passwords kept in the keychain per host or folder and typed in the session with Ctrl+Shift+P, the header button, the palette, or a click when a password prompt shows up; never sent without a gesture nor to another session.
 - **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar); buttons that do not fit go behind "⋯".
 - **Session logs** (off by default): terminal output saved as plain text, without ANSI sequences, for every session or for chosen hosts; optional timestamps, file name template, size-based rotation (nothing is ever deleted), files readable by you only (`0600`). Full-screen applications (vim, htop) are not logged.
+- **Local terminal**: a shell of this computer in a tab (Ctrl+Shift+N or "+ Local terminal"), with the same terminal as SSH sessions (search, links, panes, snippets); shell chosen in Settings › Terminal.
 - **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X to close a pane; the session stays open in its tab). Each session gets the size of its pane; drag the separators, click a tab or drag it onto a pane. **Shared typing** (Ctrl+Shift+I) sends what you type to every pane, with a red banner and red frames that cannot be hidden while it is on; it is always off at start.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
@@ -108,6 +109,7 @@ cargo run --release -p sshrust-app
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Command palette | Ctrl+Shift+K (Ctrl+K outside the terminal) |
 | Snippets window (sends to the displayed session) | Ctrl+Shift+S |
+| Local terminal | Ctrl+Shift+N |
 | Lock the keychain | Ctrl+Shift+L |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or Shift+Insert) |
 | Select text while the app captures the mouse (vim, tmux, htop) | Shift + drag |

@@ -694,6 +694,16 @@ id, missing socket), `worker::docker_requests_go_out_only_for_ticked_hosts`,
 - **Badge:** a text of 24 characters at most next to the plugin's sections, coloured by SSHRUST; it is under the "PLUGINS" separator like the sections, so it cannot pass for a SSHRUST page.
 - **Test tool only:** `docker/tailscale/fake-tailscale` (answers `status --json` from a file, "daemon down" and "stopped" modes). Not verified: a real Tailscale (none in the test container), Windows and macOS locations.
 
+## Local terminal (30) — 2026-12-24, to be reviewed
+
+- **No network, no secret:** a local tab runs a shell of THIS computer in a pseudo-terminal (`openpty` on Linux and macOS, ConPTY on Windows, through `alacritty_terminal`); it has no host, no host key, no saved password, no logon action, no button bar, no SFTP, no tunnel and no jump host. Saved passwords and logon secrets are never offered to it.
+- **Which program:** the "Local shell" setting (program then arguments, split on spaces, no shell interpretation), else `$SHELL` as a login shell (`-l`) or `/bin/sh` on Linux, the user's login shell on macOS, PowerShell then `cmd.exe` on Windows. It runs with your rights, in your home folder, with `TERM=xterm-256color`; SSHRUST adds no other privilege.
+- **Plugins cannot reach it:** no plugin request opens, reads or types into a local tab.
+- **Shared typing:** a local tab in a pane receives shared typing like any other session (red banner and frames as usual).
+- **Log:** only with "Log every session", in the usual log folder (`local-<shell>_…`, 0600); a shell can show sensitive data like any session.
+- **End:** closing the tab sends SIGHUP to the shell (Unix) and waits for it in another thread; `exit` shows "Session ended" with "Restart", never an automatic restart.
+- Not verified: Windows (ConPTY) and macOS were only compiled, not run.
+
 ## Folders and inherited settings (22) — 2026-12-15
 
 Code: `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).

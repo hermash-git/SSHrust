@@ -718,6 +718,16 @@ annulation, identifiant en double, socket absent), `worker::docker_requests_go_o
 - **Pastille :** un texte de 24 caractères au plus à côté des sections du plugin, coloré par SSHRUST ; elle est sous le séparateur « PLUGINS » comme les sections, elle ne peut donc pas passer pour une page de SSHRUST.
 - **Outil d’essai seulement :** `docker/tailscale/fake-tailscale` (répond à `status --json` depuis un fichier, modes « démon injoignable » et « arrêté »). Non vérifié : un vrai Tailscale (aucun dans le conteneur de test), les emplacements Windows et macOS.
 
+## Terminal local (30) — 2026-12-24, à relire
+
+- **Ni réseau ni secret :** un onglet local lance un shell de CETTE machine dans un pseudo-terminal (`openpty` sous Linux et macOS, ConPTY sous Windows, par `alacritty_terminal`) ; il n’a ni hôte, ni clé d’hôte, ni mot de passe enregistré, ni action à la connexion, ni barre de boutons, ni SFTP, ni tunnel, ni rebond. Les mots de passe enregistrés et les secrets d’action ne lui sont jamais proposés.
+- **Quel programme :** le réglage « Shell local » (programme puis arguments, découpés aux espaces, sans interprétation par un shell), sinon `$SHELL` en shell de connexion (`-l`) ou `/bin/sh` sous Linux, le shell de connexion de l’utilisateur sous macOS, PowerShell puis `cmd.exe` sous Windows. Il tourne avec vos droits, dans votre dossier personnel, avec `TERM=xterm-256color` ; SSHRUST n’ajoute aucun privilège.
+- **Les plugins ne l’atteignent pas :** aucune demande de plugin n’ouvre, ne lit ni ne tape dans un onglet local.
+- **Saisie partagée :** un onglet local dans un volet reçoit la saisie partagée comme toute session (bandeau et cadres rouges habituels).
+- **Journal :** seulement avec « Journaliser toutes les sessions », dans le dossier habituel (`local-<shell>_…`, 0600) ; un shell peut afficher des données sensibles comme toute session.
+- **Fin :** fermer l’onglet envoie SIGHUP au shell (Unix) et attend sa fin dans un autre fil ; `exit` affiche « Session terminée » avec « Relancer », jamais de relance automatique.
+- Non vérifié : Windows (ConPTY) et macOS ont seulement été compilés, pas lancés.
+
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
 Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).

@@ -57,6 +57,7 @@ Interface en [iced](https://iced.rs), terminal basé sur `alacritty_terminal`, S
 - **Mots de passe de serveur à la demande** : mots de passe `sudo`, `su`, `enable`… gardés dans le trousseau par hôte ou par dossier et tapés dans la session avec Ctrl+Maj+P, le bouton de l’en-tête, la palette, ou un clic quand une invite de mot de passe apparaît ; jamais envoyés sans geste ni vers une autre session.
 - **Barre de boutons** : des snippets en boutons sous le terminal, une barre différente par hôte ; un clic envoie la commande dans la session affichée (Ctrl+Maj+B masque la barre) ; les boutons qui ne tiennent pas passent derrière « ⋯ ».
 - **Journaux de session** (désactivés par défaut) : sortie du terminal enregistrée en texte brut, sans séquences ANSI, pour toutes les sessions ou pour les hôtes choisis ; horodatage optionnel, modèle de nom, rotation par taille (rien n’est jamais supprimé), fichiers lisibles par toi seul (`0600`). Les applications plein écran (vim, htop) ne sont pas journalisées.
+- **Terminal local** : un shell de cette machine dans un onglet (Ctrl+Maj+N ou « + Terminal local »), avec le même terminal que les sessions SSH (recherche, liens, volets, snippets) ; shell choisi dans Réglages › Terminal.
 - **Volets côte à côte** : la page Terminal se divise en 2 à 4 volets (Ctrl+Maj+D à droite, Ctrl+Maj+E en bas, Ctrl+Maj+X pour fermer un volet ; la session reste ouverte dans son onglet). Chaque session prend la taille de son volet ; séparateurs à déplacer, clic sur un onglet ou onglet glissé sur un volet. **Saisie partagée** (Ctrl+Maj+I) : ce qui est tapé part dans tous les volets, avec un bandeau rouge et des cadres rouges impossibles à masquer tant qu’elle est active ; toujours désactivée au lancement.
 - **SFTP** : deux volets local / distant (taille, date, droits), sélection multiple (Ctrl+clic, Maj+clic), envoi et téléchargement de fichiers et de dossiers entiers avec progression, débit, temps restant, annulation et historique des transferts (≈ 250 Mo/s en local).
 - **Mises à jour** : vérification au démarrage (au plus une fois par jour, désactivable) sur les releases GitHub, annonce dans la barre latérale, téléchargement puis vérification de la signature minisign avant toute installation (AppImage remplacée, installateur Windows lancé, DMG ouvert, `.deb` enregistré avec la commande à lancer).
@@ -106,6 +107,7 @@ cargo run --release -p sshrust-app
 | Onglet suivant / précédent | Ctrl+Tab / Ctrl+Maj+Tab |
 | Palette de commandes | Ctrl+Maj+K (Ctrl+K hors terminal) |
 | Fenêtre des snippets (envoi dans la session affichée) | Ctrl+Maj+S |
+| Terminal local | Ctrl+Maj+N |
 | Verrouiller le trousseau | Ctrl+Maj+L |
 | Copier / coller | Ctrl+Maj+C / Ctrl+Maj+V (ou Maj+Inser) |
 | Sélectionner quand l'application capte la souris (vim, tmux, htop) | Maj + glisser |
