@@ -23,9 +23,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.2"`).
-pub const API: &str = "0.3";
+pub const API: &str = "0.4";
 /// Versions acceptées dans un manifeste.
-pub const SUPPORTED_APIS: [&str; 3] = ["0.1", "0.2", "0.3"];
+pub const SUPPORTED_APIS: [&str; 4] = ["0.1", "0.2", "0.3", "0.4"];
 /// Version du protocole renvoyée par l'export `sshrust_api`.
 pub const API_NUMBER: i32 = 1;
 
@@ -42,10 +42,25 @@ pub enum Permission {
     /// Docker = droits de root sur ces machines.
     #[serde(rename = "docker")]
     Docker,
+    /// Lire l'état de Tailscale sur CETTE machine (API 0.4) : SSHRUST lance lui-même
+    /// `tailscale status --json` et ne donne que des champs filtrés (ni clé ni adresse de
+    /// connexion).
+    #[serde(rename = "tailscale.read")]
+    TailscaleRead,
+    /// Proposer des hôtes à ajouter (API 0.4) : SSHRUST demande confirmation à chaque fois,
+    /// les range dans le dossier du plugin, ne supprime ni ne modifie jamais un hôte.
+    #[serde(rename = "hosts.propose")]
+    HostsPropose,
 }
 
 impl Permission {
-    pub const ALL: [Permission; 3] = [Self::HostsRead, Self::Storage, Self::Docker];
+    pub const ALL: [Permission; 5] = [
+        Self::HostsRead,
+        Self::Storage,
+        Self::Docker,
+        Self::TailscaleRead,
+        Self::HostsPropose,
+    ];
 
     /// Nom écrit dans le manifeste.
     pub fn name(self) -> &'static str {
@@ -53,6 +68,8 @@ impl Permission {
             Self::HostsRead => "hosts.read",
             Self::Storage => "storage",
             Self::Docker => "docker",
+            Self::TailscaleRead => "tailscale.read",
+            Self::HostsPropose => "hosts.propose",
         }
     }
 }
@@ -100,6 +117,25 @@ pub enum Event {
         stderr: String,
         #[serde(default)]
         truncated: bool,
+    },
+    /// Réponse à [`Request::TailscaleStatus`] (API 0.4) : `status` ou `error` (Tailscale
+    /// absent, arrêté, réponse illisible).
+    TailscaleStatus {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<Tailnet>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// Réponse à [`Request::ProposeHosts`] (API 0.4) : clés des hôtes ajoutés, clés déjà
+    /// présentes (même adresse), ou proposition refusée par l'utilisateur.
+    HostsAdded {
+        #[serde(default)]
+        added: Vec<String>,
+        #[serde(default)]
+        existing: Vec<String>,
+        #[serde(default)]
+        cancelled: bool,
     },
     /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques).
     DockerData { id: String, data: String },
@@ -154,6 +190,68 @@ pub struct HostInfo {
     pub protocol: String,
 }
 
+/// État du tailnet vu par la machine locale (champs filtrés par SSHRUST).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tailnet {
+    /// `Running`, `Stopped`, `NeedsLogin`… tel que donné par Tailscale.
+    pub state: String,
+    #[serde(default)]
+    pub magic_dns_suffix: String,
+    /// Identifiant de cette machine dans `machines` (vide si inconnu).
+    #[serde(default)]
+    pub self_id: String,
+    #[serde(default)]
+    pub machines: Vec<Machine>,
+}
+
+/// Machine du tailnet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    /// Nom MagicDNS complet, sans point final (vide si absent).
+    #[serde(default)]
+    pub dns_name: String,
+    #[serde(default)]
+    pub ips: Vec<String>,
+    #[serde(default)]
+    pub os: String,
+    #[serde(default)]
+    pub online: bool,
+    /// Tags ACL (`tag:prod`).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// Dernière connexion (texte RFC 3339 tel que donné, vide si inconnue).
+    #[serde(default)]
+    pub last_seen: String,
+}
+
+/// Hôte proposé par un plugin ([`Request::ProposeHosts`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedHost {
+    /// Clé propre au plugin, renvoyée dans [`Event::HostsAdded`].
+    pub key: String,
+    pub name: String,
+    pub address: String,
+    #[serde(default = "ssh_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+fn ssh_port() -> u16 {
+    22
+}
+
+/// Pastille affichée par SSHRUST à côté des sections du plugin (API 0.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Badge {
+    /// Texte court (24 caractères au plus) ; vide = pastille retirée.
+    pub text: String,
+    #[serde(default)]
+    pub tone: Tone,
+}
+
 /// Réponse du plugin à un événement.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Response {
@@ -162,6 +260,9 @@ pub struct Response {
     pub view: Option<View>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requests: Vec<Request>,
+    /// Nouvelle pastille (API 0.4) ; absente = inchangée.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<Badge>,
 }
 
 /// Demande à SSHRUST, exécutée seulement si la permission est accordée.
@@ -207,6 +308,12 @@ pub enum Request {
     /// Demande à SSHRUST d'ouvrir un onglet terminal dans le conteneur (API 0.3) : SSHRUST
     /// demande d'abord confirmation à l'utilisateur ; aucune réponse au plugin.
     DockerShell { host: u64, container: String },
+    /// État Tailscale de la machine locale ([`Permission::TailscaleRead`], API 0.4) :
+    /// réponse [`Event::TailscaleStatus`].
+    TailscaleStatus { id: String },
+    /// Hôtes à ajouter ([`Permission::HostsPropose`], API 0.4) : SSHRUST demande
+    /// confirmation ; réponse [`Event::HostsAdded`].
+    ProposeHosts { hosts: Vec<ProposedHost> },
 }
 
 /// Actions `docker compose` permises.
@@ -233,6 +340,8 @@ impl Request {
             | Self::DockerCancel { .. }
             | Self::DockerCompose { .. }
             | Self::DockerShell { .. } => Permission::Docker,
+            Self::TailscaleStatus { .. } => Permission::TailscaleRead,
+            Self::ProposeHosts { .. } => Permission::HostsPropose,
         }
     }
 
@@ -247,6 +356,8 @@ impl Request {
             Self::DockerCancel { .. } => "docker_cancel",
             Self::DockerCompose { .. } => "docker_compose",
             Self::DockerShell { .. } => "docker_shell",
+            Self::TailscaleStatus { .. } => "tailscale_status",
+            Self::ProposeHosts { .. } => "propose_hosts",
         }
     }
 

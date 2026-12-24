@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
-use sshrust_plugin_api::{API, Event, HostInfo, Permission, Request, View};
+use sshrust_plugin_api::{API, Badge, Event, HostInfo, Permission, Request, View};
 
 use crate::{LoadError, Plugin, RunError, Storage, StorageError};
 
@@ -36,6 +36,11 @@ pub enum Output {
     /// Demande Docker permise (permission et hôte vérifiés) : SSHRUST l'exécute hors de ce
     /// fil et renvoie la réponse au plugin par [`Worker::send`].
     Docker(Request),
+    /// Autre demande permise exécutée par l'interface (API 0.4 : état Tailscale, hôtes
+    /// proposés) ; réponse renvoyée par [`Worker::send`].
+    App(Request),
+    /// Nouvelle pastille des sections du plugin (API 0.4).
+    Badge(Badge),
     /// Demande refusée (affichée sur la page du plugin).
     Refused {
         request: &'static str,
@@ -156,6 +161,9 @@ fn chain(
         if let Some(view) = response.view {
             out(Output::View(view));
         }
+        if let Some(badge) = response.badge {
+            out(Output::Badge(badge));
+        }
         for request in response.requests {
             if let Some(reply) = host.execute(request, out) {
                 queue.push_back(reply);
@@ -208,6 +216,10 @@ impl Host<'_> {
             | Request::DockerCompose { .. }
             | Request::DockerShell { .. } => {
                 out(Output::Docker(request));
+                None
+            }
+            Request::TailscaleStatus { .. } | Request::ProposeHosts { .. } => {
+                out(Output::App(request));
                 None
             }
         }

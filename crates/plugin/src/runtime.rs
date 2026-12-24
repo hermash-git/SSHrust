@@ -20,6 +20,8 @@ pub const MAX_VIEW_DEPTH: usize = 32;
 pub const MAX_TEXT: usize = 64 * 1024;
 /// Demandes par réponse au plus.
 pub const MAX_REQUESTS: usize = 64;
+/// Caractères d'une pastille de section (API 0.4).
+pub const MAX_BADGE: usize = 24;
 /// Calcul permis pour un événement (unités de `wasmi`, ~ une par instruction) : ~1 s au
 /// plus sur un Raspberry Pi 5 en version optimisée (mesuré par le test
 /// `an_endless_loop_is_stopped`).
@@ -226,6 +228,11 @@ fn check(response: &Response) -> Result<(), RunError> {
         if view.longest_text() > MAX_TEXT {
             return Err(RunError::BadResponse("text too long".into()));
         }
+    }
+    if let Some(badge) = &response.badge
+        && badge.text.chars().count() > MAX_BADGE
+    {
+        return Err(RunError::BadResponse("badge too long".into()));
     }
     if response.requests.len() > MAX_REQUESTS {
         return Err(RunError::BadResponse(format!(

@@ -106,7 +106,10 @@ impl Running {
                 }
                 Output::Refused { request, .. } => refused.push(request),
                 Output::Stopped(stop) => panic!("plugin stopped: {stop}"),
-                Output::Docker(request) => panic!("unexpected Docker request: {request:?}"),
+                Output::Docker(request) | Output::App(request) => {
+                    panic!("unexpected request: {request:?}")
+                }
+                Output::Badge(_) => {}
             }
             next = self.outputs.recv_timeout(Duration::from_millis(300)).ok();
         }

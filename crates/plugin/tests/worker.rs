@@ -187,3 +187,58 @@ fn docker_requests_go_out_only_for_ticked_hosts() {
         }
     }
 }
+
+/// Init → pastille, état Tailscale et hôtes proposés (API 0.4).
+fn tailscale_plugin() -> Vec<u8> {
+    common::replies(
+        &[(
+            'i',
+            r#"{"view":{"type":"text","text":"init"},"badge":{"text":"3 en ligne","tone":"success"},
+               "requests":[{"type":"tailscale_status","id":"s"},
+               {"type":"propose_hosts","hosts":[{"key":"n1","name":"web","address":"web.ts.net"}]}]}"#,
+        )],
+        "{}",
+    )
+}
+
+#[test]
+fn tailscale_and_proposed_hosts_go_to_the_app_only_with_their_permission() {
+    let dir = temp_dir("tailscale");
+    let rx = start(
+        tailscale_plugin(),
+        vec![Permission::TailscaleRead, Permission::HostsPropose],
+        &dir,
+    );
+    assert_eq!(text(next(&rx)), "init");
+    match next(&rx) {
+        Output::Badge(badge) => assert_eq!(badge.text, "3 en ligne"),
+        other => panic!("expected the badge, got {other:?}"),
+    }
+    assert!(matches!(
+        next(&rx),
+        Output::App(Request::TailscaleStatus { id }) if id == "s"
+    ));
+    match next(&rx) {
+        Output::App(Request::ProposeHosts { hosts }) => assert_eq!(hosts[0].port, 22),
+        other => panic!("expected the proposal, got {other:?}"),
+    }
+
+    let rx = start(tailscale_plugin(), vec![], &dir);
+    assert_eq!(text(next(&rx)), "init");
+    assert!(
+        matches!(next(&rx), Output::Badge(_)),
+        "pastille sans permission"
+    );
+    for (request, permission) in [
+        ("tailscale_status", Permission::TailscaleRead),
+        ("propose_hosts", Permission::HostsPropose),
+    ] {
+        assert_eq!(
+            next(&rx),
+            Output::Refused {
+                request,
+                reason: Refusal::NotGranted(permission)
+            }
+        );
+    }
+}
