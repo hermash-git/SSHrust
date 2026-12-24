@@ -334,7 +334,7 @@ async fn compose_arguments_are_quoted_and_the_shell_tab_runs_docker_exec() {
     });
     let run = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("sshtest/run");
     let _fake = FakeDocker(run.clone());
-    let calls = run.join("fakedocker.log");
+    let calls = run.join("fakedocker-calls.log");
     let _ = std::fs::remove_file(&calls);
     let connection = Connection {
         host_id: 9,

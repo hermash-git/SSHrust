@@ -6,7 +6,7 @@
 // (comme hors du groupe docker), sauf sous le faux sudo (FAKE_SUDO=1).
 // `docker compose ls|up|down|restart|pull` jouent sur ~/sshtest/run/fakecompose.json et
 // `docker exec -it ID sh -c …` lance un vrai shell (FAKE_CONTAINER=ID) s'il a un terminal.
-// Chaque appel est noté (arguments tels que reçus, en JSON) dans ~/sshtest/run/fakedocker.log.
+// Chaque appel est noté (arguments tels que reçus, en JSON) dans ~/sshtest/run/fakedocker-calls.log.
 const fs = require("fs");
 const net = require("net");
 const path = require("path");
@@ -18,7 +18,7 @@ const args = process.argv.slice(2);
 const sock = read("fakedocker.target") || path.join(run, "docker.sock");
 const denied = read("fakedocker.mode") === "denied" && process.env.FAKE_SUDO !== "1";
 function fail(message, code = 1) { process.stderr.write(message + "\n"); process.exit(code); }
-try { fs.appendFileSync(path.join(run, "fakedocker.log"), JSON.stringify(args) + "\n"); } catch {}
+try { fs.appendFileSync(path.join(run, "fakedocker-calls.log"), JSON.stringify(args) + "\n"); } catch {}
 const deniedText = `permission denied while trying to connect to the Docker daemon socket at unix://${sock}: connect: permission denied`;
 const composeFile = path.join(run, "fakecompose.json");
 function projects() {
