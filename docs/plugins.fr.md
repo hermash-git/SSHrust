@@ -250,6 +250,14 @@ La liste porte un numéro (`serial`) : une liste plus ancienne que celle déjà 
 pour qu'une vieille liste ne puisse pas remettre une version retirée. Un plugin officiel tourne
 toujours dans le bac à sable, avec les seules permissions accordées.
 
+La même release contient `catalog.toml` (signé par la même clé, sa signature nomme le fichier) :
+le nom et la description, en français et en anglais, de chaque plugin listé. La page Plugins les
+affiche sous « Plugins officiels », où chacun s'installe en un clic (la carte de confirmation
+habituelle s'ouvre). Un catalogue absent ou invalide masque seulement les descriptions ; il ne
+rend jamais un plugin officiel. Pour y figurer, un nouveau plugin officiel demande un
+`[[plugin]]` dans `official.toml` et une entrée dans `catalog.toml` (`id`,
+`name = { fr, en }`, `description = { fr, en }`, 64 et 300 caractères au plus).
+
 ## Mises à jour
 
 SSHRUST vérifie la liste officielle et la dernière release de chaque plugin installé depuis GitHub

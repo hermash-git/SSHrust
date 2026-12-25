@@ -243,6 +243,14 @@ The list has a number (`serial`): an older list than the one already kept is ref
 list cannot bring back a withdrawn version. An official plugin still runs in the sandbox with only
 the permissions the user granted.
 
+The same release holds `catalog.toml` (signed by the same key, its signature names the file):
+the name and description, in French and English, of each listed plugin. The Plugins page shows
+them under "Official plugins", where each one installs in one click (the usual confirmation card
+opens). A missing or invalid catalog only hides the descriptions; it never makes a plugin
+official. To appear there, a new official plugin needs a `[[plugin]]` in `official.toml` and an
+entry in `catalog.toml` (`id`, `name = { fr, en }`, `description = { fr, en }`, at most 64 and
+300 characters).
+
 ## Updates
 
 SSHRUST checks the official list and the latest release of each plugin installed from GitHub at

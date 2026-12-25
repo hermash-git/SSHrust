@@ -6,6 +6,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+### Added
+
+- **Official plugins in one click**: the Plugins page lists the official plugins (Docker, Tailscale…) with their name and description, even when none is installed; "Install" opens the usual confirmation. Names and descriptions come from `catalog.toml`, signed by the "plugins" key in the same release as the official list.
+
+### Changed
+
+- A field unknown at the top of the official list is now ignored, so the list can grow without breaking this version.
+
 ### Fixed
 
 - When GitHub refuses a request because its limit is reached (60 requests per hour from one address without an account), plugins and updates say so and in how many minutes to try again, instead of "the server answered 403".

@@ -335,5 +335,13 @@ mod tests {
             fetched.list.plugins.len()
         );
         assert!(fetched.list.serial >= 1);
+        // Depuis la liste n° 3, chaque plugin listé a son nom et sa description signés.
+        if fetched.list.serial >= 3 {
+            let (catalog, _, _) = fetched.catalog.expect("signed catalog");
+            for official in &fetched.list.plugins {
+                let entry = catalog.entry(&official.id).expect("catalog entry");
+                println!("  {} : {}", entry.name.get("fr"), entry.description.get("fr"));
+            }
+        }
     }
 }

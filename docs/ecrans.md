@@ -106,6 +106,7 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 11. Page Plugins [v0.4]
 
 - Avertissement (un plugin est le programme de quelqu’un d’autre, isolé), dossier des plugins et « Actualiser ».
+- « Plugins officiels » [0.4.1] : une carte par plugin de la liste officielle signée, même sans rien d’installé : nom et description (catalogue signé, dans la langue de l’app), pastille verte, dépôt, puis « Installer » (ouvre la carte de confirmation ci-dessous), « Installé » ou « Mettre à jour ». Sans liste vérifiée : « cliquez sur Vérifier maintenant ».
 - « Installer depuis GitHub » : champ `auteur/dépôt` → carte de confirmation **avant toute écriture** : nom, version, origine, clé de signature, permissions avec un interrupteur chacune, encadré vert « officiel » ou rouge « non officiel, SSHRUST n’en est pas responsable ».
 - État de la dernière vérification (« Liste officielle n° N vérifiée », erreur) et « Vérifier maintenant ».
 - Une carte par plugin : statut, pastille, origine et clé, « Activé », un interrupteur par permission, Page / Fenêtre par section, « Retirer l’autorisation », « Mise à jour disponible : X » + « Mettre à jour », « Rechercher une mise à jour », « Revenir à la version … », « Désinstaller » (confirmé). Une version retirée affiche un encadré rouge et ne se lance pas.

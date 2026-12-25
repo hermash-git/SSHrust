@@ -106,6 +106,7 @@ Goal: the main screen, the one used most.
 ## 11. Plugins page [v0.4]
 
 - Warning (a plugin is someone else’s program, isolated), plugin folder and "Refresh".
+- "Official plugins" [0.4.1]: one card per plugin of the signed official list, even with nothing installed: name and description (signed catalog, in the app's language), green pill, repository, then "Install" (opens the confirmation card below), "Installed" or "Update". Without a verified list: "click Check now".
 - "Install from GitHub": `owner/repository` field → confirmation card **before anything is written**: name, version, origin, signing key, permissions with one switch each, green "official" box or red "unofficial, SSHRUST is not responsible" box.
 - State of the last check ("Official list #N verified", error) and "Check now".
 - One card per plugin: status, pill, origin and key, "Enabled", one switch per permission, Page / Window per section, "Remove the approval", "Update available: X" + "Update", "Check for an update", "Go back to version …", "Uninstall" (confirmed). A withdrawn version shows a red box and does not run.
