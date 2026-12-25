@@ -879,8 +879,14 @@ impl DockerPlugin {
     fn group_view(&self, group: &[&Container]) -> View {
         let project = &group[0].project;
         let closed = self.list.closed.contains(project);
-        let up = group.iter().filter(|c| c.is_up()).count();
-        let problems = group.iter().filter(|c| c.has_problem()).count();
+        // Compteurs du projet entier, même si une recherche n'en montre qu'une partie.
+        let all: Vec<&Container> = self
+            .containers
+            .iter()
+            .filter(|c| c.project == *project)
+            .collect();
+        let up = all.iter().filter(|c| c.is_up()).count();
+        let problems = all.iter().filter(|c| c.has_problem()).count();
         let mut start = vec![
             action(
                 format!("group-toggle:{project}"),
@@ -914,7 +920,7 @@ impl DockerPlugin {
                 TextStyle::Strong,
             ),
             text(
-                format!("{up}/{} {}", group.len(), self.tr("en marche", "running")),
+                format!("{up}/{} {}", all.len(), self.tr("en marche", "running")),
                 TextStyle::Caption,
             ),
         ];

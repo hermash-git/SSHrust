@@ -275,7 +275,10 @@ pub(crate) fn render<'a>(
                 t,
                 row![
                     ui::status_dot_color(t, fg),
-                    text(content.as_str()).size(t.text.sm).color(fg),
+                    text(content.as_str())
+                        .size(t.text.sm)
+                        .color(fg)
+                        .wrapping(text::Wrapping::None),
                 ]
                 .spacing(t.spacing.x(0.75))
                 .align_y(Alignment::Center),
@@ -611,8 +614,9 @@ fn grid<'a>(
                     .style(move |_, status| button::Style {
                         background: match (selected, status) {
                             (true, _) => Some(Background::Color(c.primary_tint)),
+                            // Survol léger : les boutons des cellules gardent leur fond visible.
                             (false, button::Status::Hovered | button::Status::Pressed) => {
-                                Some(Background::Color(c.surface_2))
+                                Some(Background::Color(c.surface_2.scale_alpha(0.45)))
                             }
                             _ => None,
                         },

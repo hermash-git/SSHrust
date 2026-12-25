@@ -643,6 +643,10 @@ impl DockerPlugin {
                 enabled: true,
             });
         }
+        // À côté de l'hôte : le message ne décale pas la page quand il apparaît.
+        if let Some(notice) = &self.notice {
+            top.push(text(notice.clone(), TextStyle::Success));
+        }
         page.push(row(top));
         let Some(_) = self.host else {
             page.push(muted(self.tr(
@@ -673,9 +677,6 @@ impl DockerPlugin {
         });
         if let Some(error) = &self.error {
             page.push(text(error.clone(), TextStyle::Error));
-        }
-        if let Some(notice) = &self.notice {
-            page.push(text(notice.clone(), TextStyle::Success));
         }
         match self.tab {
             Tab::Containers => page.extend(self.containers_view()),
