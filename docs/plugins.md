@@ -1,8 +1,8 @@
 **English** · [Français](plugins.fr.md)
 
-# Writing a plugin (API 0.2, unstable)
+# Writing a plugin (API 0.5, unstable)
 
-> The plugin API is **unstable** during the whole v0.4: it can change from one version to the
+> The plugin API is **unstable** during v0.4 and v0.5: it can change from one version to the
 > next. A plugin built for one API version is refused, with a message, by a SSHRUST that does
 > not speak it.
 
@@ -152,6 +152,41 @@ A complete example is the official Docker plugin in `plugins/docker/` (lists, ac
 - A plugin written for 0.1 to 0.3 keeps working; declare `api = "0.4"` to use these.
 
 Complete example: the official Tailscale plugin in `plugins/tailscale/`.
+
+## API 0.5: richer pages, timer
+
+New page elements. SSHRUST draws them with its own colours and icons; a plugin still gives no
+colour, font or image.
+
+- `grid` (`id`, `columns` with `title` and `width` = share of the width from 1 to 100, `rows`
+  with `id`, `cells`, `selected`, `checked`, and `check_all`): a table whose cells are elements.
+  A click outside a button gives `row`; a tick box gives `check` (`id`, `row`, `value`), with an
+  empty `row` for the box of the header. A cell is cut at its column.
+- `tabs` (`id`, `items` with `id`, `label`, `icon`, `count`, and `selected`): event `select`.
+- `search` (`id`, `value`, `placeholder`): events of `input`. Do not copy what is typed into
+  `value`: SSHRUST keeps the typed text as long as `value` does not change, and a late answer
+  could otherwise drop letters.
+- `action` (`id`, `icon`, `label`, `style`, `compact`, `enabled`): a button with an icon, event
+  `click`; `compact` = icon only, the label becomes the tooltip.
+- `status` (`text`, `tone`), `meter` (`value` 0 to 100, `tone`), `sparkline` (`values`, 120 at
+  most, `max`, `tone`), `icon` (`icon`, `tone`).
+- Layout: `wrap` (goes to the next line), `lines` (stacked without space), `bar` (`start`, `end`),
+  `notice` (`tone`, `children`).
+- Text styles `strong`, `caption`, `mono_caption`; button style `ghost`; tones `info`, `accent`.
+- Icons (closed list):
+  `play`, `stop`, `restart`, `pause`, `terminal`, `log`, `trash`, `search`, `check`, `close`,
+  `plus`, `refresh`, `upload`, `download`, `container`, `layers`, `disk`, `network`,
+  `folder`, `dashboard`, `activity`, `warning`, `copy`, `key`, `back`, `more`,
+  `chevron_down`, `chevron_right`.
+
+Request `timer` (`id`, `seconds` from 1 to 3600, no permission): one `timer` event (`id`), once,
+and only while a page of the plugin is shown and SSHRUST is unlocked; a timer that ends while the
+page is hidden waits for its return. The same `id` replaces the previous one, 8 at most. Ask for
+the next one after your answers have arrived, never before, and stop when a request fails: a
+request on a lost connection makes SSHRUST connect again.
+
+A plugin written for 0.1 to 0.4 keeps working; declare `api = "0.5"` to use these. Complete
+example: the container list of the Docker plugin (`plugins/docker/src/containers.rs`).
 
 ## Limits
 

@@ -1,8 +1,8 @@
 [English](plugins.md) · **Français**
 
-# Écrire un plugin (API 0.2, instable)
+# Écrire un plugin (API 0.5, instable)
 
-> L'API des plugins est **instable** pendant toute la v0.4 : elle peut changer d'une version à
+> L'API des plugins est **instable** pendant la v0.4 et la v0.5 : elle peut changer d'une version à
 > l'autre. Un plugin écrit pour une version de l'API est refusé, avec un message, par un SSHRUST
 > qui ne la parle pas.
 
@@ -156,6 +156,45 @@ ferme après 10 minutes sans demande.
   ces demandes.
 
 Exemple complet : le plugin Tailscale officiel dans `plugins/tailscale/`.
+
+## API 0.5 : pages plus riches, minuterie
+
+Nouveaux éléments de page. SSHRUST les dessine avec ses couleurs et ses icônes ; un plugin ne
+donne toujours ni couleur, ni police, ni image.
+
+- `grid` (`id`, `columns` avec `title` et `width` = part de la largeur de 1 à 100, `rows` avec
+  `id`, `cells`, `selected`, `checked`, et `check_all`) : un tableau dont les cellules sont des
+  éléments. Un clic hors d’un bouton donne `row` ; une case donne `check` (`id`, `row`,
+  `value`), avec `row` vide pour la case de l’en-tête. Une cellule est coupée à sa colonne.
+- `tabs` (`id`, `items` avec `id`, `label`, `icon`, `count`, et `selected`) : événement
+  `select`.
+- `search` (`id`, `value`, `placeholder`) : événements de `input`. Ne recopiez pas la frappe
+  dans `value` : SSHRUST garde le texte tapé tant que `value` ne change pas, et une réponse en
+  retard pourrait sinon faire perdre des lettres.
+- `action` (`id`, `icon`, `label`, `style`, `compact`, `enabled`) : un bouton avec une icône,
+  événement `click` ; `compact` = icône seule, le libellé devient la bulle d’aide.
+- `status` (`text`, `tone`), `meter` (`value` de 0 à 100, `tone`), `sparkline` (`values`, 120
+  au plus, `max`, `tone`), `icon` (`icon`, `tone`).
+- Mise en page : `wrap` (passe à la ligne), `lines` (empilé sans espace), `bar` (`start`,
+  `end`), `notice` (`tone`, `children`).
+- Styles de texte `strong`, `caption`, `mono_caption` ; style de bouton `ghost` ; tons `info`,
+  `accent`.
+- Icônes (liste fermée) :
+  `play`, `stop`, `restart`, `pause`, `terminal`, `log`, `trash`, `search`, `check`, `close`,
+  `plus`, `refresh`, `upload`, `download`, `container`, `layers`, `disk`, `network`,
+  `folder`, `dashboard`, `activity`, `warning`, `copy`, `key`, `back`, `more`,
+  `chevron_down`, `chevron_right`.
+
+Demande `timer` (`id`, `seconds` de 1 à 3600, sans permission) : un événement `timer` (`id`),
+une seule fois, et seulement quand une page du plugin est affichée et SSHRUST déverrouillé ; une
+minuterie échue pendant que la page est cachée attend son retour. Le même `id` remplace la
+précédente, 8 au plus. Demandez la suivante après l’arrivée des réponses, jamais avant, et
+arrêtez-vous quand une demande échoue : une demande sur une connexion perdue fait reconnecter
+SSHRUST.
+
+Un plugin écrit pour les API 0.1 à 0.4 continue de marcher ; déclarez `api = "0.5"` pour ces
+éléments. Exemple complet : la liste des conteneurs du plugin Docker
+(`plugins/docker/src/containers.rs`).
 
 ## Limites
 
