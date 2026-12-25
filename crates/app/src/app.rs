@@ -924,13 +924,13 @@ impl App {
     /// ou ouverture de l'onglet (ou de la connexion des tunnels).
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
         let step = if !host.protocol.is_ssh() {
-            Step::Open(direct_connection(host), SecretSlot::default())
+            Step::Open(Box::new(direct_connection(host)), SecretSlot::default())
         } else {
             self.chain_step(host, secret)
         };
         let (connection, secret) = match step {
             Step::Next(task) => return task,
-            Step::Open(connection, secret) => (connection, secret),
+            Step::Open(connection, secret) => (*connection, secret),
             Step::Blocked(message) => {
                 self.error(message);
                 return Task::none();
