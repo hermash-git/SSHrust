@@ -4,7 +4,9 @@
 
 use std::io::Read;
 
-use sshrust_plugin::official::{Listing, MAX_LIST, OFFICIAL_FILE, OfficialList};
+use sshrust_plugin::official::{
+    CATALOG_FILE, Catalog, Listing, MAX_LIST, OFFICIAL_FILE, OfficialList,
+};
 use sshrust_plugin::package::{self, Downloaded, Expect, PackageError, Repo, Verified};
 
 use crate::t;
@@ -201,6 +203,9 @@ pub struct FetchedList {
     pub list: OfficialList,
     pub text: String,
     pub signature: String,
+    /// Catalogue signé de la même release (noms, descriptions), avec son texte et sa signature.
+    /// Absent ou invalide : la page montre l’id et le dépôt seulement.
+    pub catalog: Option<(Catalog, String, String)>,
 }
 
 /// Dernière liste officielle (release de [`OFFICIAL_REPO`]), vérifiée avec `key`.
@@ -232,10 +237,28 @@ pub(crate) fn fetch_official_from(
     )?;
     let list = OfficialList::verify(&list_text, &signature, key)
         .map_err(|e| crate::errors::official(&e))?;
+    let catalog = (|| {
+        let text_asset = assets.iter().find(|a| a.name == CATALOG_FILE)?;
+        let sig_name = format!("{CATALOG_FILE}.minisig");
+        let sig_asset = assets.iter().find(|a| a.name == sig_name)?;
+        let catalog_text = text(
+            get(&text_asset.url, MAX_LIST, test_server).ok()?,
+            CATALOG_FILE,
+        )
+        .ok()?;
+        let catalog_sig = text(
+            get(&sig_asset.url, package::MAX_SIGNATURE, test_server).ok()?,
+            &sig_name,
+        )
+        .ok()?;
+        let catalog = Catalog::verify(&catalog_text, &catalog_sig, key).ok()?;
+        Some((catalog, catalog_text, catalog_sig))
+    })();
     Ok(FetchedList {
         list,
         text: list_text,
         signature,
+        catalog,
     })
 }
 
