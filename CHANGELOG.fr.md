@@ -6,6 +6,20 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.4.1] — 2026-12-25
+
+### Ajouté
+
+- **Plugins officiels en un clic** : la page Plugins liste les plugins officiels (Docker, Tailscale…) avec leur nom et leur description, même quand aucun n’est installé ; « Installer » ouvre la confirmation habituelle. Noms et descriptions viennent de `catalog.toml`, signé par la clé « plugins » dans la même release que la liste officielle.
+
+### Modifié
+
+- Un champ inconnu en tête de la liste officielle est désormais ignoré : la liste peut s’enrichir sans casser cette version.
+
+### Corrigé
+
+- Quand GitHub refuse une demande parce que sa limite est atteinte (60 demandes par heure depuis une adresse, sans compte), les plugins et les mises à jour le disent, avec le nombre de minutes avant de réessayer, au lieu de « le serveur a répondu 403 ».
+
 ## [0.4.0] — 2026-12-24
 
 ### Ajouté
@@ -29,6 +43,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 - La **barre de boutons** ne coupe plus jamais un bouton : dans un volet étroit, elle montre les boutons qui tiennent entiers, puis « ⋯ », qui ouvre la fenêtre des snippets sur les boutons de la barre (dans leur ordre, envoyés à la session de ce volet).
 - Pendant un gros flot de sortie, ce qui est déjà arrivé est remis à l’interface d’un coup (jusqu’à 64 Kio) au lieu de paquet par paquet : beaucoup moins de messages pour l’interface, les mêmes octets dans le même ordre, aucune attente ajoutée.
 - Un gros collage part en morceaux de 64 Kio : la session continue de lire la sortie et applique un redimensionnement ou une fermeture entre deux morceaux ; les touches tapées pendant ce temps passent après le collage, jamais au milieu.
+- La **page Hôtes** s’adapte aux fenêtres étroites : les boutons passent sous le titre, le nombre de colonnes de cartes suit la largeur, une adresse longue passe à la ligne dans sa carte et la barre d’état garde sa partie droite sur une ligne.
 
 ## [0.3.0] — 2026-12-18
 

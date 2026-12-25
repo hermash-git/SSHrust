@@ -618,6 +618,14 @@ vulnerable version brought back, a community plugin passing as official.
   repository is listed **and** its package is signed by the "plugins" key (then the manifest's
   own key is ignored): taking over a listed repository is not enough to ship an "official"
   package. The id of an official plugin is reserved for its repository.
+- **Catalog of official plugins** [0.4.1]: `catalog.toml`, in the same release, gives the name
+  and description shown for each listed plugin. It is signed by the "plugins" key with its own
+  file name in the trusted comment (a signature of `official.toml` does not pass for it), kept on
+  disk 0600 and checked again when read. It is display only: it never makes a plugin official
+  and installs nothing; "Install" goes through the usual confirmation and checks. Entries with
+  a bad id, an empty or too long text (64 / 300 characters) or a control character are dropped.
+  The list itself now ignores an unknown top-level field (entries stay strict), so it can grow
+  without breaking released versions; signature and `serial` checks are unchanged.
 - **Withdrawing a version**: the list can withdraw versions (`[[revoked]]`): they are no longer
   installed nor started. The list has a `serial`; an older list than the kept one is refused,
   so an old list cannot bring a withdrawn version back. The last valid list is kept on disk

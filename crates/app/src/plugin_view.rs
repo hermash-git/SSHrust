@@ -329,6 +329,7 @@ impl App {
         ]
         .spacing(t.spacing.x(2.0));
 
+        list = list.push(self.official_catalog_block());
         list = list.push(self.plugin_install_block());
         // Vérification : liste officielle et mises à jour (au démarrage, ou maintenant).
         let state = if plugins.checking {
@@ -621,6 +622,94 @@ impl App {
 
 impl App {
     /// Champ « auteur/dépôt », recherche en cours, résultat ou paquet à accepter.
+    /// Plugins officiels : une carte par plugin de la liste signée, installable en un clic.
+    fn official_catalog_block(&self) -> Element<'_, Message> {
+        let t = &self.theme;
+        let c = t.colors;
+        let plugins = &self.plugins;
+        let lang = crate::i18n::current().code();
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let busy = matches!(plugins.install, InstallState::Fetching(_));
+        let mut block = column![
+            text(t!("plugins-catalog-title"))
+                .size(t.text.base)
+                .font(ui::SEMIBOLD)
+                .color(c.text),
+        ]
+        .spacing(t.spacing.x(1.0));
+        let Some(list) = plugins
+            .official
+            .as_ref()
+            .filter(|_| plugins.official_key.is_some())
+        else {
+            return block
+                .push(ui::caption(t, t!("plugins-catalog-unavailable")))
+                .into();
+        };
+        if list.plugins.is_empty() {
+            return block
+                .push(ui::caption(t, t!("plugins-catalog-empty")))
+                .into();
+        }
+        for official in &list.plugins {
+            let entry = plugins
+                .catalog
+                .as_ref()
+                .and_then(|cat| cat.entry(&official.id));
+            let name = entry.map_or(official.id.clone(), |e| e.name.get(lang).to_owned());
+            let installed = plugins
+                .entries
+                .iter()
+                .position(|e| e.found.manifest.id == official.id);
+            let action: Element<'_, Message> = match installed {
+                Some(index) if plugins.updates.contains_key(&official.id) => ui::primary_button(
+                    t,
+                    t!("plugins-catalog-update"),
+                    (!busy).then(|| msg(PluginMsg::CheckUpdate(index))),
+                ),
+                Some(_) => text(t!("plugins-catalog-installed"))
+                    .size(t.text.sm)
+                    .font(ui::SEMIBOLD)
+                    .color(c.success)
+                    .into(),
+                None => ui::primary_button(
+                    t,
+                    t!("plugins-install-button"),
+                    (!busy).then(|| msg(PluginMsg::InstallOfficial(official.repo.clone()))),
+                ),
+            };
+            let mut info = column![
+                row![
+                    text(name).size(t.text.lg).font(ui::SEMIBOLD).color(c.text),
+                    origin_pill(t, true),
+                ]
+                .spacing(t.spacing.x(1.0))
+                .align_y(Alignment::Center),
+            ]
+            .spacing(t.spacing.x(0.5))
+            .width(Length::Fill);
+            if let Some(entry) = entry {
+                info = info.push(
+                    text(entry.description.get(lang).to_owned())
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                );
+            }
+            info = info.push(ui::caption(t, official.repo.clone()));
+            block = block.push(
+                container(
+                    row![info, action]
+                        .spacing(t.spacing.x(1.5))
+                        .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding(t.spacing.x(2.0))
+                .style(move |_| ui::card(t)),
+            );
+        }
+        block.into()
+    }
+
     fn plugin_install_block(&self) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;

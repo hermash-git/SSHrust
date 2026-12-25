@@ -13,7 +13,7 @@ use iced::futures::{SinkExt, Stream};
 use iced::{Subscription, Task};
 use sshrust_core::{Host, Protocol};
 use sshrust_plugin::api::{Badge, Event, HostInfo, Permission, Tailnet, UiEvent, View};
-use sshrust_plugin::official::{Listing, OfficialList};
+use sshrust_plugin::official::{Catalog, Listing, OfficialList};
 use sshrust_plugin::package::{self, Repo, Verified};
 use sshrust_plugin::runtime::FUEL_PER_EVENT;
 use sshrust_plugin::{
@@ -124,6 +124,8 @@ pub struct PluginsState {
     pub official_key: Option<String>,
     /// Dernière liste officielle retenue (vérifiée avec `official_key`).
     pub official: Option<OfficialList>,
+    /// Noms et descriptions des plugins officiels (catalogue signé), s’il a été lu.
+    pub catalog: Option<Catalog>,
     /// Mises à jour connues : identifiant → version publiée plus récente.
     pub updates: BTreeMap<String, String>,
     /// Vérification des plugins en cours (démarrage ou bouton).
@@ -151,6 +153,8 @@ pub enum PluginMsg {
     /// Permettre (ou non) Docker sur un hôte.
     DockerHost(usize, u64, bool),
     RepoInput(String),
+    /// « Installer » d’un plugin de la liste officielle : même carte de confirmation.
+    InstallOfficial(String),
     /// Installer depuis le dépôt du champ.
     Install,
     /// Rechercher une mise à jour d’un plugin installé depuis GitHub.
@@ -227,6 +231,7 @@ impl PluginsState {
             hosts: Arc::new(Mutex::new(Vec::new())),
             official_key: None,
             official: None,
+            catalog: None,
             updates: BTreeMap::new(),
             checking: false,
             check_error: None,
@@ -246,6 +251,10 @@ impl PluginsState {
             .official_key
             .as_deref()
             .and_then(|key| sshrust_plugin::official::load_cached(&self.dir, key));
+        self.catalog = self
+            .official_key
+            .as_deref()
+            .and_then(|key| sshrust_plugin::official::load_cached_catalog(&self.dir, key));
     }
 
     /// Retient une liste plus récente (ou la même) : gardée sur le disque, puis les plugins
@@ -258,6 +267,12 @@ impl PluginsState {
         sshrust_plugin::official::save_cached(&self.dir, &fetched.text, &fetched.signature)
             .map_err(|e| t!("plugins-save-failed", error = e.to_string()))?;
         self.official = Some(fetched.list.clone());
+        if let Some((catalog, text, signature)) = &fetched.catalog {
+            // Le catalogue n’est qu’une présentation : s’il ne s’enregistre pas, il sert quand
+            // même pour cette fois.
+            let _ = sshrust_plugin::official::save_cached_catalog(&self.dir, text, signature);
+            self.catalog = Some(catalog.clone());
+        }
         for index in 0..self.entries.len() {
             self.refresh(index);
         }
@@ -748,6 +763,15 @@ impl App {
                 self.plugins.restart(index);
             }
             PluginMsg::RepoInput(text) => self.plugins.repo_input = text,
+            PluginMsg::InstallOfficial(repo) => match Repo::parse(&repo) {
+                Ok(repo) => {
+                    self.plugins.repo_input = repo.to_string();
+                    return self.fetch_plugin(repo, None, None);
+                }
+                Err(e) => {
+                    self.plugins.install = InstallState::Failed(crate::errors::plugin_package(&e));
+                }
+            },
             PluginMsg::Install => match Repo::parse(&self.plugins.repo_input) {
                 Ok(repo) => return self.fetch_plugin(repo, None, None),
                 Err(e) => {
@@ -1651,6 +1675,89 @@ pub(crate) mod tests {
             )
             .into_bytes(),
         );
+    }
+
+    /// Ajoute le catalogue (signé sous le nom `signed_as`) à la release de la liste.
+    fn publish_catalog(
+        files: &Mutex<HashMap<String, Vec<u8>>>,
+        base: &str,
+        catalog: &str,
+        key: &sshrust_plugin::test_sign::TestKey,
+        signed_as: &str,
+    ) {
+        let mut files = files.lock().unwrap();
+        files.insert("dl/catalog.toml".into(), catalog.as_bytes().to_vec());
+        files.insert(
+            "dl/catalog.toml.minisig".into(),
+            key.sign(catalog.as_bytes(), signed_as).into_bytes(),
+        );
+        let latest = format!(
+            "repos/{}/releases/latest",
+            crate::plugin_install::OFFICIAL_REPO
+        );
+        let json = String::from_utf8(files[&latest].clone()).unwrap().replace(
+            "]}",
+            &format!(
+                ",{{\"name\":\"catalog.toml\",\"browser_download_url\":\"{base}dl/catalog.toml\"}},\
+                 {{\"name\":\"catalog.toml.minisig\",\"browser_download_url\":\"{base}dl/catalog.toml.minisig\"}}]}}"
+            ),
+        );
+        files.insert(latest, json.into_bytes());
+    }
+
+    #[test]
+    fn official_plugins_are_offered_with_their_catalog_and_install_in_one_click() {
+        use crate::plugin_install::check_all_from;
+        use sshrust_plugin::test_sign::TestKey;
+        let root = temp_dir();
+        let mut app = App::with(None, crate::settings::Settings::default(), None);
+        let plugins_dir = root.join("plugins");
+        app.plugins =
+            PluginsState::load(&plugins_dir, &root.join("data"), &root.join("plugins.toml"));
+        let plugins_key = TestKey::new(30);
+        app.plugins.official_key = Some(plugins_key.public());
+        let (base, files) = fake_github();
+        let msg = |m: PluginMsg| Message::Plugin(m);
+        let _ = app.view();
+
+        let list = "serial = 2\n\n[[plugin]]\nid = \"hello\"\nrepo = \"me/hello\"\n";
+        let catalog = "[[plugin]]\nid = \"hello\"\nname = { fr = \"Bonjour\", en = \"Hello\" }\ndescription = { fr = \"Un exemple\", en = \"An example\" }\n";
+        // Catalogue signé sous un autre nom : liste acceptée, catalogue écarté.
+        publish_list(&files, &base, list, &plugins_key);
+        publish_catalog(&files, &base, catalog, &plugins_key, "official.toml");
+        let checked = check_all_from(&base, true, Some(&plugins_key.public()), &[]);
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        assert_eq!(app.plugins.official.as_ref().map(|l| l.serial), Some(2));
+        assert!(app.plugins.catalog.is_none());
+        let _ = app.view();
+
+        // Bien signé : retenu, gardé sur le disque et relu au démarrage suivant.
+        publish_catalog(&files, &base, catalog, &plugins_key, "catalog.toml");
+        let checked = check_all_from(&base, true, Some(&plugins_key.public()), &[]);
+        let _ = app.update(msg(PluginMsg::Checked(Box::new(checked))));
+        let entry = app
+            .plugins
+            .catalog
+            .as_ref()
+            .and_then(|c| c.entry("hello"))
+            .cloned();
+        assert_eq!(
+            entry.map(|e| e.name.get("en").to_owned()).as_deref(),
+            Some("Hello")
+        );
+        let mut again =
+            PluginsState::load(&plugins_dir, &root.join("data"), &root.join("plugins.toml"));
+        again.official_key = Some(plugins_key.public());
+        again.load_official();
+        assert!(again.catalog.is_some_and(|c| c.entry("hello").is_some()));
+        let _ = app.view();
+
+        // Un clic : recherche dans le dépôt listé, puis la carte de confirmation habituelle.
+        let _ = app.update(msg(PluginMsg::InstallOfficial("me/hello".into())));
+        assert!(matches!(&app.plugins.install, InstallState::Fetching(repo) if repo == "me/hello"));
+        assert_eq!(app.plugins.repo_input, "me/hello");
+        let _ = app.view();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

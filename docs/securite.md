@@ -638,6 +638,15 @@ passer pour officiel.
   que si son dépôt est listé **et** si son paquet est signé par la clé « plugins » (la clé du
   manifeste est alors ignorée) : reprendre un dépôt listé ne suffit pas pour livrer un paquet
   « officiel ». L’id d’un plugin officiel est réservé à son dépôt.
+- **Catalogue des plugins officiels** [0.4.1] : `catalog.toml`, dans la même release, donne le nom
+  et la description affichés pour chaque plugin listé. Il est signé par la clé « plugins » avec
+  son propre nom de fichier dans le commentaire de confiance (une signature d’`official.toml` ne
+  passe pas pour lui), gardé sur le disque en 0600 et revérifié à la lecture. Il ne sert qu’à
+  l’affichage : il ne rend jamais un plugin officiel et n’installe rien ; « Installer » passe par
+  la confirmation et les contrôles habituels. Une entrée avec un id invalide, un texte vide ou
+  trop long (64 / 300 caractères) ou un caractère de contrôle est écartée. La liste ignore
+  désormais un champ inconnu au premier niveau (les entrées restent strictes), pour s’enrichir
+  sans casser les versions publiées ; signature et `serial` sont vérifiés comme avant.
 - **Retrait d’une version** : la liste peut retirer des versions (`[[revoked]]`) : elles ne
   s’installent plus et ne se lancent plus. La liste porte un `serial` ; une liste plus ancienne
   que celle gardée est refusée, pour qu’une vieille liste ne remette pas une version retirée. La

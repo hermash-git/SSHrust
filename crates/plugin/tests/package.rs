@@ -360,3 +360,58 @@ fn an_official_release_must_be_signed_by_the_plugins_key() {
             .official
     );
 }
+
+#[test]
+fn the_catalog_is_signed_apart_and_drops_bad_entries() {
+    use sshrust_plugin::official::{CATALOG_FILE, Catalog, OFFICIAL_FILE, OfficialList};
+    let plugins = TestKey::new(9);
+    let key = plugins.public();
+    let text = r#"
+[[plugin]]
+id = "docker"
+name = { fr = "Docker", en = "Docker" }
+description = { fr = "Conteneurs par SSH", en = "Containers over SSH" }
+future = "ignoré"
+
+[[plugin]]
+id = "tailscale"
+name = { fr = "Tailscale" }
+description = { fr = "Machines du tailnet", de = "ignoré" }
+
+[[plugin]]
+id = "piege"
+name = { fr = "Faux\u001b[31m" }
+description = { fr = "x" }
+"#;
+    let catalog =
+        Catalog::verify(text, &plugins.sign(text.as_bytes(), CATALOG_FILE), &key).unwrap();
+    let ids: Vec<_> = catalog.plugins.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["docker", "tailscale"]);
+    let docker = catalog.entry("docker").unwrap();
+    assert_eq!(docker.description.get("en"), "Containers over SSH");
+    assert_eq!(docker.description.get("fr"), "Conteneurs par SSH");
+    // Anglais absent : le français sert.
+    assert_eq!(
+        catalog.entry("tailscale").unwrap().name.get("en"),
+        "Tailscale"
+    );
+
+    // Signature d'un autre fichier, d'une autre clé, texte modifié : refusés.
+    assert!(Catalog::verify(text, &plugins.sign(text.as_bytes(), OFFICIAL_FILE), &key).is_err());
+    assert!(
+        Catalog::verify(
+            text,
+            &TestKey::new(10).sign(text.as_bytes(), CATALOG_FILE),
+            &key
+        )
+        .is_err()
+    );
+    let changed = text.replace("Docker", "Dockr");
+    assert!(Catalog::verify(&changed, &plugins.sign(text.as_bytes(), CATALOG_FILE), &key).is_err());
+
+    // Une liste avec un champ inconnu au premier niveau reste lue (versions futures).
+    let list = "serial = 3\nnote = \"futur\"\n[[plugin]]\nid = \"docker\"\nrepo = \"hermash-git/sshrust-docker\"\n";
+    let read =
+        OfficialList::verify(list, &plugins.sign(list.as_bytes(), OFFICIAL_FILE), &key).unwrap();
+    assert_eq!(read.serial, 3);
+}

@@ -4,11 +4,12 @@
 
 use std::io::Read;
 
-use sshrust_plugin::official::{Listing, MAX_LIST, OFFICIAL_FILE, OfficialList};
+use sshrust_plugin::official::{
+    CATALOG_FILE, Catalog, Listing, MAX_LIST, OFFICIAL_FILE, OfficialList,
+};
 use sshrust_plugin::package::{self, Downloaded, Expect, PackageError, Repo, Verified};
 
 use crate::t;
-use crate::update::{agent, http_error};
 
 /// API de GitHub ; `SSHRUST_GITHUB_API` la remplace pour les essais (serveur local, `http`
 /// permis seulement dans ce cas).
@@ -55,11 +56,10 @@ fn get(url: &str, limit: u64, test_server: bool) -> Result<Vec<u8>, String> {
     if !test_server && !url.starts_with("https://") {
         return Err(t!("plugins-install-insecure", url = url));
     }
-    let mut response = agent()
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(http_error)?;
+    let mut response = crate::update::api_get(url).map_err(|e| match e {
+        crate::update::ApiError::NotFound => t!("update-http-status", code = 404),
+        crate::update::ApiError::Other(e) => e,
+    })?;
     let mut bytes = Vec::new();
     response
         .body_mut()
@@ -203,6 +203,9 @@ pub struct FetchedList {
     pub list: OfficialList,
     pub text: String,
     pub signature: String,
+    /// Catalogue signé de la même release (noms, descriptions), avec son texte et sa signature.
+    /// Absent ou invalide : la page montre l’id et le dépôt seulement.
+    pub catalog: Option<(Catalog, String, String)>,
 }
 
 /// Dernière liste officielle (release de [`OFFICIAL_REPO`]), vérifiée avec `key`.
@@ -234,10 +237,28 @@ pub(crate) fn fetch_official_from(
     )?;
     let list = OfficialList::verify(&list_text, &signature, key)
         .map_err(|e| crate::errors::official(&e))?;
+    let catalog = (|| {
+        let text_asset = assets.iter().find(|a| a.name == CATALOG_FILE)?;
+        let sig_name = format!("{CATALOG_FILE}.minisig");
+        let sig_asset = assets.iter().find(|a| a.name == sig_name)?;
+        let catalog_text = text(
+            get(&text_asset.url, MAX_LIST, test_server).ok()?,
+            CATALOG_FILE,
+        )
+        .ok()?;
+        let catalog_sig = text(
+            get(&sig_asset.url, package::MAX_SIGNATURE, test_server).ok()?,
+            &sig_name,
+        )
+        .ok()?;
+        let catalog = Catalog::verify(&catalog_text, &catalog_sig, key).ok()?;
+        Some((catalog, catalog_text, catalog_sig))
+    })();
     Ok(FetchedList {
         list,
         text: list_text,
         signature,
+        catalog,
     })
 }
 
@@ -314,5 +335,17 @@ mod tests {
             fetched.list.plugins.len()
         );
         assert!(fetched.list.serial >= 1);
+        // Depuis la liste n° 3, chaque plugin listé a son nom et sa description signés.
+        if fetched.list.serial >= 3 {
+            let (catalog, _, _) = fetched.catalog.expect("signed catalog");
+            for official in &fetched.list.plugins {
+                let entry = catalog.entry(&official.id).expect("catalog entry");
+                println!(
+                    "  {} : {}",
+                    entry.name.get("fr"),
+                    entry.description.get("fr")
+                );
+            }
+        }
     }
 }

@@ -6,6 +6,20 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+## [0.4.1] — 2026-12-25
+
+### Added
+
+- **Official plugins in one click**: the Plugins page lists the official plugins (Docker, Tailscale…) with their name and description, even when none is installed; "Install" opens the usual confirmation. Names and descriptions come from `catalog.toml`, signed by the "plugins" key in the same release as the official list.
+
+### Changed
+
+- A field unknown at the top of the official list is now ignored, so the list can grow without breaking this version.
+
+### Fixed
+
+- When GitHub refuses a request because its limit is reached (60 requests per hour from one address without an account), plugins and updates say so and in how many minutes to try again, instead of "the server answered 403".
+
 ## [0.4.0] — 2026-12-24
 
 ### Added
@@ -29,6 +43,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - The **button bar** never cuts a button any more: in a narrow pane it shows the buttons that fit whole, then "⋯", which opens the snippets window on the bar's buttons (in their order, sent to that pane's session).
 - During a large output flood, what has already arrived is handed to the interface in one go (up to 64 KiB) instead of packet by packet: far fewer messages for the interface, the same bytes in the same order, no added delay.
 - A large paste is sent in 64 KiB pieces: the session keeps reading the output and applies a resize or a close between two pieces; keys typed meanwhile go after the paste, never in the middle.
+- The **Hosts page** fits narrow windows: the buttons move under the title, the number of card columns follows the width, a long address wraps inside its card and the status bar keeps its right part on one line.
 
 ## [0.3.0] — 2026-12-18
 

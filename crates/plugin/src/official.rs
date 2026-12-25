@@ -15,6 +15,12 @@ use crate::package::{PackageError, Repo, check_signature};
 
 /// Nom du fichier signé dans la release.
 pub const OFFICIAL_FILE: &str = "official.toml";
+/// Noms et descriptions des plugins officiels, signés à part (même release, même clé) : une
+/// liste qui les contiendrait serait refusée par SSHRUST 0.4.0, qui lit la liste strictement.
+pub const CATALOG_FILE: &str = "catalog.toml";
+/// Longueurs maximales dans le catalogue (en caractères).
+const MAX_NAME: usize = 64;
+const MAX_DESCRIPTION: usize = 300;
 /// Taille maximale de la liste et de sa signature.
 pub const MAX_LIST: u64 = 256 * 1024;
 
@@ -34,9 +40,9 @@ pub struct Revoked {
     pub version: String,
 }
 
-/// Liste signée et vérifiée.
+/// Liste signée et vérifiée. Un champ inconnu au premier niveau est ignoré (ajouté par une
+/// version plus récente) ; les entrées restent strictes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OfficialList {
     /// Numéro de la liste : le plus haut vu est retenu.
     pub serial: u64,
@@ -125,6 +131,67 @@ impl OfficialList {
     }
 }
 
+/// Texte du catalogue en français et en anglais (l'anglais reprend le français s'il manque).
+/// Souple : une autre langue ajoutée plus tard est ignorée.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct CatalogText {
+    pub fr: String,
+    #[serde(default)]
+    pub en: Option<String>,
+}
+
+impl CatalogText {
+    pub fn get(&self, lang: &str) -> &str {
+        match (lang, &self.en) {
+            ("en", Some(en)) => en,
+            _ => &self.fr,
+        }
+    }
+
+    fn is_valid(&self, max: usize) -> bool {
+        std::iter::once(&self.fr).chain(&self.en).all(|t| {
+            !t.trim().is_empty() && t.chars().count() <= max && !t.chars().any(char::is_control)
+        })
+    }
+}
+
+/// Présentation d'un plugin officiel dans la page Plugins.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CatalogEntry {
+    pub id: String,
+    pub name: CatalogText,
+    pub description: CatalogText,
+}
+
+/// Catalogue signé : une entrée mal formée est écartée, pas tout le catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Catalog {
+    #[serde(default, rename = "plugin")]
+    pub plugins: Vec<CatalogEntry>,
+}
+
+impl Catalog {
+    /// Vérifie la signature (clé « plugins », commentaire qui nomme `catalog.toml`) puis lit.
+    pub fn verify(text: &str, signature: &str, key: &str) -> Result<Self, OfficialError> {
+        let key = PublicKey::from_base64(key.trim())
+            .map_err(|_| OfficialError::Signature(PackageError::NoKey))?;
+        check_signature(&key, text.as_bytes(), signature, CATALOG_FILE)
+            .map_err(OfficialError::Signature)?;
+        let mut catalog: Catalog =
+            toml::from_str(text).map_err(|e| OfficialError::Syntax(e.message().to_owned()))?;
+        catalog.plugins.retain(|p| {
+            is_slug(&p.id, 3, 40)
+                && p.name.is_valid(MAX_NAME)
+                && p.description.is_valid(MAX_DESCRIPTION)
+        });
+        Ok(catalog)
+    }
+
+    pub fn entry(&self, id: &str) -> Option<&CatalogEntry> {
+        self.plugins.iter().find(|p| p.id == id)
+    }
+}
+
 fn same_repo(a: &Repo, b: &Repo) -> bool {
     a.to_string().eq_ignore_ascii_case(&b.to_string())
 }
@@ -136,6 +203,27 @@ fn cache_files(plugins_dir: &std::path::Path) -> (std::path::PathBuf, std::path:
         plugins_dir.join(OFFICIAL_FILE),
         plugins_dir.join(format!("{OFFICIAL_FILE}.minisig")),
     )
+}
+
+/// Catalogue gardé lors d’une vérification précédente, s’il est encore valide.
+pub fn load_cached_catalog(plugins_dir: &std::path::Path, key: &str) -> Option<Catalog> {
+    let text = std::fs::read_to_string(plugins_dir.join(CATALOG_FILE)).ok()?;
+    let signature =
+        std::fs::read_to_string(plugins_dir.join(format!("{CATALOG_FILE}.minisig"))).ok()?;
+    Catalog::verify(&text, &signature, key).ok()
+}
+
+/// Garde le catalogue vérifié (0600, écriture atomique).
+pub fn save_cached_catalog(
+    plugins_dir: &std::path::Path,
+    text: &str,
+    signature: &str,
+) -> std::io::Result<()> {
+    crate::files::write_private(
+        &plugins_dir.join(format!("{CATALOG_FILE}.minisig")),
+        signature.as_bytes(),
+    )?;
+    crate::files::write_private(&plugins_dir.join(CATALOG_FILE), text.as_bytes())
 }
 
 /// Liste gardée lors d'une vérification précédente, si elle est encore valide.
