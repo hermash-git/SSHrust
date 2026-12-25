@@ -27,11 +27,13 @@ pub enum Section {
     Logging,
     Security,
     Updates,
+    Plugins,
 }
 
 #[derive(Debug, Clone)]
 pub enum SettingsMsg {
     Section(Section),
+    LocalShell(String),
     Language(LanguageChoice),
     Theme(ThemeChoice),
     Cursor(CursorChoice),
@@ -77,7 +79,7 @@ pub struct SettingsPage {
 }
 
 /// Raccourcis affichés dans les réglages (ceux que l'application gère vraiment).
-fn shortcuts() -> [(String, String); 11] {
+fn shortcuts() -> [(String, String); 13] {
     let shift = t!("key-shift");
     [
         (t!("shortcut-new-tab"), format!("Ctrl {shift} T")),
@@ -91,6 +93,8 @@ fn shortcuts() -> [(String, String); 11] {
         (t!("shortcut-split-down"), format!("Ctrl {shift} E")),
         (t!("shortcut-close-pane"), format!("Ctrl {shift} X")),
         (t!("shortcut-broadcast"), format!("Ctrl {shift} I")),
+        (t!("shortcut-snippets"), format!("Ctrl {shift} S")),
+        (t!("palette-open-local"), format!("Ctrl {shift} N")),
     ]
 }
 
@@ -257,6 +261,11 @@ impl App {
                     self.toggle_button_bar();
                 }
             }
+            SettingsMsg::LocalShell(line) => {
+                // Pris au prochain onglet local ; vide = shell du système.
+                self.settings.local_shell = line;
+                self.save_settings();
+            }
             SettingsMsg::PasswordPrompts(on) => {
                 self.settings.password_prompts = on;
                 self.save_settings();
@@ -336,6 +345,7 @@ impl App {
             item(t!("settings-section-logging"), Section::Logging),
             item(t!("settings-section-security"), Section::Security),
             item(t!("settings-section-updates"), Section::Updates),
+            item(t!("settings-section-plugins"), Section::Plugins),
         ]
         .spacing(t.spacing.x(0.5))
         .width(216);
@@ -347,6 +357,7 @@ impl App {
             Section::Logging => self.logging_section(),
             Section::Security => self.security_section(page),
             Section::Updates => self.updates_section(),
+            Section::Plugins => self.plugins_settings_link(),
         };
         let header = column![
             text(t!("page-settings")).size(t.text.h1).color(c.text),
@@ -626,6 +637,18 @@ impl App {
                 ]
                 .spacing(t.spacing.x(1.5))
                 .align_y(Alignment::Center),
+            ]
+            .spacing(t.spacing.x(1.0)),
+            column![
+                self.label(t!("settings-local-shell")),
+                ui::text_field(
+                    t,
+                    &sshrust_core::local_shell::default_shell(),
+                    &self.settings.local_shell,
+                    false,
+                    |v| Message::Settings(SettingsMsg::LocalShell(v))
+                ),
+                ui::caption(t, t!("settings-local-shell-hint", shift = t!("key-shift"))),
             ]
             .spacing(t.spacing.x(1.0)),
         ]

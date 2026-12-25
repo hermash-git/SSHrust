@@ -1,6 +1,8 @@
 //! Shell interactif sur un canal SSH avec PTY.
 
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
 
 use russh::client::Msg;
 use russh::{Channel, ChannelMsg};
@@ -67,6 +69,26 @@ impl std::fmt::Display for CloseReason {
 /// appelé AVANT la libération des canaux : elle est connue quand le canal se termine.
 pub(crate) type EndSlot = Arc<Mutex<Option<CloseReason>>>;
 
+/// Taille maximale d'une sortie regroupée par [`Shell::next_batch`] (étape 26).
+pub const OUTPUT_BATCH: usize = 64 * 1024;
+
+/// Ajoute à `bytes` les sorties que `try_next` donne SANS attendre, jusqu'à `max` octets
+/// (un paquet peut faire passer au-delà : il n'est jamais coupé). Renvoie l'événement
+/// suivant s'il n'est pas une sortie, à rendre plus tard.
+fn gather(
+    bytes: &mut Vec<u8>,
+    max: usize,
+    mut try_next: impl FnMut() -> Option<ShellEvent>,
+) -> Option<ShellEvent> {
+    while bytes.len() < max {
+        match try_next()? {
+            ShellEvent::Output(more) => bytes.extend_from_slice(&more),
+            other => return Some(other),
+        }
+    }
+    None
+}
+
 /// Événement produit par le shell distant.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShellEvent {
@@ -90,6 +112,8 @@ pub struct Shell {
     exit_status: Option<u32>,
     closed: bool,
     end: EndSlot,
+    /// Événement lu par `next_batch` derrière une sortie, rendu à l'appel suivant.
+    pending: Option<ShellEvent>,
 }
 
 impl Shell {
@@ -99,6 +123,7 @@ impl Shell {
             exit_status: None,
             closed: false,
             end,
+            pending: None,
         }
     }
 
@@ -112,6 +137,28 @@ impl Shell {
     pub async fn resize(&self, cols: u32, rows: u32) -> Result<()> {
         self.channel.window_change(cols, rows, 0, 0).await?;
         Ok(())
+    }
+
+    /// Comme [`Self::next_event`], mais une sortie emporte aussi les sorties DÉJÀ arrivées,
+    /// jusqu'à `max` octets : un flot donne beaucoup moins d'événements, et rien n'est
+    /// attendu (aucune latence ajoutée). Annulable sans perte comme `next_event` : la seule
+    /// attente est la première.
+    pub async fn next_batch(&mut self, max: usize) -> Option<ShellEvent> {
+        if let Some(event) = self.pending.take() {
+            return Some(event);
+        }
+        let mut event = self.next_event().await;
+        if let Some(ShellEvent::Output(bytes)) = &mut event {
+            self.pending = gather(bytes, max, || {
+                // Une seule tentative, sans réveil : `Pending` = rien d'arrivé.
+                let mut cx = Context::from_waker(Waker::noop());
+                match pin!(self.next_event()).poll(&mut cx) {
+                    Poll::Ready(event) => event,
+                    Poll::Pending => None,
+                }
+            });
+        }
+        event
     }
 
     /// Attend le prochain événement. Renvoie `None` après [`ShellEvent::Closed`].
@@ -154,5 +201,49 @@ impl Shell {
                 Some(_) => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    fn out(bytes: &[u8]) -> ShellEvent {
+        ShellEvent::Output(bytes.to_vec())
+    }
+
+    #[test]
+    fn gather_merges_what_is_already_there_in_order() {
+        let mut ready: VecDeque<ShellEvent> = [out(b"b"), out(b"cd")].into();
+        let mut bytes = b"a".to_vec();
+        assert_eq!(gather(&mut bytes, 1024, || ready.pop_front()), None);
+        assert_eq!(bytes, b"abcd");
+    }
+
+    #[test]
+    fn gather_stops_at_the_limit_without_cutting_a_packet() {
+        let mut ready: VecDeque<ShellEvent> = [out(b"bcd"), out(b"e")].into();
+        let mut bytes = b"a".to_vec();
+        assert_eq!(gather(&mut bytes, 3, || ready.pop_front()), None);
+        assert_eq!(bytes, b"abcd");
+        assert_eq!(
+            ready.len(),
+            1,
+            "le paquet suivant reste pour le prochain appel"
+        );
+    }
+
+    #[test]
+    fn gather_hands_back_the_end_of_the_session() {
+        let closed = ShellEvent::Closed {
+            exit_status: Some(0),
+            reason: CloseReason::Exited,
+        };
+        let mut ready: VecDeque<ShellEvent> = [out(b"b"), closed.clone(), out(b"x")].into();
+        let mut bytes = b"a".to_vec();
+        assert_eq!(gather(&mut bytes, 1024, || ready.pop_front()), Some(closed));
+        assert_eq!(bytes, b"ab");
     }
 }

@@ -76,6 +76,7 @@ shortcut-split-right = Diviser à droite
 shortcut-split-down = Diviser en bas
 shortcut-close-pane = Fermer le volet
 shortcut-broadcast = Saisie dans tous les volets
+shortcut-snippets = Fenêtre des snippets
 settings-lock-never = Jamais
 settings-auto-lock = Verrouillage automatique
 settings-auto-lock-hint = Après cette durée sans clavier, clic ni molette, le trousseau se verrouille.
@@ -243,6 +244,11 @@ palette-run-in = Exécuter dans { $title }
 palette-open = Ouvrir
 palette-search = Rechercher un hôte, une action, un snippet…
 palette-help = ↑ ↓ naviguer      ↵ ouvrir      Tab changer de filtre      { key-escape } fermer
+palette-snippets-to = vers { $title }
+palette-snippets-no-session = aucune session connectée : Entrée ouvre le snippet dans sa page
+palette-snippets-help = ↑ ↓ choisir      ↵ envoyer      { key-escape } fermer
+palette-snippets-manage = Gérer les snippets
+palette-snippets-search = Rechercher un snippet…
 common-save = Enregistrer
 
 ## Formulaire d'hôte
@@ -675,6 +681,7 @@ form-highlighting-hint = Règles propres à cet hôte, prioritaires sur les règ
 form-section-buttons = Boutons
 form-buttons-hint = Snippets affichés en boutons sous le terminal de cet hôte ; un clic envoie la commande dans la session affichée. Enregistrés avec l’hôte.
 buttons-edit = Modifier
+buttons-more = Autres boutons de la barre
 buttons-none = Aucun bouton : la barre n’est pas affichée pour cet hôte.
 buttons-no-snippets = Aucun snippet enregistré : crée-les d’abord dans la page Snippets.
 buttons-full = { $max } boutons au plus.
@@ -852,6 +859,202 @@ palette-filter-passwords = Mots de passe
 palette-type-password = Taper le mot de passe « { $name } »
 secret-session-password-title = Mot de passe « { $name } »
 secret-session-password = Mot de passe à taper dans la session
+secret-docker-sudo-title = Utiliser sudo pour Docker ?
+secret-docker-sudo = Mot de passe sudo
+secret-docker-sudo-info = Docker refuse cet utilisateur. SSHRUST peut lancer Docker avec sudo : le mot de passe est donné à sudo sur le serveur, jamais au plugin, et gardé pour cette connexion seulement. Accès root. Annuler = Docker sans sudo.
+secret-docker-sudo-retry = Mot de passe refusé par sudo.
+secret-docker-sudo-saved = Utiliser « { $name } »
 keychain-kind-session-password = mot de passe « { $name } »
 settings-password-prompts = Proposer les mots de passe enregistrés
 settings-password-prompts-hint = Quand une invite de mot de passe apparaît, une barre propose de taper celui de l’hôte. Rien n’est jamais envoyé sans un clic.
+
+## Plugins (étape 27a)
+nav-plugins = Plugins
+settings-section-plugins = Plugins
+status-plugin = Plugin « { $name } » · non officiel · ne voit aucun secret
+palette-plugin-section = { $name }
+palette-plugin-detail = Plugin { $plugin }
+plugin-permission-hosts-read = Lire la liste des hôtes (noms, adresses, utilisateurs ; jamais de secret)
+plugin-permission-storage = Garder ses propres données (1 Mio au plus)
+plugin-permission-docker = Utiliser Docker sur les hôtes choisis (par la connexion SSH)
+plugin-permission-tailscale-read = Lire l’état Tailscale de cet ordinateur (noms, adresses et tags des machines ; jamais de clé)
+plugin-permission-hosts-propose = Proposer des hôtes à ajouter (SSHRUST vous demande à chaque fois ; ne supprime ni ne modifie aucun hôte)
+plugins-docker-root = Accès Docker = accès root : ce plugin pourra tout faire sur les hôtes cochés (lancer des conteneurs, lire leurs fichiers).
+plugins-docker-hosts = Hôtes où Docker est permis :
+plugins-docker-no-host = Aucun hôte SSH enregistré.
+err-plugin-docker-host = Docker n’est pas permis sur cet hôte (à cocher dans la carte du plugin)
+docker-link-lost = connexion SSH perdue
+docker-link-failed = Docker sur { $name } : { $error }
+docker-shell-title = Ouvrir un shell dans « { $container } » sur { $host } ?
+docker-shell-body = Le plugin « { $plugin } » demande à ouvrir un terminal dans ce conteneur. Ce que vous y tapez s’exécute dans le conteneur ; le plugin ne voit pas ce terminal.
+docker-shell-sudo = Cet hôte joint Docker par sudo : sudo vous demandera votre mot de passe dans le terminal.
+docker-shell-open = Ouvrir le shell
+docker-shell-busy = Une connexion vers { $name } est déjà en cours : réessayez dans un instant.
+proposed-hosts-title = { $plugin } propose { $count ->
+    [0] { $count } hôte
+    [one] un hôte
+   *[other] { $count } hôtes
+}
+proposed-hosts-body = Ils seront ajoutés au dossier « { $folder } ». Rien d’autre ne change, et la clé de chaque hôte est confirmée à la première connexion.
+proposed-hosts-more = …et { $count } de plus
+proposed-hosts-existing = { $count ->
+    [0] Aucune machine déjà présente.
+    [one] Une machine est déjà dans vos hôtes (même adresse) : laissée telle quelle.
+   *[other] { $count } machines sont déjà dans vos hôtes (même adresse) : laissées telles quelles.
+}
+proposed-hosts-add = { $count ->
+    [0] Ajouter
+    [one] Ajouter l’hôte
+   *[other] Ajouter { $count } hôtes
+}
+plugin-gone = Plugin introuvable
+plugin-gone-detail = La liste des plugins a changé. Ouvrez Réglages › Plugins.
+plugin-unofficial = Plugin non officiel
+plugin-header-detail = { $section } · par { $author } · SSHRUST n’en est pas responsable
+plugin-author-unknown = auteur inconnu
+plugin-settings-link = Réglages du plugin
+plugin-stopped = Plugin arrêté : { $reason }
+plugin-restart = Redémarrer le plugin
+plugin-loading = Démarrage du plugin…
+plugin-refused = Demande « { $request } » refusée : { $reason }
+plugins-warning = Un plugin est un programme écrit par quelqu’un d’autre. Il tourne isolé : il ne voit aucun secret, n’a accès ni aux fichiers ni au réseau, et ne fait que ce que vous lui permettez ci-dessous.
+plugins-folder = Dossier des plugins (un sous-dossier par plugin : plugin.toml et plugin.wasm)
+plugins-rescan = Actualiser
+plugins-none = Aucun plugin installé.
+plugins-status-new = À autoriser
+plugins-status-changed = Modifié : à autoriser à nouveau
+plugins-status-more = Demande de nouvelles permissions
+plugins-status-disabled = Désactivé
+plugins-status-stopped = Arrêté
+plugins-status-on = Actif
+plugins-author = Auteur : { $author }
+plugins-no-permission = Ce plugin ne demande aucune permission.
+plugins-ask-warning = Plugin NON OFFICIEL : SSHRUST n’a pas vérifié ce programme et n’en est pas responsable. Ne l’autorisez que si vous faites confiance à son auteur.
+plugins-ask-permissions = Permissions demandées (vous pouvez en refuser) :
+plugins-approve = Autoriser et activer
+plugins-cancel = Annuler
+plugins-changed-detail = Le fichier du plugin a changé depuis votre accord : il ne tourne plus tant que vous ne l’autorisez pas à nouveau.
+plugins-more-detail = Cette version demande en plus : { $permissions }.
+plugins-review = Examiner et autoriser…
+plugins-enabled = Activé
+plugins-forget = Retirer l’autorisation
+plugins-rejected = Dossier « { $folder } » ignoré : { $reason }
+plugins-approvals-unreadable = Fichier des autorisations illisible, aucun plugin ne tourne : { $error }
+plugins-save-failed = Autorisation non enregistrée : { $error }
+err-plugin-folder = le dossier « { $folder } » contient le plugin « { $id } » : ils doivent porter le même nom
+err-plugin-missing = { $file } manquant
+err-plugin-too-large = module trop gros ({ $size } Mo, 32 au plus)
+err-plugin-changed = le module a changé depuis l’autorisation
+err-plugin-io = lecture impossible : { $error }
+err-manifest-syntax = plugin.toml illisible : { $error }
+err-manifest-id = identifiant « { $id } » invalide (3 à 40 caractères : a-z, 0-9, -)
+err-manifest-version = version « { $version } » invalide (attendu : x.y.z)
+err-plugin-api = écrit pour l’API de plugins { $found }, cette version de SSHRUST comprend la { $supported }
+err-manifest-name = nom « { $name } » invalide (1 à 32 caractères)
+err-manifest-reserved = « { $name } » est un nom réservé à SSHRUST
+err-manifest-sections = trop de sections ({ $count }, 2 au plus)
+err-manifest-section-id = identifiant de section « { $id } » invalide ou en double
+err-manifest-duplicate = permission « { $permission } » demandée deux fois
+err-plugin-invalid = module WebAssembly invalide : { $error }
+err-plugin-imports = le module demande { $imports } : un plugin ne peut rien importer
+err-plugin-export = export manquant ou incorrect : { $export }
+err-plugin-start = démarrage impossible : { $error }
+err-plugin-too-long = il a calculé trop longtemps sans répondre
+err-plugin-memory = il a voulu trop de mémoire (64 Mio au plus)
+err-plugin-crashed = il a planté ({ $error })
+err-plugin-bad-response = réponse invalide ({ $error })
+err-plugin-stopped = il est déjà arrêté
+err-plugin-loop = il a enchaîné les demandes sans fin
+err-plugin-not-granted = permission non accordée ({ $permission })
+err-plugin-storage-key = clé de stockage invalide
+err-plugin-storage-full = stockage plein (1 Mio au plus)
+err-plugin-storage-io = stockage non enregistré : { $error }
+err-manifest-public-key = clé publique invalide (une clé publique minisign est attendue)
+err-package-repo = « { $repo } » n’est pas un dépôt GitHub (attendu : auteur/nom)
+err-package-json = description de la release illisible : { $error }
+err-package-tag = l’étiquette « { $tag } » de la release n’est pas une version (attendu : v1.2.3)
+err-package-none = la release ne contient aucun plugin pour la version { $version }
+err-package-several = la release contient plusieurs plugins pour la version { $version }
+err-package-missing = { $file } manque dans la release
+err-package-too-large = { $file } est trop gros ({ $size } octets)
+err-package-not-text = { $file } n’est pas du texte UTF-8
+err-package-no-key = le manifeste n’a pas de public_key : un plugin installé depuis GitHub doit être signé
+err-package-key-changed = le plugin est maintenant signé par la clé { $found }, pas par la clé { $pinned } retenue à l’installation. Pour accepter la nouvelle clé, désinstallez le plugin puis réinstallez-le.
+err-package-bad-signature = signature invalide pour { $file }
+err-package-other-file = la signature de { $file } nomme un autre fichier
+err-package-id = le manifeste est celui du plugin « { $manifest } », la release celui de « { $release } »
+err-package-version = le manifeste est pour la version { $manifest }, la release pour la { $release }
+err-package-not-newer = la version { $found } n’est pas plus récente que la { $installed } installée
+plugins-install-title = Installer depuis GitHub
+plugins-install-placeholder = auteur/dépôt
+plugins-install-button = Installer
+plugins-install-fetching = Recherche dans github.com/{ $repo }…
+plugins-install-failed = Installation impossible : { $error }
+plugins-install-none = aucune release publiée dans github.com/{ $repo }
+plugins-install-insecure = adresse de téléchargement refusée (https obligatoire) : { $url }
+plugins-install-from = Depuis github.com/{ $repo } · version { $version } · signatures vérifiées
+plugins-install-key = Clé de l’auteur : { $key }. Elle est retenue : les mises à jour devront être signées par elle.
+plugins-update-key = Mise à jour de la version { $version }, signée par la clé retenue { $key }
+plugins-install-confirm = Installer et autoriser
+plugins-update-confirm = Mettre à jour vers { $version }
+plugins-install-conflict = un plugin « { $id } » est déjà là (copié à la main ou installé depuis un autre dépôt) : désinstallez-le d’abord
+plugins-install-done = Plugin « { $name } » { $version } installé
+plugins-source-github = Installé depuis github.com/{ $repo } · clé { $key }
+plugins-source-manual = Installé à la main (dossier des plugins)
+plugins-check-update = Rechercher une mise à jour
+plugins-up-to-date = « { $name } » est à jour ({ $version })
+plugins-rollback = Revenir à la version { $version }
+plugins-uninstall = Désinstaller
+plugins-uninstall-confirm = Désinstaller « { $name } » ? Ses fichiers et ses données seront effacés.
+plugins-uninstall-yes = Désinstaller
+plugins-action-failed = Opération impossible : { $error }
+plugins-rolled-back = Plugin « { $name } » revenu à la version { $version }
+plugins-uninstalled = Plugin « { $name } » désinstallé
+
+# Page Plugins (27b-1b)
+page-plugins = Plugins
+plugins-subtitle = Installez, autorisez et mettez à jour les plugins. Chacun tourne isolé et ne fait que ce que vous lui permettez.
+status-plugins = Plugins : installation, autorisations et mises à jour
+plugins-moved = La gestion des plugins a sa propre page, dans la barre de gauche.
+plugins-open-page = Ouvrir la page Plugins
+plugins-section-display = Section « { $section } » : ouvrir en
+plugins-display-page = Page
+plugins-display-popup = Fenêtre
+plugin-popup-close = Fermer
+palette-install-plugin = Installer un plugin depuis GitHub
+
+# Plugins officiels et mises à jour (27b-2)
+plugin-official = Plugin officiel
+plugin-header-detail-official = { $section } · par { $author } · plugin officiel vérifié par SSHRUST
+status-plugin-official = Plugin « { $name } » · officiel · ne voit aucun secret
+plugins-install-official-key = Signé par la clé « plugins » de SSHRUST.
+plugins-official-note = Plugin OFFICIEL : son dépôt est dans la liste signée de SSHRUST et ce paquet est signé par la clé « plugins ». Il tourne isolé, comme les autres, et ne fait que ce que vous lui permettez.
+plugins-checking = Vérification de la liste officielle et des mises à jour…
+plugins-check-failed = Vérification impossible : { $error }
+plugins-official-unavailable = Liste officielle pas encore disponible : tous les plugins sont communautaires.
+plugins-official-list = Liste officielle n° { $serial } vérifiée.
+plugins-official-none = Liste officielle pas encore téléchargée.
+plugins-check-now = Vérifier maintenant
+plugins-revoked = La version { $version } de ce plugin a été retirée : elle ne se lance plus. Mettez-le à jour ou désinstallez-le.
+plugins-update-available = Mise à jour disponible : { $version }
+plugins-update-now = Mettre à jour
+nav-plugin-updates = { $count } ↑
+err-package-reserved = L’identifiant « { $id } » est réservé au plugin officiel publié par { $official }.
+err-package-revoked = La version { $version } de « { $id } » a été retirée de la distribution.
+err-official-signature = Liste officielle refusée : { $error }
+err-official-syntax = Liste officielle illisible : { $error }
+err-official-entry = Liste officielle refusée, entrée invalide : { $entry }
+err-official-older = Liste officielle n° { $found } refusée : plus ancienne que la liste n° { $known } déjà retenue.
+
+## Étape 30 · Terminal local
+local-label = Local
+local-pill = Local · cette machine
+local-open = + Terminal local
+palette-open-local = Ouvrir un terminal local
+settings-local-shell = Shell local
+settings-local-shell-hint = Programme puis arguments, pour les prochains onglets locaux (Ctrl { $shift } N). Vide = shell du système.
+err-local-shell = impossible de lancer le shell local « { $program } » : { $error }
+app-session-ended-title = Session terminée
+local-ended = Le shell local s’est arrêté.
+local-ended-code = Le shell local s’est arrêté (code { $code }).
+local-restart = Relancer

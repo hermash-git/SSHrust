@@ -88,7 +88,7 @@ impl fmt::Debug for Auth {
 /// Session SSH authentifiée.
 pub struct Session {
     /// Partagé avec les tâches des tunnels.
-    handle: Arc<client::Handle<Client>>,
+    pub(crate) handle: Arc<client::Handle<Client>>,
     slots: Slots,
     /// `hôte:port` du serveur (messages d'erreur des rebonds).
     address: String,
@@ -244,6 +244,19 @@ impl Session {
             .await?;
         expect_success(&mut channel, ChannelRequest::Pty).await?;
         channel.request_shell(true).await?;
+        expect_success(&mut channel, ChannelRequest::Shell).await?;
+        Ok(Shell::new(channel, self.slots.end.clone()))
+    }
+
+    /// Comme [`Session::open_shell`], mais lance `command` dans le PTY au lieu du shell de
+    /// connexion (onglet « Shell dans le conteneur »).
+    pub async fn open_exec(&self, cols: u32, rows: u32, command: &str) -> Result<Shell> {
+        let mut channel = self.handle.channel_open_session().await?;
+        channel
+            .request_pty(true, "xterm-256color", cols, rows, 0, 0, &[])
+            .await?;
+        expect_success(&mut channel, ChannelRequest::Pty).await?;
+        channel.exec(true, command).await?;
         expect_success(&mut channel, ChannelRequest::Shell).await?;
         Ok(Shell::new(channel, self.slots.end.clone()))
     }

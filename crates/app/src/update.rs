@@ -195,7 +195,7 @@ pub fn parse_release(
     }))
 }
 
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_global(Some(Duration::from_secs(30 * 60)))
@@ -204,7 +204,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn http_error(error: ureq::Error) -> String {
+pub(crate) fn http_error(error: ureq::Error) -> String {
     match error {
         ureq::Error::StatusCode(code) => t!("update-http-status", code = code),
         ureq::Error::BodyExceedsLimit(_) => t!("update-too-large"),

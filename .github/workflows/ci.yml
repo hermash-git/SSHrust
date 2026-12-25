@@ -32,3 +32,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Les tests Docker sont marqués #[ignore] : ils ne tournent qu'en local.
       - run: cargo test --workspace
+      # Plugin d'exemple et modèle de plugin compilés en WebAssembly puis lancés dans le bac à sable (Linux suffit :
+      # le moteur est le même partout).
+      - name: Plugin d'exemple (WebAssembly)
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo test -p sshrust-plugin --test example -- --ignored

@@ -2,6 +2,9 @@
 //! partout (Ctrl+K efface la fin de ligne dans bash et emacs). Hôtes, actions (onglets,
 //! pages, créations) et snippets, avec recherche approximative ; tout se fait au clavier :
 //! ↑ ↓ pour choisir, Entrée pour ouvrir, Tab pour changer de filtre, Échap pour fermer.
+//!
+//! Fenêtre des snippets (étape 26, Ctrl+Maj+S ou « ⋯ » de la barre de boutons) : la même
+//! palette réduite aux snippets, sans filtres, avec un lien vers la page Snippets.
 
 use iced::widget::{
     Space, column, container, mouse_area, opaque, row, scrollable, stack, text, text_input,
@@ -67,6 +70,8 @@ pub enum PaletteMsg {
     Pick(usize),
     /// Entrée dans le champ : ouvre le résultat choisi.
     Submit,
+    /// Fenêtre des snippets : « Gérer les snippets » (page Snippets).
+    Manage,
 }
 
 /// Ce que fait un résultat.
@@ -88,6 +93,10 @@ pub enum Action {
     SplitPane(iced::widget::pane_grid::Axis),
     ClosePane,
     ToggleBroadcast,
+    /// Page Plugins, champ « auteur/dépôt » prêt à la saisie.
+    InstallPlugin,
+    /// Terminal local (étape 30).
+    OpenLocal,
 }
 
 /// Un résultat affiché.
@@ -102,12 +111,21 @@ pub struct Item {
     pub action: Action,
 }
 
+/// Palette complète ou fenêtre des snippets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Full,
+    /// Snippets seulement ; `Some` = ceux d'une barre de boutons, dans son ordre.
+    Snippets(Option<Vec<u64>>),
+}
+
 pub struct PaletteState {
     pub query: String,
     pub filter: Filter,
     pub selected: usize,
     /// Session de terminal affichée à l'ouverture (cible d'un snippet).
     pub origin: Option<TabId>,
+    pub mode: Mode,
 }
 
 impl App {
@@ -126,13 +144,40 @@ impl App {
             filter,
             selected: 0,
             origin,
+            mode: Mode::Full,
+        });
+        iced::widget::operation::focus(PALETTE_INPUT)
+    }
+
+    /// Fenêtre des snippets : envoi vers `origin` (une session de terminal), restreinte à
+    /// `only` (les boutons d'une barre) si donné.
+    pub(crate) fn open_snippets(
+        &mut self,
+        origin: Option<TabId>,
+        only: Option<Vec<u64>>,
+    ) -> Task<Message> {
+        let origin = origin.filter(|id| matches!(self.kind_of(*id), Some(TabKind::Terminal)));
+        self.palette = Some(PaletteState {
+            query: String::new(),
+            filter: Filter::Snippets,
+            selected: 0,
+            origin,
+            mode: Mode::Snippets(only),
         });
         iced::widget::operation::focus(PALETTE_INPUT)
     }
 
     /// Tous les résultats possibles, dans l'ordre naturel (avant recherche).
-    fn palette_items(&self) -> Vec<Item> {
+    pub(crate) fn palette_items(&self) -> Vec<Item> {
         let mut items = Vec::new();
+        if let Some(PaletteState {
+            mode: Mode::Snippets(only),
+            ..
+        }) = &self.palette
+        {
+            self.snippet_items(only.as_deref(), &mut items);
+            return items;
+        }
         let hosts = self.store.as_ref().map(|s| s.hosts()).unwrap_or(&[]);
         for host in hosts {
             let mut detail = format!("{}@{}", host.user, host.address);
@@ -193,6 +238,12 @@ impl App {
         }
         items.push(action(t!("palette-new-host"), "", "", Action::NewHost));
         items.push(action(
+            t!("palette-open-local"),
+            "",
+            &format!("Ctrl {} N", t!("key-shift")),
+            Action::OpenLocal,
+        ));
+        items.push(action(
             t!("palette-new-snippet"),
             "",
             "",
@@ -251,6 +302,7 @@ impl App {
             (Page::Tunnels, t!("page-tunnels")),
             (Page::Snippets, t!("page-snippets")),
             (Page::Keychain, t!("page-keychain")),
+            (Page::Plugins, t!("page-plugins")),
             (Page::Settings, t!("page-settings")),
         ] {
             items.push(action(
@@ -258,6 +310,26 @@ impl App {
                 "",
                 "",
                 Action::Page(page),
+            ));
+        }
+        items.push(action(
+            t!("palette-install-plugin"),
+            "",
+            "",
+            Action::InstallPlugin,
+        ));
+        // Sections des plugins, présentées comme telles (nom du plugin dans le détail).
+        for (section, title) in self.plugins.sections() {
+            let plugin = self
+                .plugins
+                .page(section)
+                .map(|(entry, _)| entry.found.manifest.name.clone())
+                .unwrap_or_default();
+            items.push(action(
+                t!("palette-plugin-section", name = title.as_str()),
+                &t!("palette-plugin-detail", plugin = plugin.as_str()),
+                "",
+                Action::Page(Page::Plugin(section)),
             ));
         }
         // SFTP : hôtes SSH seulement.
@@ -270,12 +342,42 @@ impl App {
             ));
         }
 
-        let target = self
-            .palette
+        self.snippet_items(None, &mut items);
+        // Mots de passe : seulement ceux de l'hôte de la session affichée (et connectée).
+        if let Some(tab) = self.palette_target() {
+            for password in self.tab_passwords(tab.id) {
+                items.push(Item {
+                    group: Filter::Passwords,
+                    title: t!("palette-type-password", name = password.name.as_str()),
+                    detail: tab.title.clone(),
+                    hint: format!("{}  ↵", t!("palette-run-in", title = tab.title.as_str())),
+                    status: None,
+                    action: Action::Password(tab.id, password.id),
+                });
+            }
+        }
+        items
+    }
+
+    /// Session connectée visée par les snippets et les mots de passe.
+    fn palette_target(&self) -> Option<&crate::tab::Tab> {
+        self.palette
             .as_ref()
             .and_then(|p| p.origin)
-            .and_then(|id| self.tabs.iter().find(|t| t.id == id && t.is_connected()));
-        let snippets = self.store.as_ref().map(|s| s.snippets()).unwrap_or(&[]);
+            .and_then(|id| self.tabs.iter().find(|t| t.id == id && t.is_connected()))
+    }
+
+    /// Snippets, tous ou seulement `only` (dans cet ordre).
+    fn snippet_items(&self, only: Option<&[u64]>, items: &mut Vec<Item>) {
+        let target = self.palette_target();
+        let all = self.store.as_ref().map(|s| s.snippets()).unwrap_or(&[]);
+        let snippets: Vec<&sshrust_core::Snippet> = match only {
+            Some(ids) => ids
+                .iter()
+                .filter_map(|id| all.iter().find(|s| s.id == *id))
+                .collect(),
+            None => all.iter().collect(),
+        };
         for snippet in snippets {
             items.push(Item {
                 group: Filter::Snippets,
@@ -294,20 +396,6 @@ impl App {
                 action: Action::Snippet(snippet.id),
             });
         }
-        // Mots de passe : seulement ceux de l'hôte de la session affichée (et connectée).
-        if let Some(tab) = target {
-            for password in self.tab_passwords(tab.id) {
-                items.push(Item {
-                    group: Filter::Passwords,
-                    title: t!("palette-type-password", name = password.name.as_str()),
-                    detail: tab.title.clone(),
-                    hint: format!("{}  ↵", t!("palette-run-in", title = tab.title.as_str())),
-                    status: None,
-                    action: Action::Password(tab.id, password.id),
-                });
-            }
-        }
-        items
     }
 
     /// Résultats affichés : filtrés, triés par pertinence dans chaque groupe.
@@ -369,6 +457,7 @@ impl App {
                     return self.run_palette(item.action);
                 }
             }
+            PaletteMsg::Manage => return self.run_palette(Action::Page(Page::Snippets)),
         }
         Task::none()
     }
@@ -391,6 +480,8 @@ impl App {
             Key::Named(Named::ArrowUp) if count > 0 => {
                 state.selected = (state.selected + count - 1) % count;
             }
+            // Fenêtre des snippets : pas d'autre filtre.
+            Key::Named(Named::Tab) if state.mode != Mode::Full => return Task::none(),
             Key::Named(Named::Tab) => {
                 state.filter = state.filter.cycle(!shift);
                 state.selected = 0;
@@ -414,6 +505,10 @@ impl App {
             Action::Sftp(id) => self.update(Message::OpenSftp(id)),
             Action::Tab(id) => self.update(Message::Select(id)),
             Action::Page(page) => self.update(Message::ShowPage(page)),
+            Action::InstallPlugin => Task::batch([
+                self.update(Message::ShowPage(Page::Plugins)),
+                iced::widget::operation::focus(crate::plugin_view::PLUGIN_REPO_INPUT),
+            ]),
             Action::NewHost => self.update(Message::NewHost),
             Action::Import => self.update(Message::ImportSshConfig),
             Action::Lock => self.lock(),
@@ -431,6 +526,7 @@ impl App {
             }
             Action::ClosePane => self.update(Message::ClosePane),
             Action::ToggleBroadcast => self.update(Message::ToggleBroadcast),
+            Action::OpenLocal => self.open_local(),
             Action::NewSnippet => {
                 let _ = self.update(Message::ShowPage(Page::Snippets));
                 self.update(Message::Snippets(crate::snippets::SnippetMsg::New))
@@ -482,7 +578,13 @@ impl App {
         let f = Message::Palette;
         let results = self.palette_results();
 
-        let input = text_input(&t!("palette-search"), &state.query)
+        let snippets_only = state.mode != Mode::Full;
+        let placeholder = if snippets_only {
+            t!("palette-snippets-search")
+        } else {
+            t!("palette-search")
+        };
+        let input = text_input(&placeholder, &state.query)
             .id(PALETTE_INPUT)
             .on_input(|q| Message::Palette(PaletteMsg::Query(q)))
             .on_submit(f(PaletteMsg::Submit))
@@ -507,7 +609,24 @@ impl App {
             .padding([t.spacing.x(2.5), t.spacing.x(4.0)]);
 
         let mut filters = row![].spacing(t.spacing.x(1.0));
-        for filter in Filter::ORDER {
+        if snippets_only {
+            let to = match self.palette_target() {
+                Some(tab) => t!("palette-snippets-to", title = tab.title.as_str()),
+                None => t!("palette-snippets-no-session"),
+            };
+            filters = filters.push(
+                row![
+                    text(t!("page-snippets"))
+                        .size(t.text.md)
+                        .font(ui::SEMIBOLD)
+                        .color(c.text),
+                    text(to).size(t.text.md).color(c.text_muted),
+                ]
+                .spacing(t.spacing.x(1.5))
+                .padding([t.spacing.x(0.75), t.spacing.x(1.0)]),
+            );
+        }
+        for filter in Filter::ORDER.into_iter().filter(|_| !snippets_only) {
             let on = state.filter == filter;
             filters = filters.push(
                 mouse_area(
@@ -536,7 +655,8 @@ impl App {
         let mut list = column![].spacing(t.spacing.x(0.25));
         let mut group = None;
         for (i, item) in results.iter().enumerate() {
-            if group != Some(item.group) {
+            // Fenêtre des snippets : un seul groupe, déjà nommé dans le titre.
+            if group != Some(item.group) && !snippets_only {
                 group = Some(item.group);
                 list = list.push(
                     container(
@@ -570,9 +690,26 @@ impl App {
                 .width(Length::Fill)
                 .style(move |_| ui::surface(c.border, None))
         };
-        let help = text(t!("palette-help"))
-            .size(t.text.sm)
-            .color(c.text_subtle);
+        let help: Element<'_, Message> = if snippets_only {
+            row![
+                text(t!("palette-snippets-help"))
+                    .size(t.text.sm)
+                    .color(c.text_subtle)
+                    .width(Length::Fill),
+                ui::link_button(
+                    t,
+                    t!("palette-snippets-manage"),
+                    Some(f(PaletteMsg::Manage))
+                ),
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            text(t!("palette-help"))
+                .size(t.text.sm)
+                .color(c.text_subtle)
+                .into()
+        };
         let card = container(
             column![
                 top,
@@ -845,5 +982,98 @@ mod tests {
         let _ = app.update(Message::Palette(PaletteMsg::Submit));
         assert_eq!(app.current_page(), Page::Snippets);
         assert_eq!(app.snippets.draft.as_ref().map(|d| d.id), Some(1));
+    }
+    #[test]
+    fn ctrl_shift_s_opens_the_snippets_window_without_typing_in_the_shell() {
+        let mut app = app();
+        let mut session = with_session(&mut app);
+        press(
+            &mut app,
+            Key::Character("s".into()),
+            Modifiers::CTRL | Modifiers::SHIFT,
+        );
+        let state = app.palette.as_ref().expect("fenêtre ouverte");
+        assert_eq!(state.mode, Mode::Snippets(None));
+        assert_eq!(titles(&app), ["Espace disque"], "snippets seulement");
+        press(&mut app, Key::Named(Named::Tab), Modifiers::empty());
+        assert_eq!(app.palette.as_ref().unwrap().filter, Filter::Snippets);
+        press(&mut app, Key::Named(Named::Escape), Modifiers::empty());
+        assert!(app.palette.is_none());
+        // (L'ouverture de la session envoie sa taille : seuls les envois comptent.)
+        assert!(
+            std::iter::from_fn(|| session.try_recv().ok())
+                .all(|c| !matches!(c, Command::Write(_) | Command::WriteSecret(_))),
+            "rien n'est parti vers le shell"
+        );
+    }
+
+    #[test]
+    fn more_lists_the_bar_in_its_order_and_sends_to_that_session() {
+        let mut app = app();
+        let mut session = with_session(&mut app);
+        let store = app.store.as_mut().unwrap();
+        for (name, command) in [("Journaux", "journalctl -f"), ("Charge", "uptime")] {
+            store.upsert_snippet(Snippet {
+                id: 0,
+                name: name.into(),
+                command: command.into(),
+                run: true,
+            });
+        }
+        let mut host = store.hosts()[0].clone();
+        assert_eq!(host.id, 1, "hôte de la session de test");
+        host.buttons = vec![3, 1];
+        store.upsert(host);
+        let _ = app.update(Message::ButtonsMore(7));
+        assert_eq!(
+            titles(&app),
+            ["Charge", "Espace disque"],
+            "ordre de la barre"
+        );
+        query(&mut app, "journ");
+        assert!(
+            titles(&app).is_empty(),
+            "un snippet hors de la barre n'est pas proposé"
+        );
+        query(&mut app, "");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        let mut sent = Vec::new();
+        while let Ok(command) = session.try_recv() {
+            if let Command::Write(bytes) = command {
+                sent.push(bytes);
+            }
+        }
+        assert_eq!(sent, [b"uptime\r".to_vec()]);
+    }
+
+    #[test]
+    fn manage_opens_the_snippets_page() {
+        let mut app = app();
+        let _ = app.open_snippets(None, None);
+        let _ = app.update(Message::Palette(PaletteMsg::Manage));
+        assert!(app.palette.is_none());
+        assert_eq!(app.current_page(), Page::Snippets);
+    }
+
+    #[test]
+    fn the_plugins_page_opens_from_the_palette_and_hides_the_host_list_keys() {
+        let mut app = app();
+        ctrl_k(&mut app, true);
+        query(&mut app, "installer un plugin");
+        assert_eq!(titles(&app)[0], "Installer un plugin depuis GitHub");
+        let _ = app.update(Message::Palette(PaletteMsg::Submit));
+        assert_eq!(app.current_page(), Page::Plugins);
+        let _ = app.view();
+
+        // Un hôte sélectionné dans la liste cachée : Suppr ne propose pas de le supprimer,
+        // Entrée ne le connecte pas.
+        app.selected = app.store.as_ref().unwrap().hosts().first().map(|h| h.id);
+        press(&mut app, Key::Named(Named::Delete), Modifiers::empty());
+        press(&mut app, Key::Named(Named::Enter), Modifiers::empty());
+        assert!(app.modal.is_none());
+        assert!(app.tabs.is_empty());
+        let _ = app.update(Message::ShowPage(Page::Hosts));
+        press(&mut app, Key::Named(Named::Delete), Modifiers::empty());
+        assert!(app.modal.is_some());
     }
 }

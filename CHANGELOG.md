@@ -6,6 +6,30 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-24
+
+### Added
+
+- **Plugins** (API 0.1 to 0.4, unstable): WebAssembly plugins copied into the plugin folder add up to two sections under "PLUGINS" in the sidebar. Sandbox without any import (no files, network or secrets), 64 MiB of memory, about one second of computing per event, its own thread; runs only once allowed in Settings › Plugins, with one switch per permission (`hosts.read` without any secret, `storage`), and again after any change to its file. Each plugin page has a SSHRUST header it cannot hide; SSHRUST page names are reserved. Guide in `docs/plugins.md`, example plugin in `examples/plugin-hello`, Rust library `crates/plugin-sdk`.
+- **Plugins from GitHub**: install with `owner/repository` from the plugin’s latest release; every file signed with minisign (the signature names the file), downloaded in memory, nothing written before the confirmation card; the author key is kept at the first installation and another key is refused; update check at startup (at most once a day) and on demand, "Update" asks again for new permissions, "Go back to version …", "Uninstall".
+- **Official plugins**: signed list from `hermash-git/sshrust-plugins` (serial never going back, withdrawn versions) and a "plugins" key distinct from the app key; green "Official plugin" pill, official ids reserved.
+- **Plugins page** always in the sidebar (number of plugins or available updates), also in the command palette; a plugin section opens as a page or as a window over the current page (`display` in the manifest, the user’s choice wins).
+- **Plugin template** `templates/plugin`: minimal plugin and a GitHub workflow that tests, builds, names, signs and publishes it.
+- **Docker for plugins** (API 0.2; 0.1 still accepted): a `docker` permission given host by host in the plugin card (“Docker access = root access”). SSHRUST opens its own SSH connection per host (host key, secret and jump hosts as for a tab, only while the plugin is shown) and reaches the Docker socket through `direct-streamlocal`; the plugin only sends checked API requests (bounded replies, grouped and capped log streams, cancel). Nothing to install on the server.
+- **Docker plugin** (official, `plugins/docker`): containers (running or all, start, stop, restart, statistics, delete in two clicks, live log), images, volumes and networks (delete in two clicks), host chosen among the ticked ones and remembered. Nothing to install on the server.
+- **Docker without the socket**: when the server refuses the forwarded socket, the same API goes through `docker system dial-stdio` over SSH; when the daemon refuses the user, `sudo -n`, then a SSHRUST window "Use sudo for Docker?" (password given to sudo, never to the plugin, kept for the connection only; a saved password of the host in one click).
+- **Docker compose and shell in a container** (API 0.3; 0.1 and 0.2 still accepted): `docker_compose` with a closed list of actions (`ls`, `up -d`, `down`, `restart`, `pull`; project and files checked, every argument quoted by SSHRUST, sudo when the host needs it) and `docker_shell`: after a SSHRUST confirmation, a normal terminal tab runs `docker exec -it` (bash, else sh) in the container; the plugin does not see it. The Docker plugin gets a Compose tab and a "Shell" button.
+- **Tailscale for plugins** (API 0.4; 0.1 to 0.3 still accepted): `tailscale.read` (SSHRUST runs `tailscale status --json` on this computer and gives filtered fields, never a key), `hosts.propose` (a SSHRUST window every time; hosts only added, in the plugin's folder, host key confirmed at the first connection) and a badge next to a plugin's sections in the sidebar.
+- **Tailscale plugin** (official, `plugins/tailscale`, read only): the machines of your tailnet with status, OS, addresses and tags, filter, offline machines on demand, "Add to SSHRUST", "N online" badge.
+- **Local terminal** (Ctrl+Shift+N, "+ Local terminal" in the tab bar, or the palette): a shell of this computer in a tab (pseudo-terminal: openpty, ConPTY on Windows), with search, links, selection, panes, shared typing, snippets and the log if every session is logged; no network, no secret. Shell in Settings › Terminal › "Local shell" (empty = `$SHELL` as a login shell, PowerShell on Windows); `exit` shows "Session ended" with "Restart"; closing the tab stops the shell.
+- **Snippets window** (Ctrl+Shift+S): the command palette reduced to snippets, over the terminal; type to search, Enter sends the snippet to the displayed session only (with Enter at the end only if the snippet is set to run), Esc closes, "Manage snippets" opens the Snippets page.
+
+### Changed
+
+- The **button bar** never cuts a button any more: in a narrow pane it shows the buttons that fit whole, then "⋯", which opens the snippets window on the bar's buttons (in their order, sent to that pane's session).
+- During a large output flood, what has already arrived is handed to the interface in one go (up to 64 KiB) instead of packet by packet: far fewer messages for the interface, the same bytes in the same order, no added delay.
+- A large paste is sent in 64 KiB pieces: the session keeps reading the output and applies a resize or a close between two pieces; keys typed meanwhile go after the paste, never in the middle.
+
 ## [0.3.0] — 2026-12-18
 
 ### Added

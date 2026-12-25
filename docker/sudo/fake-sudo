@@ -1,30 +1,46 @@
 #!/bin/bash
-# Faux `sudo` du serveur de test du conteneur Pi (étape 25), qui n'a ni root ni vrai sudo.
-# Outil de TEST seulement, mot de passe jetable `sshrust-test` : il imite l'invite et le
+# Faux `sudo` du serveur de test du conteneur Pi (étapes 25 et 28c), qui n'a ni root ni vrai
+# sudo. Outil de TEST seulement, mot de passe jetable `sshrust-test` : il imite l'invite et le
 # comportement visibles de sudo (invite `[sudo] password for <user>: ` sans écho, 3 essais,
 # « Sorry, try again. », mot de passe retenu jusqu'à `sudo -k`) puis lance la commande
-# SANS aucun privilège. L'image Docker de référence a un vrai sudo (`SUDO_ACCESS=true`).
+# SANS aucun privilège, avec FAKE_SUDO=1 (lu par le faux `docker`). Options comprises :
+# -k (seul : oublie le mot de passe ; avec une commande : le redemande sans le retenir),
+# -n (jamais d'invite : « a password is required »), -S (lit sur l'entrée standard, ce que ce
+# faux fait toujours), -p <invite>. L'image Docker de référence a un vrai sudo.
 stamp="${TMPDIR:-/tmp}/fake-sudo-$(id -u)"
-if [ "$1" = -k ]; then
-  rm -f "$stamp"
-  shift
-  [ $# -eq 0 ] && exit 0
+prompt="[sudo] password for $(id -un): "
+forget= never=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -k) forget=1; shift ;;
+    -n) never=1; shift ;;
+    -S) shift ;;
+    -p) prompt="$2"; shift 2 ;;
+    --) shift; break ;;
+    -*) echo "sudo: unknown option $1" >&2; exit 1 ;;
+    *) break ;;
+  esac
+done
+if [ $# -eq 0 ]; then
+  [ -n "$forget" ] && { rm -f "$stamp"; exit 0; }
+  echo 'usage: sudo -k | sudo [-n] [-S] [-p prompt] command' >&2
+  exit 1
 fi
-[ $# -eq 0 ] && { echo 'usage: sudo -k | sudo command' >&2; exit 1; }
-if [ ! -e "$stamp" ]; then
+if [ -n "$forget" ] || [ ! -e "$stamp" ]; then
+  [ -n "$never" ] && { echo 'sudo: a password is required' >&2; exit 1; }
   ok=
   for _ in 1 2 3; do
     stty -echo 2>/dev/null
-    printf '[sudo] password for %s: ' "$(id -un)" >&2
+    printf '%s' "$prompt" >&2
     IFS= read -r pass
     stty echo 2>/dev/null
-    printf '\n' >&2
+    [ -n "$prompt" ] && printf '\n' >&2
     if [ "$pass" = sshrust-test ]; then ok=1; break; fi
     sleep 1
     echo 'Sorry, try again.' >&2
   done
   unset pass
   [ -n "$ok" ] || { echo 'sudo: 3 incorrect password attempts' >&2; exit 1; }
-  : > "$stamp"
+  [ -n "$forget" ] || : > "$stamp"
 fi
-exec "$@"
+FAKE_SUDO=1 exec "$@"

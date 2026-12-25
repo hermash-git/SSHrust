@@ -3,6 +3,7 @@
 //! La tâche envoie d'abord `Ready(sender)` pour que l'interface puisse lui donner des ordres,
 //! puis alterne entre ces ordres et les événements du shell.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use sshrust_core::{
     Auth, CloseReason, ConnectOptions, HostAuth, LostReason, Protocol, Session, ShellEvent, Target,
-    Zeroizing, serial::SerialSettings,
+    Zeroizing, local_shell::LocalSpec, serial::SerialSettings,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -37,6 +38,12 @@ pub struct Connection {
     pub protocol: Protocol,
     /// Réglages de la ligne (port série seulement).
     pub serial: Option<SerialSettings>,
+    /// Commande lancée dans le PTY à la place du shell de connexion (SSH seulement) :
+    /// onglet « Shell dans le conteneur » du plugin Docker. Une reconnexion la relance.
+    pub exec: Option<String>,
+    /// Terminal local (étape 30) : shell de CETTE machine dans un pseudo-terminal, sans
+    /// réseau ni secret (`host_id` = 0, `target` vide).
+    pub local: Option<Box<LocalSpec>>,
 }
 
 /// Un rebond (`ProxyJump`) : sa clé est vérifiée et il s'authentifie comme un hôte direct.
@@ -112,6 +119,9 @@ impl fmt::Debug for SecretSlot {
 impl Connection {
     /// `utilisateur@hôte:port`
     pub fn label(&self) -> String {
+        if let Some(spec) = &self.local {
+            return format!("{} · {}", crate::t!("local-label"), spec.shell_name());
+        }
         let t = &self.target;
         match self.protocol {
             Protocol::Ssh => format!("{}@{}:{}", t.user, t.host, t.port),
@@ -125,8 +135,35 @@ impl Connection {
         self.protocol == Protocol::Telnet
     }
 
+    /// Session SSH (pas Telnet, série ni terminal local) : SFTP, tunnels, rebonds,
+    /// reconnexion automatique.
     pub fn is_ssh(&self) -> bool {
-        self.protocol == Protocol::Ssh
+        self.protocol == Protocol::Ssh && self.local.is_none()
+    }
+
+    /// Terminal local (étape 30).
+    pub fn is_local(&self) -> bool {
+        self.local.is_some()
+    }
+
+    /// Onglet de terminal local : shell de cette machine.
+    pub fn local(spec: LocalSpec) -> Self {
+        Self {
+            host_id: 0,
+            target: Target {
+                host: String::new(),
+                port: 0,
+                user: String::new(),
+                host_key: sshrust_core::HostKeyPolicy::Fingerprint(String::new()),
+            },
+            auth: HostAuth::Password,
+            jumps: Vec::new(),
+            log: None,
+            protocol: Protocol::Ssh,
+            serial: None,
+            exec: None,
+            local: Some(Box::new(spec)),
+        }
     }
 
     /// Réglages de la ligne d'une session série (9600 8N1 par défaut).
@@ -145,6 +182,55 @@ pub enum Command {
     Resize(u32, u32),
     /// Ferme proprement la connexion (onglet fermé).
     Close,
+}
+
+/// Taille d'un morceau d'envoi (étape 26).
+pub const WRITE_CHUNK: usize = 64 * 1024;
+
+/// Découpe un envoi en morceaux d'au plus `chunk` octets (+1), jamais entre `\r` et `\n` :
+/// Telnet code un `\r` seul autrement que `\r\n`.
+pub fn split_write(bytes: Vec<u8>, chunk: usize) -> Vec<Vec<u8>> {
+    if bytes.len() <= chunk {
+        return vec![bytes];
+    }
+    let mut parts = Vec::with_capacity(bytes.len() / chunk + 1);
+    let mut start = 0;
+    while start < bytes.len() {
+        let mut end = (start + chunk).min(bytes.len());
+        if end < bytes.len() && bytes[end - 1] == b'\r' && bytes[end] == b'\n' {
+            end += 1;
+        }
+        parts.push(bytes[start..end].to_vec());
+        start = end;
+    }
+    parts
+}
+
+/// Envois en attente, dans l'ordre (étape 26) : un gros collage part par morceaux, entre
+/// lesquels la session lit la sortie et traite redimensionnement et fermeture. Les frappes
+/// suivantes passent derrière le collage, jamais au milieu.
+#[derive(Default)]
+struct Outbox(VecDeque<Command>);
+
+impl Outbox {
+    fn push(&mut self, command: Command) {
+        match command {
+            Command::Write(bytes) => self.0.extend(
+                split_write(bytes, WRITE_CHUNK)
+                    .into_iter()
+                    .map(Command::Write),
+            ),
+            other => self.0.push_back(other),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Command> {
+        self.0.pop_front()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 /// Événements de la tâche de session vers l'interface.
@@ -260,6 +346,9 @@ async fn run(
     secret: &SecretSlot,
     output: &mut Sender<(TabId, SessionEvent)>,
 ) -> sshrust_core::Result<()> {
+    if let Some(spec) = &connection.local {
+        return run_local(id, connection, spec, output).await;
+    }
     match connection.protocol {
         Protocol::Telnet => return run_telnet(id, connection, output).await,
         Protocol::Serial => return run_serial(id, connection, output).await,
@@ -267,7 +356,10 @@ async fn run(
     }
     let session = open(connection, secret).await?;
     // Le PTY s'ouvre en 80×24 ; l'interface envoie la vraie taille dès `Ready`.
-    let mut shell = session.open_shell(80, 24).await?;
+    let mut shell = match &connection.exec {
+        Some(command) => session.open_exec(80, 24, command).await?,
+        None => session.open_shell(80, 24).await?,
+    };
 
     let (commands, mut orders) = unbounded_channel();
     let algorithms = session.algorithms();
@@ -276,9 +368,18 @@ async fn run(
         .await;
     let log = start_log(id, connection, output).await;
 
+    let mut outbox = Outbox::default();
     loop {
         tokio::select! {
-            event = shell.next_event() => match event {
+            // Un morceau d'envoi par tour : la sortie et les ordres passent entre deux.
+            _ = std::future::ready(()), if !outbox.is_empty() => match outbox.pop() {
+                Some(Command::Write(bytes)) => shell.write(&bytes).await?,
+                Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await?,
+                _ => {}
+            },
+            // Étape 26 : une sortie emporte ce qui est déjà arrivé (moins de messages vers
+            // l'interface pendant un flot, sans attente ajoutée).
+            event = shell.next_batch(sshrust_core::OUTPUT_BATCH) => match event {
                 Some(ShellEvent::Output(bytes)) => {
                     if let Some(log) = &log {
                         log.write(&bytes);
@@ -294,8 +395,7 @@ async fn run(
                 None => break,
             },
             order = orders.recv() => match order {
-                Some(Command::Write(bytes)) => shell.write(&bytes).await?,
-                Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await?,
+                Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => outbox.push(write),
                 Some(Command::Resize(cols, rows)) => shell.resize(cols, rows).await?,
                 Some(Command::Close) | None => {
                     // Fermeture demandée : déconnexion SSH propre, PUIS accusé de réception
@@ -359,9 +459,21 @@ async fn run_telnet(
     let log = start_log(id, connection, output).await;
 
     let lost = |e: std::io::Error| CloseReason::ConnectionLost(LostReason::Network(e.to_string()));
-    let mut buffer = vec![0u8; 16 * 1024];
+    // Une lecture prend tout ce qui attend dans le tampon du système (regroupement, étape 26).
+    let mut buffer = vec![0u8; sshrust_core::OUTPUT_BATCH];
+    let mut outbox = Outbox::default();
     let reason = loop {
         tokio::select! {
+            _ = std::future::ready(()), if !outbox.is_empty() => {
+                let bytes = Zeroizing::new(match outbox.pop() {
+                    Some(Command::Write(bytes)) => codec.send(&bytes),
+                    Some(Command::WriteSecret(bytes)) => codec.send(&bytes),
+                    _ => Vec::new(),
+                });
+                if !bytes.is_empty() && let Err(e) = writer.write_all(&bytes).await {
+                    break lost(e);
+                }
+            }
             read = reader.read(&mut buffer) => match read {
                 // Fin normale : le serveur ferme après `exit` (ou un échec de connexion).
                 Ok(0) => break CloseReason::Exited,
@@ -383,8 +495,10 @@ async fn run_telnet(
             },
             order = orders.recv() => {
                 let bytes = Zeroizing::new(match order {
-                    Some(Command::Write(bytes)) => codec.send(&bytes),
-                    Some(Command::WriteSecret(bytes)) => codec.send(&bytes),
+                    Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => {
+                        outbox.push(write);
+                        Vec::new()
+                    }
                     Some(Command::Resize(cols, rows)) => codec.resize(
                         u16::try_from(cols).unwrap_or(u16::MAX),
                         u16::try_from(rows).unwrap_or(u16::MAX),
@@ -434,11 +548,26 @@ async fn run_serial(
     let reason = loop {
         tokio::select! {
             event = link.next() => match event {
-                Some(SerialEvent::Data(bytes)) => {
+                Some(SerialEvent::Data(mut bytes)) => {
+                    // Regroupement (étape 26) : ce qui est déjà arrivé part avec.
+                    let mut lost = None;
+                    while bytes.len() < sshrust_core::OUTPUT_BATCH {
+                        match link.try_next() {
+                            Some(SerialEvent::Data(more)) => bytes.extend_from_slice(&more),
+                            Some(SerialEvent::Lost(why)) => {
+                                lost = Some(why);
+                                break;
+                            }
+                            None => break,
+                        }
+                    }
                     if let Some(log) = &log {
                         log.write(&bytes);
                     }
                     let _ = output.send((id, SessionEvent::Output(bytes))).await;
+                    if let Some(why) = lost {
+                        break CloseReason::ConnectionLost(LostReason::Device(why));
+                    }
                 }
                 // Câble débranché, adaptateur retiré…
                 Some(SerialEvent::Lost(why)) => {
@@ -468,6 +597,75 @@ async fn run_serial(
     Ok(())
 }
 
+/// Terminal local (étape 30) : shell de cette machine dans un pseudo-terminal ; mêmes
+/// événements qu'une session SSH, sans algorithmes. Fermer l'onglet arrête le shell.
+#[allow(clippy::result_large_err)]
+async fn run_local(
+    id: TabId,
+    connection: &Connection,
+    spec: &LocalSpec,
+    output: &mut Sender<(TabId, SessionEvent)>,
+) -> sshrust_core::Result<()> {
+    use sshrust_core::local_shell::{LocalEvent, LocalShell};
+
+    // Taille provisoire : l'interface envoie la vraie dès `Ready`.
+    let mut shell =
+        LocalShell::spawn(spec, 80, 24).map_err(|source| sshrust_core::Error::Local {
+            program: spec.shell_name(),
+            source,
+        })?;
+    let (commands, mut orders) = unbounded_channel();
+    let _ = output.send((id, SessionEvent::Ready(commands, None))).await;
+    let log = start_log(id, connection, output).await;
+
+    let mut outbox = Outbox::default();
+    let code = loop {
+        tokio::select! {
+            _ = std::future::ready(()), if !outbox.is_empty() => {
+                // Écriture impossible : le shell est parti, sa fin arrive par `next`.
+                let _ = match outbox.pop() {
+                    Some(Command::Write(bytes)) => shell.write(&bytes).await,
+                    Some(Command::WriteSecret(bytes)) => shell.write(&bytes).await,
+                    _ => Ok(()),
+                };
+            }
+            event = shell.next() => match event {
+                Some(LocalEvent::Output(bytes)) => {
+                    if let Some(log) = &log {
+                        log.write(&bytes);
+                    }
+                    let _ = output.send((id, SessionEvent::Output(bytes))).await;
+                }
+                Some(LocalEvent::Exited(code)) => break code,
+                None => break None,
+            },
+            order = orders.recv() => match order {
+                Some(write @ (Command::Write(_) | Command::WriteSecret(_))) => outbox.push(write),
+                Some(Command::Resize(cols, rows)) => shell.resize(
+                    u16::try_from(cols).unwrap_or(u16::MAX),
+                    u16::try_from(rows).unwrap_or(u16::MAX),
+                ),
+                Some(Command::Close) | None => {
+                    shell.close();
+                    close_log(log).await;
+                    let _ = output
+                        .send((id, SessionEvent::Closed(None, CloseReason::Exited)))
+                        .await;
+                    return Ok(());
+                }
+            },
+        }
+    };
+    shell.close();
+    close_log(log).await;
+    // Code négatif (Windows) : gardé tel quel en bits.
+    let status = code.map(|c| c as u32);
+    let _ = output
+        .send((id, SessionEvent::Closed(status, CloseReason::Exited)))
+        .await;
+    Ok(())
+}
+
 /// Termine le journal (ligne en cours écrite, fichier sur le disque) hors de la tâche
 /// asynchrone.
 async fn close_log(log: Option<crate::session_log::SessionLog>) {
@@ -479,6 +677,40 @@ async fn close_log(log: Option<crate::session_log::SessionLog>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_big_write_is_split_in_order_but_never_between_cr_and_lf() {
+        assert_eq!(split_write(b"abc".to_vec(), 4), vec![b"abc".to_vec()]);
+        assert_eq!(
+            split_write(b"abcdefghij".to_vec(), 4),
+            vec![b"abcd".to_vec(), b"efgh".to_vec(), b"ij".to_vec()]
+        );
+        // Coupure prévue entre « \r » et « \n » : le « \n » reste avec son « \r ».
+        assert_eq!(
+            split_write(b"abc\r\ndef".to_vec(), 4),
+            vec![b"abc\r\n".to_vec(), b"def".to_vec()]
+        );
+        let big: Vec<u8> = (0..5_000_000u32).map(|i| (i % 251) as u8).collect();
+        let parts = split_write(big.clone(), WRITE_CHUNK);
+        assert!(parts.iter().all(|p| p.len() <= WRITE_CHUNK + 1));
+        assert_eq!(parts.concat(), big);
+    }
+
+    #[test]
+    fn typing_waits_behind_a_paste_in_order() {
+        let mut outbox = Outbox::default();
+        outbox.push(Command::Write(vec![b'x'; WRITE_CHUNK * 3]));
+        outbox.push(Command::Write(b"tape".to_vec()));
+        let mut sent = Vec::new();
+        while let Some(command) = outbox.pop() {
+            let Command::Write(bytes) = command else {
+                panic!("seuls les envois passent par la file");
+            };
+            sent.push(bytes);
+        }
+        assert_eq!(sent.len(), 4, "3 morceaux de collage, puis la frappe");
+        assert_eq!(sent[3], b"tape");
+    }
 
     #[test]
     fn secret_slot_is_emptied_when_read() {
@@ -529,6 +761,8 @@ mod tests {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
+            local: None,
         };
         let secrets = || {
             SecretSlot::with_jumps(

@@ -342,7 +342,7 @@ pub fn submit_field<'a, M: Clone + 'a>(
     styled_input(t, input, false).into()
 }
 
-fn styled_input<'a, M: Clone + 'a>(
+pub(crate) fn styled_input<'a, M: Clone + 'a>(
     t: &Theme,
     input: text_input::TextInput<'a, M>,
     invalid: bool,
@@ -404,7 +404,9 @@ pub fn status_bar<'a, M: 'a>(
 ) -> Element<'a, M> {
     let c = t.colors;
     container(
-        row![left, Space::new().width(Length::Fill), right]
+        // La partie droite (état) garde sa largeur ; la gauche (aide) prend le reste et
+        // se coupe dans une fenêtre étroite au lieu de pousser l'état sur trois lignes.
+        row![container(left).width(Length::Fill).clip(true), right]
             .spacing(t.spacing.x(2.0))
             .align_y(Alignment::Center),
     )
@@ -646,6 +648,18 @@ pub fn nav_item<'a, M: Clone + 'a>(
     active: bool,
     on_press: M,
 ) -> Element<'a, M> {
+    let subtle = t.colors.text_subtle;
+    nav_item_with(t, label, badge.map(|b| (b, subtle)), active, on_press)
+}
+
+/// Entrée de navigation dont la pastille a sa propre couleur (sections de plugin).
+pub fn nav_item_with<'a, M: Clone + 'a>(
+    t: &Theme,
+    label: impl text::IntoFragment<'a>,
+    badge: Option<(String, Color)>,
+    active: bool,
+    on_press: M,
+) -> Element<'a, M> {
     let c = t.colors;
     let radius = t.radius.sm;
     let fg = if active { c.primary } else { c.text_muted };
@@ -657,8 +671,8 @@ pub fn nav_item<'a, M: Clone + 'a>(
     ]
     .spacing(t.spacing.x(1.25))
     .align_y(Alignment::Center);
-    if let Some(badge) = badge {
-        content = content.push(text(badge).size(t.text.xs).color(c.text_subtle));
+    if let Some((badge, color)) = badge {
+        content = content.push(text(badge).size(t.text.xs).color(color));
     }
     button(content)
         .width(Length::Fill)
@@ -775,6 +789,25 @@ pub fn warning_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -
         .into()
 }
 
+/// Encadré vert : provenance vérifiée (plugin officiel).
+pub fn success_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
+    let c = t.colors;
+    let radius = t.radius.md;
+    container(text(content).size(t.text.md).color(c.text))
+        .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(c.primary_tint)),
+            border: Border {
+                color: c.success,
+                width: 1.0,
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// Encadré rouge : risque à ne pas masquer (connexion non chiffrée).
 pub fn danger_box<'a, M: 'a>(t: &Theme, content: impl text::IntoFragment<'a>) -> Element<'a, M> {
     let c = t.colors;
@@ -806,6 +839,18 @@ pub fn serial_pill<'a, M: 'a>(
             .size(t.text.xs)
             .color(c.accent),
         c.accent_tint,
+    )
+}
+
+/// Pastille « Local » d'un terminal sur cette machine (étape 30) : ni réseau ni serveur.
+pub fn local_pill<'a, M: 'a>(t: &Theme) -> Element<'a, M> {
+    let c = t.colors;
+    pill(
+        t,
+        text(crate::t!("local-pill"))
+            .size(t.text.xs)
+            .color(c.violet),
+        c.violet_tint,
     )
 }
 

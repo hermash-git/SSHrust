@@ -49,6 +49,11 @@ pub enum SecretKind {
         tab: TabId,
         password: u64,
     },
+    /// Mot de passe sudo pour la connexion Docker de l'hôte (étape 28c) : donné à `sudo`
+    /// sur le serveur, jamais au plugin. `retry` = le précédent a été refusé.
+    DockerSudo {
+        retry: bool,
+    },
 }
 
 pub struct SecretPrompt {
@@ -85,6 +90,14 @@ const CLOSE_GRACE: Duration = Duration::from_secs(5);
 pub enum Modal {
     Secret(SecretPrompt),
     ConfirmDelete(u64),
+    /// Un plugin demande un shell dans un conteneur : SSHRUST demande confirmation.
+    ConfirmDockerShell {
+        host_id: u64,
+        container: String,
+        plugin: String,
+    },
+    /// Un plugin propose des hôtes (API 0.4) : SSHRUST demande confirmation.
+    ConfirmProposedHosts(crate::plugin_tailscale::Proposal),
     /// SFTP : la destination existe, l'écraser ?
     ConfirmOverwrite {
         tab: TabId,
@@ -121,6 +134,13 @@ pub enum Modal {
     },
 }
 
+/// Onglet terminal qui lance une commande au lieu du shell (plugin Docker).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecTab {
+    pub command: String,
+    pub title: String,
+}
+
 /// Page choisie dans la barre latérale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -131,6 +151,11 @@ pub enum Page {
     Tunnels,
     Snippets,
     Settings,
+    /// Gestion des plugins (installation, accords, mises à jour), en tête du groupe
+    /// « Plugins » de la barre latérale.
+    Plugins,
+    /// Section d'un plugin (barre latérale, groupe « Plugins »).
+    Plugin(crate::plugins::PluginPage),
 }
 
 pub struct App {
@@ -147,6 +172,8 @@ pub struct App {
     pub(crate) sftp_tabs: Vec<SftpTab>,
     /// Type d'onglet à ouvrir à la fin du parcours de connexion de chaque hôte.
     pub(crate) opening: HashMap<u64, TabKind>,
+    /// Onglet « Shell dans le conteneur » attendu au terme du parcours de connexion.
+    pub(crate) exec_opening: HashMap<u64, ExecTab>,
     /// Onglet affiché ; `None` = accueil.
     pub(crate) active: Option<TabId>,
     pub(crate) next_id: TabId,
@@ -173,6 +200,8 @@ pub struct App {
     pub(crate) remembered: HashMap<u64, Zeroizing<String>>,
     /// Secrets d'actions « mémorisés pour cette session », par identifiant d'action.
     pub(crate) remembered_actions: HashMap<u64, Zeroizing<String>>,
+    /// Mots de passe sudo pour Docker mémorisés pour cette session de SSHRUST, par hôte.
+    pub(crate) remembered_sudo: HashMap<u64, Zeroizing<String>>,
     /// Hôtes dont la clé est en cours de vérification (évite les doubles connexions).
     pub(crate) probing: HashSet<u64>,
     pub(crate) vault: VaultState,
@@ -185,7 +214,7 @@ pub struct App {
     /// `None` = verrouillage automatique désactivé.
     pub(crate) auto_lock_after: Option<Duration>,
     pub(crate) settings: Settings,
-    settings_path: Option<PathBuf>,
+    pub(crate) settings_path: Option<PathBuf>,
     /// Modificateurs tenus (Maj+Entrée dans la barre de recherche, que le champ ne distingue
     /// pas d'Entrée).
     modifiers: keyboard::Modifiers,
@@ -197,10 +226,16 @@ pub struct App {
     pub(crate) palette: Option<crate::palette::PaletteState>,
     /// Hôtes dont le parcours de connexion a été lancé pour leurs tunnels.
     pub(crate) tunnel_opening: HashSet<u64>,
+    /// Connexions Docker des plugins (une par hôte).
+    pub(crate) docker: crate::plugin_docker::DockerLinks,
     /// Connexion en cours à travers des rebonds (étape courante, secrets des sauts franchis).
     pub(crate) chain: Option<Chain>,
     /// Page Terminal divisée en volets (`None` = une seule session affichée).
     pub(crate) panes: Option<crate::panes::Panes>,
+    /// Plugins trouvés, accords et fils lancés.
+    pub(crate) plugins: crate::plugins::PluginsState,
+    /// Section de plugin ouverte en fenêtre surgissante, au-dessus de la page affichée.
+    pub(crate) plugin_popup: Option<crate::plugins::PluginPage>,
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +251,10 @@ pub enum Message {
     OpenSettingsAt(crate::settings_view::Section),
     Update(crate::update_view::UpdateMsg),
     Settings(SettingsMsg),
+    Plugin(crate::plugins::PluginMsg),
+    /// Connexion Docker d'un hôte (plugins).
+    Docker((u64, crate::docker_link::DockerEvent)),
+    DockerTick,
     Select(TabId),
     Close(TabId),
     /// Recherche dans l'historique d'un onglet de terminal.
@@ -237,6 +276,8 @@ pub enum Message {
     Frame,
     /// Barre de boutons : snippet envoyé à cette session (celle affichée).
     ButtonPressed(TabId, u64),
+    /// « ⋯ » de la barre : fenêtre des snippets sur les boutons de cette session.
+    ButtonsMore(TabId),
     /// Afficher ou masquer la barre de boutons (Ctrl+Maj+B).
     ToggleButtonBar,
     /// Ouvrir le formulaire de l'hôte sur la section Boutons.
@@ -248,6 +289,8 @@ pub enum Message {
     PaneResized(iced::widget::pane_grid::ResizeEvent),
     /// Saisie envoyée à tous les volets (Ctrl+Maj+I).
     ToggleBroadcast,
+    /// Terminal local (Ctrl+Maj+N, étape 30).
+    OpenLocal,
     /// Bouton enfoncé sur un onglet (début possible d'un glisser vers un volet).
     TabPressed(TabId),
     TabDragMoved(iced::Point),
@@ -265,6 +308,8 @@ pub enum Message {
     DuplicateHost(u64),
     AskDelete(u64),
     ConfirmDelete,
+    ConfirmDockerShell,
+    ConfirmProposedHosts,
     ImportSshConfig,
     ToggleGroup(String),
     OnlineOnly(bool),
@@ -276,6 +321,8 @@ pub enum Message {
     SecretRemember(bool),
     SecretSubmit,
     CancelModal,
+    /// Mot de passe enregistré de l'hôte (étape 25) utilisé pour sudo Docker.
+    DockerSudoSaved(u64),
     // Clé d'hôte
     HostKeyProbed(u64, Result<PublicKey, String>),
     AcceptHostKey,
@@ -328,6 +375,8 @@ impl App {
         crate::i18n::set(settings.language.resolve());
         let mut app = Self::with(paths, settings, settings_path);
         app.count_ssh_config_hosts();
+        app.plugins = crate::plugins::PluginsState::detect(app.paths.as_ref());
+        app.refresh_plugin_hosts();
         app
     }
 
@@ -375,6 +424,7 @@ impl App {
             update: Default::default(),
             remembered: HashMap::new(),
             remembered_actions: HashMap::new(),
+            remembered_sudo: HashMap::new(),
             probing: HashSet::new(),
             vault,
             lock_screen,
@@ -384,6 +434,7 @@ impl App {
             closing: Vec::new(),
             sftp_tabs: Vec::new(),
             opening: HashMap::new(),
+            exec_opening: HashMap::new(),
             auto_lock_after: locking::auto_lock_after(settings.auto_lock()),
             settings,
             settings_path,
@@ -392,8 +443,11 @@ impl App {
             snippets: Default::default(),
             palette: None,
             tunnel_opening: HashSet::new(),
+            docker: Default::default(),
             chain: None,
             panes: None,
+            plugins: crate::plugins::PluginsState::empty(),
+            plugin_popup: None,
         }
     }
 
@@ -417,12 +471,14 @@ impl App {
     /// Lance le parcours de connexion (clé d'hôte, secret) pour la connexion des tunnels.
     pub(crate) fn connect_for_tunnels(&mut self, host_id: u64) -> Task<Message> {
         self.opening.remove(&host_id);
+        self.exec_opening.remove(&host_id);
         self.tunnel_opening.insert(host_id);
         self.connect(host_id)
     }
 
     /// Ouvre un onglet du type demandé au terme du parcours de connexion.
     fn connect_as(&mut self, host_id: u64, kind: TabKind) -> Task<Message> {
+        self.exec_opening.remove(&host_id);
         self.opening.insert(host_id, kind);
         self.connect(host_id)
     }
@@ -467,13 +523,33 @@ impl App {
                 return Task::none();
             }
             Page::Settings => return self.open_settings(),
-            Page::Keychain | Page::Tunnels | Page::Snippets => {
+            Page::Keychain | Page::Tunnels | Page::Snippets | Page::Plugins => {
                 if page == Page::Snippets {
                     let last = self.active.or(self.tabs.last().map(|t| t.id));
                     self.snippets_opened(last.filter(|id| self.tabs.iter().any(|t| t.id == *id)));
                 }
                 self.active = None;
                 self.page = page;
+                return Task::none();
+            }
+            Page::Plugin(plugin) => {
+                // Fenêtre surgissante : la page affichée reste derrière.
+                if self.section_display(plugin) == sshrust_plugin::SectionDisplay::Popup {
+                    // Un plugin ne dessine qu’une page à la fois (API 0.1) : sa propre page
+                    // derrière la fenêtre montrerait la même chose.
+                    if let Page::Plugin(behind) = self.page
+                        && behind.entry == plugin.entry
+                    {
+                        self.page = Page::Plugins;
+                    }
+                    self.plugin_popup = Some(plugin);
+                    self.plugin_opened(plugin);
+                    return Task::none();
+                }
+                self.plugin_popup = None;
+                self.active = None;
+                self.page = page;
+                self.plugin_opened(plugin);
                 return Task::none();
             }
             Page::Terminal => self.tabs.last().map(|t| t.id),
@@ -614,7 +690,11 @@ impl App {
     /// Enregistre la liste d'hôtes ; renvoie l'erreur lisible en cas d'échec.
     pub(crate) fn save_store(&mut self) -> Result<(), String> {
         match &self.store {
-            Ok(store) => store.save().map_err(|e| errors::store(&e)),
+            Ok(store) => {
+                store.save().map_err(|e| errors::store(&e))?;
+                self.refresh_plugin_hosts();
+                Ok(())
+            }
             Err(e) => Err(e.clone()),
         }
     }
@@ -844,13 +924,13 @@ impl App {
     /// ou ouverture de l'onglet (ou de la connexion des tunnels).
     fn open_tab(&mut self, host: &Host, secret: Option<Zeroizing<String>>) -> Task<Message> {
         let step = if !host.protocol.is_ssh() {
-            Step::Open(direct_connection(host), SecretSlot::default())
+            Step::Open(Box::new(direct_connection(host)), SecretSlot::default())
         } else {
             self.chain_step(host, secret)
         };
         let (connection, secret) = match step {
             Step::Next(task) => return task,
-            Step::Open(connection, secret) => (connection, secret),
+            Step::Open(connection, secret) => (*connection, secret),
             Step::Blocked(message) => {
                 self.error(message);
                 return Task::none();
@@ -858,6 +938,10 @@ impl App {
         };
         if self.tunnel_opening.remove(&host.id) {
             self.open_tunnel_link(host, connection, secret);
+            return Task::none();
+        }
+        if self.docker.opening.remove(&host.id) {
+            self.open_docker_link(host, connection, secret);
             return Task::none();
         }
         let Some(paths) = &self.paths else {
@@ -880,6 +964,11 @@ impl App {
         }
         let rules = self.highlights_for(host.id);
         let mut connection = connection;
+        let mut title = host.name.clone();
+        if let Some(exec) = self.exec_opening.remove(&host.id) {
+            connection.exec = Some(exec.command);
+            title = exec.title;
+        }
         connection.log = crate::session_log::spec(
             &self.settings,
             host,
@@ -889,10 +978,50 @@ impl App {
         .map(Box::new);
         self.tabs.push(Tab::new(
             id,
-            host.name.clone(),
+            title,
             connection,
             secret,
             self.grid_for(Some(id), host.id),
+            self.theme.terminal_palette(),
+        ));
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.set_cursor(self.settings.cursor.shape());
+            tab.set_highlights(&rules);
+        }
+        self.set_active(Some(id));
+        Task::none()
+    }
+
+    /// Terminal local (étape 30) : shell de cette machine, dans le dossier personnel. Ni
+    /// hôte, ni secret, ni réseau ; le shell vient de Réglages › Terminal (vide = système).
+    pub(crate) fn open_local(&mut self) -> Task<Message> {
+        // Sans dossier personnel connu (démo, tests) : dossier courant, et pas de journal.
+        let home = self.paths.as_ref().map(|p| p.home.clone());
+        let spec = sshrust_core::local_shell::LocalSpec::from_command_line(
+            &self.settings.local_shell,
+            home.clone(),
+        );
+        let mut connection = crate::session::Connection::local(spec.clone());
+        connection.log = home
+            .and_then(|home| {
+                crate::session_log::local_spec(
+                    &self.settings,
+                    &spec.shell_name(),
+                    &home,
+                    &jiff::ZonedDateTime::now(),
+                )
+            })
+            .map(Box::new);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.notice = None;
+        let rules = self.highlights_for(0);
+        self.tabs.push(Tab::new(
+            id,
+            spec.shell_name(),
+            connection,
+            SecretSlot::default(),
+            self.grid_for(Some(id), 0),
             self.theme.terminal_palette(),
         ));
         if let Some(tab) = self.tabs.last_mut() {
@@ -1216,6 +1345,16 @@ impl App {
                 return task;
             }
             Message::Settings(message) => return self.settings_update(message),
+            Message::Plugin(message) => return self.plugin_update(message),
+            Message::Docker((host_id, event)) => {
+                let asked = matches!(event, crate::docker_link::DockerEvent::NeedSudo { .. });
+                self.on_docker_event(host_id, event);
+                // Question sudo ouverte : le champ du mot de passe reçoit la saisie.
+                if asked && matches!(self.modal, Some(Modal::Secret(_))) {
+                    return iced::widget::operation::focus(SECRET_INPUT);
+                }
+            }
+            Message::DockerTick => self.docker_tick(),
             Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
@@ -1227,12 +1366,26 @@ impl App {
                 }
             }
             Message::ButtonPressed(id, snippet) => self.press_button(id, snippet),
+            Message::ButtonsMore(id) => {
+                let buttons = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|tab| self.bar_snippets(tab.connection.host_id))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|s| s.id)
+                    .collect();
+                self.set_active(Some(id));
+                return self.open_snippets(Some(id), Some(buttons));
+            }
             Message::ToggleButtonBar => self.toggle_button_bar(),
             Message::SplitPane(axis) => self.split_pane(axis),
             Message::ClosePane => self.close_pane(),
             Message::PaneFocus(pane) => self.focus_pane(pane),
             Message::PaneResized(event) => self.resize_pane(event),
             Message::ToggleBroadcast => self.toggle_broadcast(),
+            Message::OpenLocal => return self.open_local(),
             Message::TabPressed(id) => self.tab_pressed(id),
             Message::TabDragMoved(at) => self.drag_moved(at),
             Message::TabDragEnd => self.drag_ended(),
@@ -1389,6 +1542,8 @@ impl App {
                 self.menu = None;
                 self.modal = Some(Modal::ConfirmDelete(id));
             }
+            Message::ConfirmDockerShell => return self.confirm_docker_shell(),
+            Message::ConfirmProposedHosts => self.confirm_proposed_hosts(),
             Message::ConfirmDelete => {
                 if let Some(Modal::ConfirmDelete(id)) = self.modal.take() {
                     let removed = self.store.as_mut().ok().and_then(|s| s.remove(id));
@@ -1436,6 +1591,13 @@ impl App {
                         save_to_vault,
                         reconnect_tab,
                     } = prompt;
+                    if let SecretKind::DockerSudo { .. } = kind {
+                        if remember {
+                            self.remembered_sudo.insert(host_id, value.clone());
+                        }
+                        self.docker_sudo_answer(host_id, Some(value));
+                        return Task::none();
+                    }
                     if let SecretKind::SessionPassword { tab, password } = kind {
                         return self.password_submitted(
                             tab,
@@ -1482,15 +1644,40 @@ impl App {
                     return saved;
                 }
             }
-            Message::CancelModal => {
-                if let Some(Modal::Secret(SecretPrompt {
+            Message::CancelModal => match self.modal.take() {
+                Some(Modal::Secret(SecretPrompt {
                     kind: SecretKind::Action { tab, .. },
                     ..
-                })) = self.modal.take()
-                    && let Some(tab) = self.tab_mut(tab)
+                })) => {
+                    if let Some(tab) = self.tab_mut(tab) {
+                        let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
+                        tab.stop_logon(&t!("logon-no-secret", index = index));
+                    }
+                }
+                Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::DockerSudo { .. },
+                    host_id,
+                    ..
+                })) => self.docker_sudo_answer(host_id, None),
+                // Parcours abandonné : un onglet du conteneur ne doit pas s'ouvrir plus tard.
+                Some(Modal::Secret(SecretPrompt { host_id, .. })) => {
+                    self.exec_opening.remove(&host_id);
+                }
+                Some(Modal::ConfirmProposedHosts(proposal)) => self.cancel_proposed_hosts(proposal),
+                _ => {}
+            },
+            Message::DockerSudoSaved(password) => {
+                if let Some(Modal::Secret(SecretPrompt {
+                    kind: SecretKind::DockerSudo { .. },
+                    host_id,
+                    ..
+                })) = &self.modal
                 {
-                    let index = tab.logon.as_ref().map_or(0, |run| run.progress().0);
-                    tab.stop_logon(&t!("logon-no-secret", index = index));
+                    let host_id = *host_id;
+                    if let Some(secret) = self.known_password(password) {
+                        self.modal = None;
+                        self.docker_sudo_answer(host_id, Some(secret));
+                    }
                 }
             }
             Message::LogonTick(now) => {
@@ -1821,6 +2008,13 @@ impl App {
         if self.palette.is_some() {
             return self.palette_key(key, modifiers.shift());
         }
+        // Fenêtre d’un plugin : Échap la ferme ; aucune touche n’atteint la session derrière.
+        if self.plugin_popup.is_some() {
+            if *key == Key::Named(Named::Escape) {
+                self.plugin_popup = None;
+            }
+            return Task::none();
+        }
         // Palette : Ctrl+Maj+K partout ; Ctrl+K seul hors terminal (il efface la fin de
         // ligne dans bash et emacs).
         if is("k")
@@ -1844,6 +2038,10 @@ impl App {
             self.toggle_button_bar();
             return Task::none();
         }
+        // Fenêtre des snippets (étape 26), vers la session affichée.
+        if ctrl_shift && is("s") && self.form.is_none() {
+            return self.open_snippets(self.active, None);
+        }
         // Mot de passe à la demande (Ctrl+P seul reste au shell : historique).
         if ctrl_shift && is("p") && self.current_page() == Page::Terminal && self.form.is_none() {
             return self.password_shortcut();
@@ -1852,6 +2050,10 @@ impl App {
             // Nouvel onglet = choisir un hôte sur l'accueil.
             self.set_active(None);
             return Task::none();
+        }
+        // Terminal local (Ctrl+N seul reste au shell : ligne suivante de l'historique).
+        if ctrl_shift && is("n") && self.form.is_none() {
+            return self.open_local();
         }
         if ctrl_shift && is("w") {
             if let Some(id) = self.active {
@@ -1899,8 +2101,9 @@ impl App {
             return Task::none();
         }
         let Some(id) = self.active else {
-            // Volet vide de la page Terminal : la liste d'hôtes cachée ne reçoit rien.
-            if self.current_page() == Page::Terminal {
+            // La liste d'hôtes ne reçoit les touches que si elle est affichée (sinon Entrée
+            // connecterait, et Suppr proposerait de supprimer, un hôte caché).
+            if self.current_page() != Page::Hosts {
                 return Task::none();
             }
             return self.home_key(key);
@@ -2060,6 +2263,8 @@ impl App {
             Page::Keychain => self.keychain_view(),
             Page::Tunnels => self.tunnels_view(),
             Page::Snippets => self.snippets_view(),
+            Page::Plugin(page) => self.plugin_view(page),
+            Page::Plugins => self.plugins_page_view(),
             Page::Hosts => self.home_view(),
         };
         let c = t.colors;
@@ -2072,6 +2277,8 @@ impl App {
             .height(Length::Fill)
             .style(move |_| ui::surface(c.border, None));
         let base = self.form_overlay(row![self.sidebar(), divider, main].into());
+        // Fenêtre d’un plugin : sous les invites de SSHRUST (secret, palette, verrouillage).
+        let base = self.plugin_popup_overlay(base);
         let base = match &self.modal {
             Some(modal) => self.modal_view(base, modal),
             None => base,
@@ -2091,6 +2298,7 @@ impl App {
         }
         let mut app = Self::new();
         let check = app.startup_update_check();
+        let plugins = app.startup_plugin_check();
         let focus = if app.lock_screen.is_some() {
             iced::widget::operation::focus(UNLOCK_INPUT)
         } else {
@@ -2105,7 +2313,7 @@ impl App {
                 app.settings.terminal_font_size,
             )
         };
-        (app, Task::batch([focus, font, check]))
+        (app, Task::batch([focus, font, check, plugins]))
     }
 
     /// Onglets « pilules » des sessions d'un type (page Terminal ou SFTP).
@@ -2151,6 +2359,13 @@ impl App {
             ));
         }
         tabs = tabs.push(ui::ghost_button(t, "+", Some(Message::ShowHome)));
+        if kind == TabKind::Terminal {
+            tabs = tabs.push(ui::ghost_button(
+                t,
+                t!("local-open"),
+                Some(Message::OpenLocal),
+            ));
+        }
         if kind == TabKind::Terminal && !self.tabs.is_empty() {
             let full = self
                 .panes
@@ -2190,12 +2405,18 @@ impl App {
             TabKind::Terminal => (t!("app-no-session"), t!("app-no-session-hint")),
             TabKind::Sftp => (t!("app-no-sftp"), t!("app-no-sftp-hint")),
         };
-        ui::empty_state(
-            t,
-            title,
-            body,
-            ui::primary_button(t, t!("app-see-hosts"), Some(Message::ShowHome)),
-        )
+        let hosts = ui::primary_button(t, t!("app-see-hosts"), Some(Message::ShowHome));
+        let action: Element<'_, Message> = match kind {
+            // Terminal local (étape 30) : aussi sans aucun hôte enregistré.
+            TabKind::Terminal => row![
+                hosts,
+                ui::secondary_button(t, t!("local-open"), Some(Message::OpenLocal)),
+            ]
+            .spacing(t.spacing.x(1.5))
+            .into(),
+            TabKind::Sftp => hosts,
+        };
+        ui::empty_state(t, title, body, action)
     }
 
     pub(crate) fn session_view<'a>(&'a self, tab: &'a Tab) -> Element<'a, Message> {
@@ -2233,6 +2454,7 @@ impl App {
                 &snippets,
                 tab.is_connected(),
                 move |snippet| Message::ButtonPressed(id, snippet),
+                Message::ButtonsMore(id),
                 Message::EditButtons(tab.connection.host_id),
             ));
         }
@@ -2339,6 +2561,9 @@ impl App {
         // Série : réglages de la ligne (`9600 8N1`).
         if let Some(line) = &tab.connection.serial {
             header = header.push(ui::serial_pill(t, line));
+        }
+        if tab.connection.is_local() {
+            header = header.push(ui::local_pill(t));
         }
         // Journal en cours : pastille, chemin du fichier au survol.
         if let Some(path) = &tab.log {
@@ -2461,10 +2686,30 @@ impl App {
     fn connection_banner<'a>(&'a self, tab: &'a Tab) -> Option<Element<'a, Message>> {
         let t = &self.theme;
         let c = t.colors;
-        let (title, detail) = match &tab.state {
-            TabState::Lost(why) => (t!("app-connection-lost"), why.as_str()),
-            TabState::Failed(why) => (t!("app-connection-failed"), why.as_str()),
+        let local = tab.connection.is_local();
+        // Terminal local terminé (`exit`) : bandeau neutre « Relancer » (étape 30).
+        let ended = match &tab.state {
+            TabState::Exited(code) if local => Some(match code {
+                Some(code) => t!("local-ended-code", code = code.to_string()),
+                None => t!("local-ended"),
+            }),
+            _ => None,
+        };
+        let (title, detail) = match (&tab.state, &ended) {
+            (_, Some(ended)) => (t!("app-session-ended-title"), ended.clone()),
+            (TabState::Lost(why), _) => (t!("app-connection-lost"), why.clone()),
+            (TabState::Failed(why), _) => (t!("app-connection-failed"), why.clone()),
             _ => return None,
+        };
+        let restart = if local {
+            t!("local-restart")
+        } else {
+            t!("app-reconnect")
+        };
+        let (fill, edge) = if ended.is_some() {
+            (c.surface_2, c.border_strong)
+        } else {
+            (c.error_tint, c.error)
         };
         let countdown = tab.retry.map(|retry| {
             let left = retry.at.saturating_duration_since(Instant::now()).as_secs() + 1;
@@ -2487,9 +2732,16 @@ impl App {
         let radius = t.radius.md;
         let banner = container(
             row![
-                ui::status_dot(t, ui::Status::Error),
+                ui::status_dot(
+                    t,
+                    if ended.is_some() {
+                        ui::Status::Idle
+                    } else {
+                        ui::Status::Error
+                    }
+                ),
                 container(text_col).width(Length::Fill),
-                ui::primary_button(t, t!("app-reconnect"), Some(Message::Reconnect(tab.id))),
+                ui::primary_button(t, restart, Some(Message::Reconnect(tab.id))),
                 ui::ghost_button(t, t!("app-close"), Some(Message::Close(tab.id))),
             ]
             .spacing(t.spacing.x(1.5))
@@ -2498,9 +2750,9 @@ impl App {
         .padding([t.spacing.x(1.5), t.spacing.x(2.0)])
         .width(Length::Fill)
         .style(move |_| container::Style {
-            background: Some(iced::Background::Color(c.error_tint)),
+            background: Some(iced::Background::Color(fill)),
             border: iced::Border {
-                color: c.error,
+                color: edge,
                 width: 1.0,
                 radius: radius.into(),
             },
@@ -2537,6 +2789,11 @@ impl App {
                         left = left.push(ui::serial_pill(t, line));
                         parts.push(String::new());
                     }
+                    if tab.connection.is_local() {
+                        left = left.push(ui::caption(t, tab.connection.label()));
+                        left = left.push(ui::local_pill(t));
+                        parts.push(String::new());
+                    }
                     if let Some(algorithms) = &tab.algorithms {
                         // Échange de clés puis repère : post-quantique ou non (enregistrer
                         // maintenant, déchiffrer plus tard).
@@ -2568,8 +2825,23 @@ impl App {
             },
             Page::Hosts => ui::caption(t, t!("status-hosts")),
             Page::Settings => ui::caption(t, t!("status-settings")),
+            Page::Plugins => ui::caption(t, t!("status-plugins")),
             Page::Keychain => ui::caption(t, t!("status-keychain")),
             Page::Snippets => ui::caption(t, t!("status-snippets")),
+            Page::Plugin(page) => match self.plugins.page(page) {
+                Some((entry, _)) => {
+                    let name = entry.found.manifest.name.as_str();
+                    ui::caption(
+                        t,
+                        if self.plugins.is_official(usize::from(page.entry)) {
+                            t!("status-plugin-official", name = name)
+                        } else {
+                            t!("status-plugin", name = name)
+                        },
+                    )
+                }
+                None => ui::caption(t, ""),
+            },
             Page::Tunnels => {
                 let running = self
                     .tunnels
@@ -2669,6 +2941,20 @@ impl App {
         if self.tabs.iter().any(Tab::is_stale) {
             subscriptions.push(window::frames().map(|_| Message::Frame));
         }
+        // Un fil par plugin accordé et activé.
+        subscriptions.extend(self.plugins.subscriptions());
+        // Connexions Docker des plugins (une par hôte) et leur minuterie.
+        for (host_id, link) in &self.docker.links {
+            if let Some((connection, secret)) = &link.session {
+                subscriptions.push(
+                    crate::docker_link::subscription(*host_id, connection.clone(), secret.clone())
+                        .map(Message::Docker),
+                );
+            }
+        }
+        if self.docker.needs_tick() {
+            subscriptions.push(time::every(Duration::from_secs(1)).map(|_| Message::DockerTick));
+        }
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {
             subscriptions.push(time::every(Duration::from_millis(200)).map(|_| Message::Tick));
@@ -2747,6 +3033,8 @@ fn direct_connection(host: &Host) -> Connection {
         log: None,
         protocol: host.protocol,
         serial: (host.protocol == Protocol::Serial).then(|| host.serial_settings()),
+        exec: None,
+        local: None,
     }
 }
 
@@ -2893,5 +3181,81 @@ mod tests {
     fn durations() {
         assert_eq!(format_duration(Duration::from_secs(65)), "01:05");
         assert_eq!(format_duration(Duration::from_secs(3725)), "1:02:05");
+    }
+}
+
+#[cfg(test)]
+mod local_terminal_tests {
+    use iced::keyboard::{Key, Location, Modifiers};
+    use sshrust_core::CloseReason;
+
+    use super::*;
+    use crate::session::SessionEvent;
+    use crate::settings::Settings;
+
+    fn ctrl_shift(app: &mut App, letter: &str) {
+        let key = Key::Character(letter.into());
+        let _ = app.key(
+            &key,
+            &key,
+            Location::Standard,
+            Modifiers::CTRL | Modifiers::SHIFT,
+            None,
+        );
+    }
+
+    #[test]
+    fn ctrl_shift_n_opens_a_local_terminal_without_host_secret_or_network() {
+        let settings = Settings {
+            local_shell: "/bin/sh -i".into(),
+            ..Settings::default()
+        };
+        let mut app = App::with(None, settings, None);
+        ctrl_shift(&mut app, "n");
+        assert_eq!(app.tabs.len(), 1);
+        let tab = &app.tabs[0];
+        assert_eq!(app.active, Some(tab.id));
+        assert_eq!(app.current_page(), Page::Terminal);
+        assert!(tab.connection.is_local() && !tab.connection.is_ssh());
+        assert_eq!(tab.connection.host_id, 0);
+        assert_eq!(tab.title, "sh");
+        let spec = tab.connection.local.as_ref().unwrap();
+        assert_eq!(spec.program.as_deref(), Some("/bin/sh"));
+        assert_eq!(spec.args, ["-i"]);
+        // Pas de journal sans « journaliser toutes les sessions ».
+        assert!(tab.connection.log.is_none());
+        // Ni barre de boutons ni mot de passe : rien n'est rattaché à un hôte.
+        assert!(!app.bar_shown(0));
+        // Le bouton de la barre d'onglets et la palette mènent au même endroit.
+        let _ = app.update(Message::OpenLocal);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(
+            app.palette_items()
+                .iter()
+                .any(|i| i.action == crate::palette::Action::OpenLocal)
+        );
+    }
+
+    #[test]
+    fn an_ended_local_shell_is_never_relaunched_alone_but_restarts_on_demand() {
+        let mut app = App::with(None, Settings::default(), None);
+        let _ = app.update(Message::OpenLocal);
+        let id = app.tabs[0].id;
+        let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
+        app.tabs[0].on_session(SessionEvent::Ready(sender, None));
+        let ended = SessionEvent::Closed(Some(0), CloseReason::Exited);
+        assert!(!app.tabs[0].wants_auto_reconnect(&ended));
+        let lost = SessionEvent::Closed(
+            None,
+            CloseReason::ConnectionLost(sshrust_core::LostReason::Cut),
+        );
+        assert!(!app.tabs[0].wants_auto_reconnect(&lost));
+        app.tabs[0].on_session(ended);
+        assert!(matches!(app.tabs[0].state, TabState::Exited(Some(0))));
+        assert!(app.connection_banner(&app.tabs[0]).is_some());
+        // « Relancer » : sans invite de secret, dans le même onglet.
+        let _ = app.update(Message::Reconnect(id));
+        assert!(app.modal.is_none());
+        assert!(matches!(app.tabs[0].state, TabState::Connecting));
     }
 }

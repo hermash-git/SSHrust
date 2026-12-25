@@ -16,6 +16,16 @@ use crate::{fonts, storage, t};
 
 /// Cartes d'hôtes par rangée.
 const COLUMNS: usize = 3;
+/// Largeur minimale d'une carte : en dessous, une colonne de moins.
+const CARD_MIN_WIDTH: f32 = 240.0;
+/// En dessous de cette largeur de page, les boutons passent sous le titre.
+const NARROW_PAGE: f32 = 760.0;
+
+/// Colonnes de cartes pour une page de largeur `width` (marges et espaces ôtés).
+fn columns_for(width: f32, spacing: f32, margins: f32) -> usize {
+    let room = (width - margins).max(0.0);
+    (((room + spacing) / (CARD_MIN_WIDTH + spacing)) as usize).clamp(1, COLUMNS)
+}
 /// Hauteur fixe d'une carte (cartes alignées même sans étiquette).
 const CARD_HEIGHT: f32 = 136.0;
 
@@ -83,7 +93,8 @@ impl App {
     }
 
     pub(crate) fn home_view(&self) -> Element<'_, Message> {
-        self.host_list()
+        // La largeur réelle de la page décide des colonnes et de la place des boutons.
+        iced::widget::responsive(move |size| self.host_list(size.width)).into()
     }
 
     /// Formulaire d'hôte en modale au-dessus de toute la fenêtre, sur un voile.
@@ -136,19 +147,19 @@ impl App {
         )
     }
 
-    fn host_list(&self) -> Element<'_, Message> {
+    fn host_list(&self, width: f32) -> Element<'_, Message> {
         let t = &self.theme;
         let c = t.colors;
         let can_edit = self.store.is_ok();
-        let header = row![
-            column![
-                text(t!("page-hosts")).size(t.text.h1).color(c.text),
-                text(self.hosts_summary())
-                    .size(t.text.md)
-                    .color(c.text_muted),
-            ]
-            .spacing(t.spacing.x(0.5)),
-            Space::new().width(Length::Fill),
+        let narrow = width < NARROW_PAGE;
+        let title = column![
+            text(t!("page-hosts")).size(t.text.h1).color(c.text),
+            text(self.hosts_summary())
+                .size(t.text.md)
+                .color(c.text_muted),
+        ]
+        .spacing(t.spacing.x(0.5));
+        let actions = row![
             ui::secondary_button(
                 t,
                 t!("home-import-ssh-config"),
@@ -158,6 +169,17 @@ impl App {
         ]
         .spacing(t.spacing.x(1.5))
         .align_y(Alignment::Center);
+        // Page étroite : les boutons sous le titre, jamais coupés.
+        let header: Element<'_, Message> = if narrow {
+            column![title, actions.wrap().vertical_spacing(t.spacing.x(1.0))]
+                .spacing(t.spacing.x(2.0))
+                .into()
+        } else {
+            row![title, Space::new().width(Length::Fill), actions]
+                .spacing(t.spacing.x(1.5))
+                .align_y(Alignment::Center)
+                .into()
+        };
 
         let filters = row![
             container(ui::search_input(
@@ -166,7 +188,11 @@ impl App {
                 &self.search,
                 Message::Search
             ))
-            .width(360),
+            .width(if narrow {
+                Length::Fill
+            } else {
+                Length::Fixed(360.0)
+            }),
             self.filter_chip(
                 t!("home-filter-all"),
                 !self.online_only,
@@ -222,11 +248,13 @@ impl App {
                 ui::secondary_button(t, t!("home-show-all"), Some(Message::ClearFilters)),
             )
         } else {
+            // Marges de la page (4 + 2) et du défilement (2).
+            let columns = columns_for(width, t.spacing.x(2.5), t.spacing.x(8.0));
             let mut grid = column![].spacing(t.spacing.x(3.0));
             let groups = self.grouped_hosts();
             let count = groups.len();
             for (index, (path, hosts)) in groups.into_iter().enumerate() {
-                grid = grid.push(self.group_section(path, hosts, index + 1 == count));
+                grid = grid.push(self.group_section(path, hosts, index + 1 == count, columns));
             }
             if self.ssh_config_new > 0 && can_edit {
                 grid = grid.push(self.import_banner());
@@ -261,25 +289,29 @@ impl App {
         let t = &self.theme;
         let c = t.colors;
         let radius = t.radius.md;
-        button(text(label).size(t.text.base))
-            .padding([t.spacing.x(1.0), t.spacing.x(2.0)])
-            .on_press(on_press)
-            .style(move |_, status| button::Style {
-                background: match (active, status) {
-                    (true, _) => Some(Background::Color(c.primary_tint)),
-                    (false, button::Status::Hovered | button::Status::Pressed) => {
-                        Some(Background::Color(c.surface))
-                    }
-                    _ => None,
-                },
-                text_color: if active { c.primary } else { c.text_muted },
-                border: Border {
-                    radius: radius.into(),
-                    ..Border::default()
-                },
-                ..button::Style::default()
-            })
-            .into()
+        button(
+            text(label)
+                .size(t.text.base)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .padding([t.spacing.x(1.0), t.spacing.x(2.0)])
+        .on_press(on_press)
+        .style(move |_, status| button::Style {
+            background: match (active, status) {
+                (true, _) => Some(Background::Color(c.primary_tint)),
+                (false, button::Status::Hovered | button::Status::Pressed) => {
+                    Some(Background::Color(c.surface))
+                }
+                _ => None,
+            },
+            text_color: if active { c.primary } else { c.text_muted },
+            border: Border {
+                radius: radius.into(),
+                ..Border::default()
+            },
+            ..button::Style::default()
+        })
+        .into()
     }
 
     /// Un groupe : titre cliquable (replier), cartes sur trois colonnes, menu contextuel
@@ -289,6 +321,7 @@ impl App {
         path: Option<String>,
         hosts: Vec<&'a Host>,
         last: bool,
+        columns: usize,
     ) -> Element<'a, Message> {
         let t = &self.theme;
         let c = t.colors;
@@ -371,7 +404,7 @@ impl App {
         let mut cards = cards.into_iter();
         let mut menus = menus.into_iter();
         loop {
-            let line: Vec<Element<'a, Message>> = cards.by_ref().take(COLUMNS).collect();
+            let line: Vec<Element<'a, Message>> = cards.by_ref().take(columns).collect();
             if line.is_empty() {
                 break;
             }
@@ -381,7 +414,7 @@ impl App {
             for card in line {
                 grid_row = grid_row.push(container(card).width(Length::Fill));
             }
-            for _ in filled..COLUMNS {
+            for _ in filled..columns {
                 grid_row = grid_row.push(Space::new().width(Length::Fill));
             }
             section = section.push(grid_row);
@@ -463,7 +496,9 @@ impl App {
                         host.label()
                     })
                     .size(t.text.md)
-                    .color(c.text_muted),
+                    .color(c.text_muted)
+                    // Une adresse longue se coupe dans la carte au lieu d'en sortir.
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                     container(tags).height(22),
                     footer,
                 ]
@@ -472,6 +507,7 @@ impl App {
             .padding([t.spacing.x(2.0), t.spacing.x(2.5)])
             .width(Length::Fill)
             .height(CARD_HEIGHT)
+            .clip(true)
             .style(move |_| container::Style {
                 background: Some(Background::Color(if selected {
                     c.surface_2
@@ -657,6 +693,9 @@ impl App {
                             t!("secret-action"),
                         )
                     }
+                    SecretKind::DockerSudo { .. } => {
+                        (t!("secret-docker-sudo-title"), t!("secret-docker-sudo"))
+                    }
                     SecretKind::SessionPassword { tab, password } => {
                         let name = self
                             .tab_passwords(tab)
@@ -677,9 +716,39 @@ impl App {
                     }
                     _ => false,
                 };
+                // sudo pour Docker : ce que ça veut dire, et les mots de passe enregistrés de
+                // l'hôte utilisables sans invite.
+                let sudo = match prompt.kind {
+                    SecretKind::DockerSudo { retry } => {
+                        let mut info = column![ui::danger_box(t, t!("secret-docker-sudo-info"))]
+                            .spacing(t.spacing.x(1.0));
+                        if retry {
+                            info = info.push(
+                                text(t!("secret-docker-sudo-retry"))
+                                    .size(t.text.md)
+                                    .color(c.error),
+                            );
+                        }
+                        let saved = self.docker_sudo_saved(prompt.host_id);
+                        if !saved.is_empty() {
+                            let mut buttons = row![].spacing(t.spacing.x(1.0));
+                            for (id, name) in saved {
+                                buttons = buttons.push(ui::secondary_button(
+                                    t,
+                                    t!("secret-docker-sudo-saved", name = name.as_str()),
+                                    Some(Message::DockerSudoSaved(id)),
+                                ));
+                            }
+                            info = info.push(buttons);
+                        }
+                        Some(info)
+                    }
+                    _ => None,
+                };
                 column![
                     text(title).size(t.text.h4).color(c.text),
                     ui::caption(t, host.map(Host::label).unwrap_or_default()),
+                    sudo.map_or_else(|| Element::from(Space::new()), Element::from),
                     ui::secret_field(
                         t,
                         &placeholder,
@@ -698,7 +767,7 @@ impl App {
                             .text_size(t.text.md)
                             .into()
                     },
-                    if telnet {
+                    if telnet || matches!(prompt.kind, SecretKind::DockerSudo { .. }) {
                         Space::new().into()
                     } else if self.vault.vault().is_some() {
                         Element::from(
@@ -749,6 +818,117 @@ impl App {
                         Space::new().width(Length::Fill),
                         ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
                         ui::danger_button(t, t!("common-delete"), Some(Message::ConfirmDelete)),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .into()
+            }
+            Modal::ConfirmDockerShell {
+                host_id,
+                container,
+                plugin,
+            } => {
+                let host = self
+                    .host(*host_id)
+                    .map(|h| h.name.clone())
+                    .unwrap_or_default();
+                let sudo = self
+                    .docker
+                    .links
+                    .get(host_id)
+                    .and_then(|l| l.sudo)
+                    .unwrap_or(false);
+                let mut body = column![
+                    text(t!(
+                        "docker-shell-title",
+                        container = sshrust_core::docker_cli::short_container(container),
+                        host = host.as_str()
+                    ))
+                    .size(t.text.h4)
+                    .color(c.text),
+                    text(t!("docker-shell-body", plugin = plugin.as_str()))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                ]
+                .spacing(t.spacing.x(1.5));
+                if sudo {
+                    body = body.push(ui::warning_box(t, t!("docker-shell-sudo")));
+                }
+                column![
+                    body,
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::primary_button(
+                            t,
+                            t!("docker-shell-open"),
+                            Some(Message::ConfirmDockerShell)
+                        ),
+                    ]
+                    .spacing(t.spacing.x(1.0)),
+                ]
+                .spacing(t.spacing.x(2.0))
+                .into()
+            }
+            Modal::ConfirmProposedHosts(proposal) => {
+                let mut list = column![].spacing(t.spacing.x(0.5));
+                for host in proposal.hosts.iter().take(12) {
+                    let mut line = row![
+                        text(host.name.as_str()).size(t.text.md).color(c.text),
+                        text(host.address.as_str())
+                            .size(t.text.sm)
+                            .font(crate::fonts::MONO)
+                            .color(c.text_muted),
+                    ]
+                    .spacing(t.spacing.x(1.0))
+                    .align_y(iced::Alignment::Center);
+                    for tag in &host.tags {
+                        line = line.push(ui::tag_chip(t, tag));
+                    }
+                    list = list.push(line);
+                }
+                if proposal.hosts.len() > 12 {
+                    list = list.push(
+                        text(t!("proposed-hosts-more", count = proposal.hosts.len() - 12))
+                            .size(t.text.sm)
+                            .color(c.text_subtle),
+                    );
+                }
+                let mut body = column![
+                    text(t!(
+                        "proposed-hosts-title",
+                        plugin = proposal.plugin.as_str(),
+                        count = proposal.hosts.len()
+                    ))
+                    .size(t.text.h4)
+                    .color(c.text),
+                    text(t!("proposed-hosts-body", folder = proposal.folder.as_str()))
+                        .size(t.text.md)
+                        .color(c.text_muted),
+                    iced::widget::scrollable(list).height(Length::Shrink),
+                ]
+                .spacing(t.spacing.x(1.5));
+                if !proposal.existing.is_empty() {
+                    body = body.push(
+                        text(t!(
+                            "proposed-hosts-existing",
+                            count = proposal.existing.len()
+                        ))
+                        .size(t.text.sm)
+                        .color(c.text_subtle),
+                    );
+                }
+                column![
+                    body,
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui::ghost_button(t, t!("common-cancel"), Some(Message::CancelModal)),
+                        ui::primary_button(
+                            t,
+                            t!("proposed-hosts-add", count = proposal.hosts.len()),
+                            Some(Message::ConfirmProposedHosts)
+                        ),
                     ]
                     .spacing(t.spacing.x(1.0)),
                 ]
@@ -1028,6 +1208,18 @@ mod tests {
 
     use super::*;
     use crate::form::{AuthChoice, FormMessage, HostForm};
+
+    #[test]
+    fn narrow_pages_get_fewer_card_columns() {
+        // Marges 64, espace 20 : 3 cartes de 240 demandent 760 + 64.
+        assert_eq!(columns_for(1400.0, 20.0, 64.0), 3);
+        assert_eq!(columns_for(824.0, 20.0, 64.0), 3);
+        assert_eq!(columns_for(823.0, 20.0, 64.0), 2);
+        assert_eq!(columns_for(564.0, 20.0, 64.0), 2);
+        assert_eq!(columns_for(563.0, 20.0, 64.0), 1);
+        assert_eq!(columns_for(400.0, 20.0, 64.0), 1);
+        assert_eq!(columns_for(0.0, 20.0, 64.0), 1);
+    }
     use crate::settings::Settings;
 
     fn dir() -> std::path::PathBuf {

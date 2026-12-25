@@ -1,0 +1,13 @@
+# Manifeste du plugin d'exemple. Copier ce fichier et `plugin.wasm` dans
+# `<données>/sshrust/plugins/hello/` (voir README.md de ce dossier).
+id = "hello"
+name = "Hello"
+version = "0.1.0"
+api = "0.1"
+author = "SSHRUST"
+description = { fr = "Plugin d’exemple : un compteur gardé entre deux lancements, la liste de vos hôtes et une note.", en = "Example plugin: a counter kept between launches, your host list and a note." }
+permissions = ["hosts.read", "storage"]
+
+[[section]]
+id = "main"
+title = { fr = "Bonjour", en = "Hello" }

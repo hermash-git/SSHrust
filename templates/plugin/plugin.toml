@@ -1,0 +1,19 @@
+# Manifest of the plugin. The release workflow checks that `version` matches the tag
+# (`v0.1.0` → `0.1.0`) and Cargo.toml.
+id = "my-plugin"
+name = "My plugin"
+version = "0.1.0"
+api = "0.1"
+author = "Your name"
+description = { en = "What the plugin does, in one sentence.", fr = "Ce que fait le plugin, en une phrase." }
+# Only what the plugin needs: "hosts.read", "storage". The user can refuse each one.
+permissions = ["storage"]
+# Your minisign PUBLIC key (`minisign.pub`, second line). SSHRUST keeps it at the first
+# installation and refuses any later release signed by another key.
+public_key = "RWQ...replace-me..."
+
+[[section]]
+id = "main"
+title = { en = "My plugin", fr = "Mon plugin" }
+# "page" (whole screen) or "popup" (window over the current page); the user can change it.
+display = "page"

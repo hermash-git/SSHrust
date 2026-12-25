@@ -49,6 +49,8 @@ fn connection(port: &str, log: Option<Box<LogSpec>>) -> Connection {
             stop_bits: 1,
             flow: FlowControl::None,
         }),
+        exec: None,
+        local: None,
     }
 }
 

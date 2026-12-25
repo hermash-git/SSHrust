@@ -26,7 +26,7 @@ use crate::storage::{Paths, now_secs};
 use crate::tab::{Tab, TabState};
 
 /// Scènes capturées, dans l'ordre (nom du fichier PNG).
-pub const SCENES: [&str; 28] = [
+pub const SCENES: [&str; 29] = [
     "01-accueil",
     "02-formulaire",
     "03-terminal",
@@ -55,6 +55,7 @@ pub const SCENES: [&str; 28] = [
     "26-serie",
     "27-formulaire-serie",
     "28-mots-de-passe",
+    "30-fenetre-snippets",
 ];
 
 /// Dossier de sortie demandé, s'il y en a un.
@@ -253,6 +254,8 @@ impl App {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
+            local: None,
         };
         let grid = app.demo_grid();
         let mut terminal = Tab::new(
@@ -741,6 +744,8 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Telnet,
                     serial: None,
+                    exec: None,
+                    local: None,
                 };
                 let mut tab = Tab::new(
                     500,
@@ -793,6 +798,8 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Serial,
                     serial: Some(sshrust_core::serial::SerialSettings::default()),
+                    exec: None,
+                    local: None,
                 };
                 let mut tab = Tab::new(
                     510,
@@ -853,6 +860,13 @@ impl App {
                     form.section = crate::form::FormSection::Passwords;
                     form.stored_secrets.insert(9001);
                 }
+            }
+            "30-fenetre-snippets" => {
+                // Ctrl+Maj+S dans web-01 (étape 26) : la palette réduite aux snippets.
+                self.panes = None;
+                let _ = self.show_page(crate::app::Page::Terminal);
+                self.set_active(Some(100));
+                let _ = self.open_snippets(Some(100), None);
             }
             "22-reglages-dossier" => {
                 let path = format!("{}/Production", tr("Client A", "Customer A"));

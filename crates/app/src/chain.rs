@@ -34,7 +34,9 @@ pub(crate) enum Step {
     /// Un rebond a été franchi : on lit la clé du saut suivant.
     Next(Task<Message>),
     /// Tout est vérifié : connexion (directe ou par rebonds) et ses secrets.
-    Open(Connection, SecretSlot),
+    /// `Box` : `Connection` est bien plus grande que les autres variantes (clippy
+    /// `large_enum_variant`, plus marqué sous Windows).
+    Open(Box<Connection>, SecretSlot),
     /// Parcours impossible (message pour l'utilisateur).
     Blocked(String),
 }
@@ -114,6 +116,8 @@ impl App {
                 log: None,
                 protocol: sshrust_core::Protocol::Ssh,
                 serial: None,
+                exec: None,
+                local: None,
             },
             SecretSlot::with_jumps(secret, secrets),
         ))
@@ -152,7 +156,7 @@ impl App {
                     return Step::Blocked(t!("chain-jump-removed", name = host.name.as_str()));
                 };
                 Step::Open(
-                    Connection {
+                    Box::new(Connection {
                         host_id: host.id,
                         target,
                         auth: host.auth.clone(),
@@ -160,7 +164,9 @@ impl App {
                         log: None,
                         protocol: sshrust_core::Protocol::Ssh,
                         serial: None,
-                    },
+                        exec: None,
+                        local: None,
+                    }),
                     SecretSlot::with_jumps(secret, chain.secrets),
                 )
             }
@@ -169,7 +175,7 @@ impl App {
                 Step::Blocked(t!("chain-direct-refused", name = host.name.as_str()))
             }
             _ => Step::Open(
-                Connection {
+                Box::new(Connection {
                     host_id: host.id,
                     target,
                     auth: host.auth.clone(),
@@ -177,7 +183,9 @@ impl App {
                     log: None,
                     protocol: sshrust_core::Protocol::Ssh,
                     serial: None,
-                },
+                    exec: None,
+                    local: None,
+                }),
                 SecretSlot::new(secret),
             ),
         }
@@ -231,7 +239,7 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use sshrust_core::{HostAuth, HostStore};
@@ -242,7 +250,7 @@ mod tests {
 
     /// Application sur un dossier temporaire : bastion (1) ← interne (2) ← base (3), et un
     /// hôte direct (4). Tous par mot de passe.
-    fn app() -> App {
+    pub(crate) fn app() -> App {
         static N: AtomicU32 = AtomicU32::new(0);
         let root = std::env::temp_dir().join(format!(
             "sshrust-chain-{}-{}",

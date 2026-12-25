@@ -76,6 +76,7 @@ shortcut-split-right = Split right
 shortcut-split-down = Split down
 shortcut-close-pane = Close pane
 shortcut-broadcast = Type in all panes
+shortcut-snippets = Snippets window
 settings-lock-never = Never
 settings-auto-lock = Automatic lock
 settings-auto-lock-hint = After this long without keyboard, click or scroll, the keychain locks itself.
@@ -243,6 +244,11 @@ palette-run-in = Run in { $title }
 palette-open = Open
 palette-search = Search a host, an action, a snippet…
 palette-help = ↑ ↓ navigate      ↵ open      Tab switch filter      { key-escape } close
+palette-snippets-to = to { $title }
+palette-snippets-no-session = no connected session: Enter opens the snippet in its page
+palette-snippets-help = ↑ ↓ choose      ↵ send      { key-escape } close
+palette-snippets-manage = Manage snippets
+palette-snippets-search = Search a snippet…
 common-save = Save
 
 ## Host form
@@ -664,6 +670,7 @@ form-highlighting-hint = Rules for this host only, before personal rules and pre
 form-section-buttons = Buttons
 form-buttons-hint = Snippets shown as buttons below this host’s terminal; a click sends the command to the displayed session. Saved with the host.
 buttons-edit = Edit
+buttons-more = More buttons from the bar
 buttons-none = No buttons: the bar is not shown for this host.
 buttons-no-snippets = No saved snippets: create them first on the Snippets page.
 buttons-full = { $max } buttons at most.
@@ -837,6 +844,199 @@ palette-filter-passwords = Passwords
 palette-type-password = Type the password "{ $name }"
 secret-session-password-title = Password "{ $name }"
 secret-session-password = Password to type in the session
+secret-docker-sudo-title = Use sudo for Docker?
+secret-docker-sudo = sudo password
+secret-docker-sudo-info = Docker refuses this user. SSHRUST can run Docker with sudo: the password goes to sudo on the server, never to the plugin, and is kept for this connection only. Root access. Cancel = Docker without sudo.
+secret-docker-sudo-retry = Password refused by sudo.
+secret-docker-sudo-saved = Use "{ $name }"
 keychain-kind-session-password = password "{ $name }"
 settings-password-prompts = Offer saved passwords
 settings-password-prompts-hint = When a password prompt shows up, a bar offers to type the host's one. Nothing is ever sent without a click.
+
+## Plugins (step 27a)
+nav-plugins = Plugins
+settings-section-plugins = Plugins
+status-plugin = Plugin “{ $name }” · unofficial · sees no secret
+palette-plugin-section = { $name }
+palette-plugin-detail = Plugin { $plugin }
+plugin-permission-hosts-read = Read the host list (names, addresses, users; never a secret)
+plugin-permission-storage = Keep its own data (1 MiB at most)
+plugin-permission-docker = Use Docker on the chosen hosts (through the SSH connection)
+plugin-permission-tailscale-read = Read the Tailscale status of this computer (machine names, addresses, tags; never a key)
+plugin-permission-hosts-propose = Propose hosts to add (SSHRUST asks you every time; never deletes or changes a host)
+plugins-docker-root = Docker access = root access: this plugin will be able to do anything on the ticked hosts (run containers, read their files).
+plugins-docker-hosts = Hosts where Docker is allowed:
+plugins-docker-no-host = No SSH host saved.
+err-plugin-docker-host = Docker is not allowed on this host (tick it in the plugin card)
+docker-link-lost = SSH connection lost
+docker-link-failed = Docker on { $name }: { $error }
+docker-shell-title = Open a shell in “{ $container }” on { $host }?
+docker-shell-body = The plugin “{ $plugin }” asks to open a terminal in this container. What you type there runs in the container; the plugin does not see this terminal.
+docker-shell-sudo = This host reaches Docker through sudo: sudo will ask for your password in the terminal.
+docker-shell-open = Open the shell
+docker-shell-busy = A connection to { $name } is already in progress: try again in a moment.
+proposed-hosts-title = { $plugin } proposes { $count ->
+    [one] one host
+   *[other] { $count } hosts
+}
+proposed-hosts-body = They will be added to the “{ $folder }” folder. Nothing else changes, and each host key is confirmed at the first connection.
+proposed-hosts-more = …and { $count } more
+proposed-hosts-existing = { $count ->
+    [one] One machine is already in your hosts (same address): left as it is.
+   *[other] { $count } machines are already in your hosts (same address): left as they are.
+}
+proposed-hosts-add = { $count ->
+    [one] Add the host
+   *[other] Add { $count } hosts
+}
+plugin-gone = Plugin not found
+plugin-gone-detail = The plugin list changed. Open Settings › Plugins.
+plugin-unofficial = Unofficial plugin
+plugin-header-detail = { $section } · by { $author } · SSHRUST is not responsible for it
+plugin-author-unknown = unknown author
+plugin-settings-link = Plugin settings
+plugin-stopped = Plugin stopped: { $reason }
+plugin-restart = Restart the plugin
+plugin-loading = Starting the plugin…
+plugin-refused = Request “{ $request }” refused: { $reason }
+plugins-warning = A plugin is a program written by someone else. It runs isolated: it sees no secret, has no access to files or the network, and only does what you allow below.
+plugins-folder = Plugin folder (one subfolder per plugin: plugin.toml and plugin.wasm)
+plugins-rescan = Refresh
+plugins-none = No plugin installed.
+plugins-status-new = Needs approval
+plugins-status-changed = Changed: needs approval again
+plugins-status-more = Asks for new permissions
+plugins-status-disabled = Disabled
+plugins-status-stopped = Stopped
+plugins-status-on = Running
+plugins-author = Author: { $author }
+plugins-no-permission = This plugin asks for no permission.
+plugins-ask-warning = UNOFFICIAL plugin: SSHRUST has not checked this program and is not responsible for it. Only allow it if you trust its author.
+plugins-ask-permissions = Requested permissions (you may refuse some):
+plugins-approve = Allow and enable
+plugins-cancel = Cancel
+plugins-changed-detail = The plugin file changed since you allowed it: it will not run until you allow it again.
+plugins-more-detail = This version also asks for: { $permissions }.
+plugins-review = Review and allow…
+plugins-enabled = Enabled
+plugins-forget = Remove the approval
+plugins-rejected = Folder “{ $folder }” ignored: { $reason }
+plugins-approvals-unreadable = Approval file unreadable, no plugin runs: { $error }
+plugins-save-failed = Approval not saved: { $error }
+err-plugin-folder = the folder “{ $folder }” holds the plugin “{ $id }”: they must have the same name
+err-plugin-missing = { $file } is missing
+err-plugin-too-large = module too large ({ $size } MB, 32 at most)
+err-plugin-changed = the module changed since it was allowed
+err-plugin-io = cannot read: { $error }
+err-manifest-syntax = unreadable plugin.toml: { $error }
+err-manifest-id = invalid id “{ $id }” (3 to 40 characters: a-z, 0-9, -)
+err-manifest-version = invalid version “{ $version }” (expected x.y.z)
+err-plugin-api = written for plugin API { $found }, this SSHRUST understands { $supported }
+err-manifest-name = invalid name “{ $name }” (1 to 32 characters)
+err-manifest-reserved = “{ $name }” is a name reserved for SSHRUST
+err-manifest-sections = too many sections ({ $count }, 2 at most)
+err-manifest-section-id = invalid or duplicate section id “{ $id }”
+err-manifest-duplicate = permission “{ $permission }” asked twice
+err-plugin-invalid = invalid WebAssembly module: { $error }
+err-plugin-imports = the module asks for { $imports }: a plugin may not import anything
+err-plugin-export = missing or wrong export: { $export }
+err-plugin-start = cannot start: { $error }
+err-plugin-too-long = it computed too long without answering
+err-plugin-memory = it wanted too much memory (64 MiB at most)
+err-plugin-crashed = it crashed ({ $error })
+err-plugin-bad-response = invalid response ({ $error })
+err-plugin-stopped = it is already stopped
+err-plugin-loop = it chained requests endlessly
+err-plugin-not-granted = permission not granted ({ $permission })
+err-plugin-storage-key = invalid storage key
+err-plugin-storage-full = storage full (1 MiB at most)
+err-plugin-storage-io = storage not saved: { $error }
+err-manifest-public-key = invalid public key (a minisign public key is expected)
+err-package-repo = “{ $repo }” is not a GitHub repository (expected: owner/name)
+err-package-json = unreadable release description: { $error }
+err-package-tag = the release tag “{ $tag }” is not a version (expected: v1.2.3)
+err-package-none = the release holds no plugin for version { $version }
+err-package-several = the release holds several plugins for version { $version }
+err-package-missing = { $file } is missing from the release
+err-package-too-large = { $file } is too large ({ $size } bytes)
+err-package-not-text = { $file } is not UTF-8 text
+err-package-no-key = the manifest has no public_key: a plugin installed from GitHub must be signed
+err-package-key-changed = the plugin is now signed by key { $found }, not by key { $pinned } kept at installation. To accept the new key, uninstall the plugin then install it again.
+err-package-bad-signature = invalid signature for { $file }
+err-package-other-file = the signature of { $file } names another file
+err-package-id = the manifest is for plugin “{ $manifest }”, the release for “{ $release }”
+err-package-version = the manifest is for version { $manifest }, the release for { $release }
+err-package-not-newer = version { $found } is not newer than the installed { $installed }
+plugins-install-title = Install from GitHub
+plugins-install-placeholder = owner/repository
+plugins-install-button = Install
+plugins-install-fetching = Looking in github.com/{ $repo }…
+plugins-install-failed = Cannot install: { $error }
+plugins-install-none = no published release in github.com/{ $repo }
+plugins-install-insecure = download address refused (https required): { $url }
+plugins-install-from = From github.com/{ $repo } · version { $version } · signatures checked
+plugins-install-key = Author’s key: { $key }. It is kept: updates will have to be signed by it.
+plugins-update-key = Update from version { $version }, signed by the kept key { $key }
+plugins-install-confirm = Install and allow
+plugins-update-confirm = Update to { $version }
+plugins-install-conflict = a plugin “{ $id }” is already there (copied by hand or installed from another repository): uninstall it first
+plugins-install-done = Plugin “{ $name }” { $version } installed
+plugins-source-github = Installed from github.com/{ $repo } · key { $key }
+plugins-source-manual = Installed by hand (plugin folder)
+plugins-check-update = Check for an update
+plugins-up-to-date = “{ $name }” is up to date ({ $version })
+plugins-rollback = Go back to version { $version }
+plugins-uninstall = Uninstall
+plugins-uninstall-confirm = Uninstall “{ $name }”? Its files and data will be erased.
+plugins-uninstall-yes = Uninstall
+plugins-action-failed = Operation failed: { $error }
+plugins-rolled-back = Plugin “{ $name }” rolled back to version { $version }
+plugins-uninstalled = Plugin “{ $name }” uninstalled
+
+# Plugins page (27b-1b)
+page-plugins = Plugins
+plugins-subtitle = Install, approve and update plugins. Each one runs isolated and only does what you allow.
+status-plugins = Plugins: installation, approvals and updates
+plugins-moved = Plugins are managed on their own page, in the left sidebar.
+plugins-open-page = Open the Plugins page
+plugins-section-display = “{ $section }” section: open as
+plugins-display-page = Page
+plugins-display-popup = Window
+plugin-popup-close = Close
+palette-install-plugin = Install a plugin from GitHub
+
+# Official plugins and updates (27b-2)
+plugin-official = Official plugin
+plugin-header-detail-official = { $section } · by { $author } · official plugin verified by SSHRUST
+status-plugin-official = Plugin “{ $name }” · official · sees no secret
+plugins-install-official-key = Signed by the SSHRUST “plugins” key.
+plugins-official-note = OFFICIAL plugin: its repository is in the signed SSHRUST list and this package is signed by the “plugins” key. Like any other plugin, it runs isolated and only does what you allow.
+plugins-checking = Checking the official list and updates…
+plugins-check-failed = Check failed: { $error }
+plugins-official-unavailable = The official list is not available yet: all plugins are community plugins.
+plugins-official-list = Official list #{ $serial } verified.
+plugins-official-none = The official list has not been downloaded yet.
+plugins-check-now = Check now
+plugins-revoked = Version { $version } of this plugin was withdrawn: it no longer runs. Update or uninstall it.
+plugins-update-available = Update available: { $version }
+plugins-update-now = Update
+nav-plugin-updates = { $count } ↑
+err-package-reserved = The id “{ $id }” is reserved for the official plugin published by { $official }.
+err-package-revoked = Version { $version } of “{ $id }” was withdrawn.
+err-official-signature = Official list refused: { $error }
+err-official-syntax = Unreadable official list: { $error }
+err-official-entry = Official list refused, invalid entry: { $entry }
+err-official-older = Official list #{ $found } refused: older than list #{ $known } already kept.
+
+## Step 30 · Local terminal
+local-label = Local
+local-pill = Local · this machine
+local-open = + Local terminal
+palette-open-local = Open a local terminal
+settings-local-shell = Local shell
+settings-local-shell-hint = Program then arguments, for the next local tabs (Ctrl { $shift } N). Empty = the system shell.
+err-local-shell = cannot start the local shell “{ $program }”: { $error }
+app-session-ended-title = Session ended
+local-ended = The local shell stopped.
+local-ended-code = The local shell stopped (code { $code }).
+local-restart = Restart

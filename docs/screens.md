@@ -49,10 +49,12 @@ Goal: the main screen, the one used most.
 - Status bar at the bottom: connected host, session duration, useful shortcuts.
 - Shortcuts: new tab, close tab, switch between tabs.
 - If the connection is lost: banner at the top of the area with "Reconnect" and "Close".
-- Button bar [v0.3]: below the terminal, only for hosts that have buttons; one click sends the snippet to the displayed session (no confirmation), buttons greyed out while disconnected, command shown on hover, "Edit" opens the host's Buttons section. Hidden everywhere with Ctrl+Shift+B, the palette or Settings › Terminal; the terminal takes the room back.
+- Button bar [v0.3]: below the terminal, only for hosts that have buttons; one click sends the snippet to the displayed session (no confirmation), buttons greyed out while disconnected, command shown on hover, "Edit" opens the host's Buttons section. A button is never cut [v0.4]: in a narrow pane, the buttons that fit whole, then "⋯" (snippets window on the bar's buttons). Hidden everywhere with Ctrl+Shift+B, the palette or Settings › Terminal; the terminal takes the room back.
 - Session log [v0.3]: a "Log" badge in the session header when the session is logged (file path on hover); if the file cannot be written, a line in the terminal says so and the session goes on without a log.
 - Telnet [v0.3]: a red "Telnet · unencrypted" pill in the session header and in the status bar (also on the host card), which cannot be hidden; no SFTP link, no automatic reconnection. A logon action secret is asked every time, with a red warning and no "Remember" or keychain option.
 - Serial [v0.3]: a neutral "Serial · 9600 8N1" pill (line settings) in the session header, the status bar and on the host card; no SFTP link, no automatic reconnection (unplugged cable: plug it back, then "Reconnect").
+- Local terminal [v0.4]: "+ Local terminal" in the tab bar (also on the empty Terminal page), Ctrl+Shift+N or the palette; tab titled with the shell's name, violet "Local · this machine" pill in the session header and the status bar instead of host and algorithms; no SFTP link, no button bar, no password button. After `exit`: neutral banner "Session ended · The local shell stopped (code N)" with "Restart" / "Close". Shell chosen in Settings › Terminal › "Local shell" (empty = system shell).
+- Snippets window [v0.4]: Ctrl+Shift+S, the command palette reduced to snippets (no filters): title "Snippets · to <session>", search, ↑↓, Enter sends to the displayed session only, Esc closes, "Manage snippets" link to the Snippets page.
 - Server passwords [v0.3]: a "Password" link in the session header when the host has passwords; when a password prompt is on the cursor line, a bar at the top right of the terminal offers "Type “sudo” (Ctrl+Shift+P)", "Other…" (several passwords: palette) and "Ignore"; the grid does not change size and nothing is sent without a click.
 - Split panes [v0.3]: 2 to 4 panes (Ctrl+Shift+D, Ctrl+Shift+E; "Split" and "Close pane" in the tab bar), each with its own session header, terminal and button bar; the active pane has a primary-colour frame, an empty pane says "Click a tab or drag it here". Dragging a tab highlights the pane under the pointer. Shared typing (Ctrl+Shift+I, "Shared typing" button): red banner on the right of the tab bar ("Typing goes to all N panes", "Stop") and red frames on every pane while it is on.
 
@@ -68,6 +70,7 @@ Goal: the main screen, the one used most.
 - [v0.3] Highlighting: network presets (off by default, each with a sample in its colour) and personal rules for all sessions (word or regex, theme colour, order = priority).
 - [v0.3] Terminal: show or hide the button bar.
 - [v0.3] Session logs: warning, "Log every session" switch, folder (Choose…, Default), file name template with an example, timestamps, new file after 10 / 50 / 100 / 500 MB.
+- [v0.4] Plugins: warning (a plugin is someone else’s program, isolated, sees no secret), plugin folder with "Refresh", one card per plugin (name, version, author, description, "Unofficial plugin" pill, status: to allow, changed, asks for new permissions, disabled, stopped, active), approval inline with a red "unofficial" box and one switch per permission, "Enabled" switch, per-permission revocation, "Remove approval"; refused folders listed with their reason.
 - [final]: accent colour, custom shortcuts, behaviour on close, backup and restore.
 - Layout: page with sections on the left.
 
@@ -90,6 +93,41 @@ Goal: the main screen, the one used most.
 ## 9. Command snippets [final]
 
 - List: name, command, "Run in the active session" button.
+
+## 10. Plugin page [v0.4]
+
+- Sidebar: a "PLUGINS" group under "SECURITY", always headed by a "Plugins" entry (number of plugins, or "N ↑" when updates are available), then up to two sections per plugin (title from its manifest, in the interface language); also in the command palette.
+- A section opens as a page (whole screen) or as a window over the current page (at most 760 × 600, Escape or "Close"); the plugin chooses the default, the user chooses per section on the Plugins page.
+- Header drawn by SSHRUST that the plugin cannot hide: name · version · green "Official plugin" or orange "Unofficial plugin" pill · section · author · "SSHRUST is not responsible for it" · link to its settings.
+- Below: the page described by the plugin (columns, rows, cards, texts, buttons, fields, switches, lists, tables, log, badges), drawn with the SSHRUST theme. No password field.
+- Stopped plugin: the reason (too long, too much memory, crash, invalid answer) and "Restart". Refused request: message on the page.
+- Status bar: "Plugin … · official" or "· unofficial", "· sees no secret".
+
+## 11. Plugins page [v0.4]
+
+- Warning (a plugin is someone else’s program, isolated), plugin folder and "Refresh".
+- "Install from GitHub": `owner/repository` field → confirmation card **before anything is written**: name, version, origin, signing key, permissions with one switch each, green "official" box or red "unofficial, SSHRUST is not responsible" box.
+- State of the last check ("Official list #N verified", error) and "Check now".
+- One card per plugin: status, pill, origin and key, "Enabled", one switch per permission, Page / Window per section, "Remove the approval", "Update available: X" + "Update", "Check for an update", "Go back to version …", "Uninstall" (confirmed). A withdrawn version shows a red box and does not run.
+
+## 12. Docker plugin [v0.4]
+
+- Official plugin developed in `plugins/docker/` (its own repository at v0.4.0). One section "Docker"; it asks for `docker`, `hosts.read` and `storage`.
+- Top: host choice (hosts where you ticked Docker; the last one is remembered), engine badge "Docker 27.3.1 · API 1.47", "Refresh". Tabs Containers / Images / Volumes / Networks / Compose. Nothing is asked to Docker before the page is shown.
+- Containers: switch "Also show stopped containers", table name · image · state · ports. A row opens a card: name, running/stopped pill, short id, "Start" or "Stop", "Restart", "Statistics" (one line like `docker stats`), "Delete" in two clicks (red box). Live log below (last 200 lines, then followed; 500 lines kept), "Stop following".
+- Images, volumes, networks: a table; a row gives "Delete" in two clicks. The daemon's refusals are shown as they are (for example HTTP 409 or 403).
+- Running container card: "Shell" first. SSHRUST asks "Open a shell in “web” on docker?" (plugin name; with sudo, a box says sudo will ask its password in the terminal), then opens a terminal tab "docker · web".
+- Compose tab: table project · status · files. A row gives "Start (up -d)", "Restart", "Pull images" and "Stop and remove (down)" in two clicks (box: volumes are kept); "Running…" while the command runs, then "Done." and the command output, or the exit code and the error output.
+- No host ticked: the page says where to tick one (the plugin card on the Plugins page).
+
+## 13. Tailscale plugin [v0.4]
+
+- Official plugin developed in `plugins/tailscale/` (its own repository at v0.4.0), read only. One section "Tailscale"; it asks for `tailscale.read`, `hosts.propose` and `hosts.read`. Its sidebar badge says "3 online" (green), "stopped" (orange), "error" or "missing" (red).
+- Top: "Tailscale", badge "N online" or the state, MagicDNS suffix, "Refresh".
+- Filter field (name, address, OS, tag), switch "Offline too" (offline machines hidden by default), "Add to SSHRUST (N)" (machines shown, not this computer, not already in SSHRUST).
+- Table name · status · OS · address (MagicDNS) · IP · tags · last seen · SSHRUST ("yes" when the address is already a host). A row proposes that machine alone.
+- SSHRUST window "Tailscale proposes N hosts": folder, list with names, addresses and tags, "N machines are already in your hosts", Cancel / "Add N hosts". Then a line "N added, M already there."
+- Tailscale missing, daemon not answering or stopped: a box says what to do ("install it", "is the service running?", "tailscale up"), and "Refresh".
 
 ## Cross-cutting
 

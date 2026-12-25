@@ -923,6 +923,8 @@ mod tests {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
+            local: None,
         };
         SftpTab::new(1, "SFTP".into(), connection, SecretSlot::default(), home)
     }

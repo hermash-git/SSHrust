@@ -126,6 +126,11 @@ pub fn core(error: &Error) -> String {
         Error::Agent(problem) => t!("err-agent", error = agent(problem)),
         Error::Timeout { addr } => t!("err-timeout", addr = addr.as_str()),
         Error::Serial { port, source } => serial(port, source),
+        Error::Local { program, source } => t!(
+            "err-local-shell",
+            program = program.as_str(),
+            error = source.to_string()
+        ),
         Error::Jump { jump, source } => t!("err-jump", jump = jump.as_str(), error = core(source)),
         Error::JumpRefused {
             jump,
@@ -306,6 +311,152 @@ pub fn master(problem: MasterProblem) -> String {
     match problem {
         MasterProblem::TooShort => t!("err-master-too-short", min = sshrust_vault::MIN_MASTER_LEN),
         MasterProblem::Mismatch => t!("err-master-mismatch"),
+    }
+}
+
+/// Plugin refusé à la lecture de son dossier.
+pub fn plugin_find(error: &sshrust_plugin::FindError) -> String {
+    use sshrust_plugin::FindError as E;
+    match error {
+        E::Manifest(e) => manifest(e),
+        E::FolderName { folder, id } => {
+            t!(
+                "err-plugin-folder",
+                folder = folder.as_str(),
+                id = id.as_str()
+            )
+        }
+        E::Missing(file) => t!("err-plugin-missing", file = *file),
+        E::TooLarge(size) => t!("err-plugin-too-large", size = size / (1024 * 1024)),
+        E::Changed => t!("err-plugin-changed"),
+        E::Io(detail) => t!("err-plugin-io", error = detail.as_str()),
+    }
+}
+
+/// Manifeste (`plugin.toml`) refusé.
+pub fn manifest(error: &sshrust_plugin::ManifestError) -> String {
+    use sshrust_plugin::ManifestError as E;
+    match error {
+        E::Syntax(detail) => t!("err-manifest-syntax", error = detail.as_str()),
+        E::Id(id) => t!("err-manifest-id", id = id.as_str()),
+        E::Version(v) => t!("err-manifest-version", version = v.as_str()),
+        E::Api { found, supported } => t!(
+            "err-plugin-api",
+            found = found.as_str(),
+            supported = supported.as_str()
+        ),
+        E::Name(name) => t!("err-manifest-name", name = name.as_str()),
+        E::Reserved(name) => t!("err-manifest-reserved", name = name.as_str()),
+        E::TooManySections(n) => t!("err-manifest-sections", count = *n),
+        E::SectionId(id) => t!("err-manifest-section-id", id = id.as_str()),
+        E::DuplicatePermission(p) => t!("err-manifest-duplicate", permission = *p),
+        E::PublicKey(_) => t!("err-manifest-public-key"),
+    }
+}
+
+/// Plugin publié sur GitHub refusé (release, signatures, clé retenue).
+pub fn plugin_package(error: &sshrust_plugin::package::PackageError) -> String {
+    use sshrust_plugin::package::PackageError as E;
+    match error {
+        E::Repo(repo) => t!("err-package-repo", repo = repo.as_str()),
+        E::BadJson(detail) => t!("err-package-json", error = detail.as_str()),
+        E::Tag(tag) => t!("err-package-tag", tag = tag.as_str()),
+        E::NoPackage(version) => t!("err-package-none", version = version.as_str()),
+        E::SeveralPackages(version) => t!("err-package-several", version = version.as_str()),
+        E::Missing(file) => t!("err-package-missing", file = file.as_str()),
+        E::TooLarge { name, size } => {
+            t!("err-package-too-large", file = name.as_str(), size = *size)
+        }
+        E::NotText(file) => t!("err-package-not-text", file = file.as_str()),
+        E::Manifest(e) => manifest(e),
+        E::NoKey => t!("err-package-no-key"),
+        E::KeyChanged { pinned, found } => t!(
+            "err-package-key-changed",
+            pinned = pinned.as_str(),
+            found = found.as_str()
+        ),
+        E::BadSignature(file) => t!("err-package-bad-signature", file = file.as_str()),
+        E::OtherFile(file) => t!("err-package-other-file", file = file.as_str()),
+        E::IdMismatch { manifest, release } => t!(
+            "err-package-id",
+            manifest = manifest.as_str(),
+            release = release.as_str()
+        ),
+        E::VersionMismatch { manifest, release } => t!(
+            "err-package-version",
+            manifest = manifest.as_str(),
+            release = release.as_str()
+        ),
+        E::NotNewer { installed, found } => t!(
+            "err-package-not-newer",
+            installed = installed.as_str(),
+            found = found.as_str()
+        ),
+        E::Reserved { id, official } => t!(
+            "err-package-reserved",
+            id = id.as_str(),
+            official = official.as_str()
+        ),
+        E::Revoked { id, version } => t!(
+            "err-package-revoked",
+            id = id.as_str(),
+            version = version.as_str()
+        ),
+    }
+}
+
+/// Liste des plugins officiels refusée.
+pub fn official(error: &sshrust_plugin::official::OfficialError) -> String {
+    use sshrust_plugin::official::OfficialError as E;
+    match error {
+        E::Signature(e) => t!("err-official-signature", error = plugin_package(e)),
+        E::Syntax(detail) => t!("err-official-syntax", error = detail.as_str()),
+        E::Entry(entry) => t!("err-official-entry", entry = entry.as_str()),
+        E::Older { known, found } => t!("err-official-older", known = *known, found = *found),
+    }
+}
+
+/// Plugin arrêté (chargement impossible, limite dépassée, plantage).
+pub fn plugin_stop(stop: &sshrust_plugin::Stop) -> String {
+    use sshrust_plugin::{LoadError as L, RunError as R, Stop};
+    match stop {
+        Stop::Load(L::TooLarge(size)) => {
+            t!("err-plugin-too-large", size = size / (1024 * 1024))
+        }
+        Stop::Load(L::Invalid(detail)) => t!("err-plugin-invalid", error = detail.as_str()),
+        Stop::Load(L::Imports(list)) => t!("err-plugin-imports", imports = list.as_str()),
+        Stop::Load(L::Export(export)) => t!("err-plugin-export", export = *export),
+        Stop::Load(L::Api { found, supported }) => t!(
+            "err-plugin-api",
+            found = found.to_string(),
+            supported = supported.to_string()
+        ),
+        Stop::Load(L::Start(detail)) => t!("err-plugin-start", error = detail.as_str()),
+        Stop::Run(R::TooLong) => t!("err-plugin-too-long"),
+        Stop::Run(R::TooMuchMemory) => t!("err-plugin-memory"),
+        Stop::Run(R::Crashed(detail)) => t!("err-plugin-crashed", error = detail.as_str()),
+        Stop::Run(R::BadResponse(detail)) => {
+            t!("err-plugin-bad-response", error = detail.as_str())
+        }
+        Stop::Run(R::Stopped) => t!("err-plugin-stopped"),
+        Stop::RequestLoop => t!("err-plugin-loop"),
+    }
+}
+
+/// Demande d'un plugin refusée par SSHRUST.
+pub fn plugin_refusal(reason: &sshrust_plugin::Refusal) -> String {
+    use sshrust_plugin::{Refusal, StorageError};
+    match reason {
+        Refusal::NotGranted(permission) => t!(
+            "err-plugin-not-granted",
+            permission = crate::plugin_view::permission_label(*permission)
+        ),
+        Refusal::Storage(StorageError::Key) => t!("err-plugin-storage-key"),
+        Refusal::Storage(StorageError::Full) => t!("err-plugin-storage-full"),
+        Refusal::Storage(StorageError::Io(detail)) => {
+            t!("err-plugin-storage-io", error = detail.as_str())
+        }
+        Refusal::DockerHost(_) => t!("err-plugin-docker-host"),
     }
 }
 

@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+// Faux `docker` du serveur de test du conteneur Pi (étape 28c), qui n'a pas Docker. Outil de
+// TEST seulement. `docker system dial-stdio` relie l'entrée et la sortie standard au faux
+// démon (socket lu dans ~/sshtest/run/fakedocker.target, sinon ~/sshtest/run/docker.sock).
+// Si ~/sshtest/run/fakedocker.mode contient « denied », le démon refuse l'utilisateur
+// (comme hors du groupe docker), sauf sous le faux sudo (FAKE_SUDO=1).
+// `docker compose ls|up|down|restart|pull` jouent sur ~/sshtest/run/fakecompose.json et
+// `docker exec -it ID sh -c …` lance un vrai shell (FAKE_CONTAINER=ID) s'il a un terminal.
+// Chaque appel est noté (arguments tels que reçus, en JSON) dans ~/sshtest/run/fakedocker-calls.log.
+const fs = require("fs");
+const net = require("net");
+const path = require("path");
+// Le script est installé dans ~/sshtest/tools/bin : le dossier run est deux niveaux au-dessus
+// (le HOME des sessions de test est ailleurs).
+const run = path.resolve(__dirname, "..", "..", "run");
+const read = (name) => { try { return fs.readFileSync(path.join(run, name), "utf8").trim(); } catch { return ""; } };
+const args = process.argv.slice(2);
+const sock = read("fakedocker.target") || path.join(run, "docker.sock");
+const denied = read("fakedocker.mode") === "denied" && process.env.FAKE_SUDO !== "1";
+function fail(message, code = 1) { process.stderr.write(message + "\n"); process.exit(code); }
+try { fs.appendFileSync(path.join(run, "fakedocker-calls.log"), JSON.stringify(args) + "\n"); } catch {}
+const deniedText = `permission denied while trying to connect to the Docker daemon socket at unix://${sock}: connect: permission denied`;
+const composeFile = path.join(run, "fakecompose.json");
+function projects() {
+  try { return JSON.parse(fs.readFileSync(composeFile, "utf8")); }
+  catch { return [{ Name: "web", Status: "running(1)", ConfigFiles: "/srv/web/compose.yml" }]; }
+}
+
+if (args[0] === "system" && args[1] === "dial-stdio") {
+  if (denied) fail(`permission denied while trying to connect to the Docker daemon socket at unix://${sock}: connect: permission denied`);
+  const conn = net.connect(sock);
+  conn.on("error", (e) => fail(`Cannot connect to the Docker daemon at unix://${sock}. Is the docker daemon running? (${e.code})`));
+  process.stdin.pipe(conn);
+  conn.pipe(process.stdout);
+  conn.on("end", () => process.exit(0));
+} else if (args[0] === "compose") {
+  if (denied) fail(deniedText);
+  if (args[1] === "ls") {
+    process.stdout.write(JSON.stringify(projects()) + "\n");
+    process.exit(0);
+  }
+  let project = null; const files = []; let i = 1;
+  while (i < args.length && args[i].startsWith("-")) {
+    if (args[i] === "-p") project = args[i + 1];
+    else if (args[i] === "-f") files.push(args[i + 1]);
+    else fail(`unknown flag: ${args[i]}`);
+    i += 2;
+  }
+  const action = args.slice(i).join(" ");
+  const list = projects();
+  const found = list.find((p) => p.Name === project);
+  if (!found) fail(`no configuration file provided: not found (project ${JSON.stringify(project)})`);
+  const verbs = { "up -d": ["Started", "running(1)"], down: ["Removed", "exited(1)"], restart: ["Restarted", "running(1)"], pull: ["Pulled", found.Status] };
+  if (!verbs[action]) fail(`unknown compose command: ${action}`);
+  const [verb, status] = verbs[action];
+  found.Status = status;
+  fs.writeFileSync(composeFile, JSON.stringify(list));
+  process.stderr.write(` Container ${project}-1  ${verb}\n`);
+  process.exit(0);
+} else if (args[0] === "exec" && args[1] === "-it") {
+  if (denied) fail(deniedText);
+  if (!process.stdin.isTTY) fail("the input device is not a TTY");
+  const [id, ...command] = args.slice(2);
+  const child = require("child_process").spawnSync(command[0], command.slice(1), {
+    stdio: "inherit",
+    env: { ...process.env, FAKE_CONTAINER: id },
+  });
+  process.exit(child.status ?? 1);
+} else {
+  fail(`docker: '${args.join(" ")}' is not a docker command.`);
+}

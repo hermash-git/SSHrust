@@ -1,0 +1,22 @@
+[package]
+name = "sshrust-plugin-tailscale"
+description = "Plugin officiel de SSHRUST : les machines de votre tailnet en hôtes, en lecture seule"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Module WebAssembly chargé par SSHRUST (`rlib` en plus pour les tests sur la machine).
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sshrust-plugin-sdk = { path = "../../crates/plugin-sdk" }
+
+[lints.rust]
+# `deny` et non `forbid` : `plugin!` autorise localement `#[unsafe(no_mangle)]` sur ses exports.
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

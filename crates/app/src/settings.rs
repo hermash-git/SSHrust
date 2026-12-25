@@ -79,6 +79,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// Dernière recherche de mise à jour (secondes Unix).
     pub last_update_check: u64,
+    /// Dernière vérification des plugins : liste officielle et mises à jour (secondes Unix).
+    pub last_plugin_check: u64,
     /// Préréglages de surlignage activés (aucun par défaut : beaucoup d'utilisateurs ne
     /// gèrent pas d'équipements réseau).
     pub highlight_presets: Vec<Preset>,
@@ -86,6 +88,9 @@ pub struct Settings {
     pub show_button_bar: bool,
     /// Proposer un mot de passe enregistré quand une invite apparaît (rien ne part sans geste).
     pub password_prompts: bool,
+    /// Shell du terminal local (étape 30) : programme puis arguments ; vide = celui du
+    /// système (`$SHELL` en shell de connexion, PowerShell sous Windows).
+    pub local_shell: String,
     /// Journaliser toutes les sessions terminal (sinon : seulement les hôtes qui le demandent).
     pub log_all: bool,
     /// Dossier des journaux (absent = `Documents/SSHRUST/logs`).
@@ -97,6 +102,10 @@ pub struct Settings {
     pub log_timestamps: bool,
     /// Taille d’un fichier avant de passer au suivant (Mo, une des `SIZE_CHOICES_MB`).
     pub log_max_mb: u32,
+    /// Affichage choisi par l’utilisateur pour une section de plugin (`"<plugin>/<section>"`),
+    /// s’il diffère de celui que demande le plugin.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plugin_display: std::collections::BTreeMap<String, sshrust_plugin::SectionDisplay>,
     /// Règles de surlignage globales (`[[highlight]]`), après celles de l'hôte.
     #[serde(rename = "highlight")]
     pub highlights: Vec<HighlightRule>,
@@ -114,14 +123,17 @@ impl Default for Settings {
             auto_lock_minutes: 15,
             check_updates: true,
             last_update_check: 0,
+            last_plugin_check: 0,
             show_button_bar: true,
             password_prompts: true,
+            local_shell: String::new(),
             log_all: false,
             log_dir: None,
             log_name: crate::session_log::DEFAULT_TEMPLATE.into(),
             log_timestamps: false,
             log_max_mb: crate::session_log::DEFAULT_SIZE_MB,
             highlight_presets: Vec::new(),
+            plugin_display: std::collections::BTreeMap::new(),
             highlights: Vec::new(),
         }
     }
@@ -227,14 +239,17 @@ mod tests {
             auto_lock_minutes: 0,
             check_updates: false,
             last_update_check: 1_765_600_000,
+            last_plugin_check: 1_765_600_100,
             show_button_bar: false,
             password_prompts: false,
+            local_shell: "/bin/zsh -l".into(),
             log_all: true,
             log_dir: Some(PathBuf::from("/tmp/journaux")),
             log_name: "{user}@{host}.log".into(),
             log_timestamps: true,
             log_max_mb: 100,
             highlight_presets: vec![Preset::Interface, Preset::Negative],
+            plugin_display: [("hello/main".into(), sshrust_plugin::SectionDisplay::Popup)].into(),
             highlights: vec![HighlightRule {
                 pattern: r"\bcore\d+".into(),
                 regex: true,
@@ -277,6 +292,8 @@ mod tests {
         // Fichier d'avant l'étape 20 : aucun journal.
         assert!(!partial.log_all && partial.log_dir.is_none());
         assert_eq!(partial.log_max_mb, 50);
+        // Fichier d’avant l’étape 30 : shell du système.
+        assert!(partial.local_shell.is_empty());
     }
 
     #[test]

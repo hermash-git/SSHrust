@@ -25,6 +25,7 @@ le `vault` (`crates/vault`, `vault.age`).
 | Session Telnet lue ou modifiée sur le réseau | Pastille rouge « non chiffré » impossible à masquer, aucun secret enregistré (secrets d’action demandés à chaque fois), ni SFTP, ni tunnels, ni rebond, ni reconnexion automatique |
 | Console série utilisée en même temps par un autre programme | Port ouvert en exclusif, rendu seulement quand les deux fils sont arrêtés ; aucun changement des droits du périphérique |
 | Mot de passe de session (sudo, enable) envoyé à l’insu de l’utilisateur ou à un autre serveur | Seulement dans le trousseau, envoyé seulement après un geste (raccourci, bouton, palette, clic sur la proposition), à la session où il a été fait, sans caractère de contrôle ; Telnet le demande à chaque fois |
+| Plugin qui lit des secrets, fige l’app ou imite une page de SSHRUST | WebAssembly sans aucun import, limites de mémoire et de calcul, fil dédié, permissions vérifiées par SSHRUST (jamais un secret), accord lié à l’empreinte du fichier, noms réservés et en-tête impossible à masquer |
 
 Hors périmètre actuel : machine locale compromise (enregistreur de frappe, lecture de la
 mémoire du processus), autorités de certification d'hôtes (`@cert-authority`), révocation
@@ -377,8 +378,8 @@ Code : `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadca
   indique combien de volets reçoivent la saisie, avec un bouton « Arrêter », et chaque volet a
   un cadre rouge. Rien ne les masque.
 - **Seulement les touches tapées et les collages** : les raccourcis (copier, défiler, chercher,
-  raccourcis de l’application), les snippets et la barre de boutons restent envoyés à une seule
-  session. La souris reste locale.
+  raccourcis de l’application), les snippets, la barre de boutons et la fenêtre des snippets
+  (Ctrl+Maj+S, « ⋯ ») restent envoyés à une seule session. La souris reste locale.
 - **Chaque terminal encode ses touches** (mode curseur applicatif de vim, collage encadré) : les
   octets d’une session ne sont pas recopiés tels quels dans une autre.
 - Seules les sessions **connectées** et **affichées dans un volet** reçoivent la saisie ; une
@@ -553,6 +554,179 @@ puis le mot de passe enregistré, `code=0`, mot de passe ni à l’écran, ni da
 session, ni dans `hosts.toml`). Le conteneur de test n’a pas de vrai `sudo` :
 `docker/sudo/fake-sudo` imite son invite et lance la commande sans privilège ; l’image Docker
 de référence en a un vrai (`SUDO_ACCESS=true`), non lancée ici.
+
+## Plugins (27a) — 2026-12-19, à relire
+
+Code : `crates/plugin-api` (protocole), `crates/plugin` (bac à sable, manifeste, accords,
+stockage, fil dédié), `crates/app/src/plugins.rs` et `plugin_view.rs` (interface). Guide des
+auteurs : [plugins.fr.md](plugins.fr.md). Installation depuis GitHub, signatures et plugins
+officiels : voir la section suivante (27b).
+
+Menaces : un plugin qui lit des secrets, touche aux fichiers ou au réseau, fige ou remplit
+l’app, ou imite une page de SSHRUST pour faire taper un mot de passe.
+
+- **Bac à sable** : un plugin est un module WebAssembly exécuté par l’interpréteur `wasmi`. Un
+  module avec **le moindre import** est refusé : il n’a aucune fonction à appeler hors de
+  lui-même (ni fichier, ni réseau, ni horloge, ni hasard, ni processus). Refusés aussi : une
+  fonction de démarrage, plusieurs mémoires, un module de plus de 32 Mo ; SIMD et mémoire
+  64 bits ne sont pas compilés.
+- **Machine à messages** : SSHRUST envoie un événement, le plugin répond par une page *décrite*
+  en JSON et des demandes. SSHRUST vérifie chaque demande contre les permissions accordées puis
+  l’exécute lui-même ; une demande refusée est répondue « refusée » au plugin et affichée sur sa
+  page.
+- **Limites** (en dépasser une arrête le plugin, raison affichée sur sa page) : 64 Mio de
+  mémoire, compteur de calcul d’environ 1 s par événement sur un Raspberry Pi 5 (boucle sans
+  fin arrêtée en 0,77 s), 4 Mio par message, pages de 5 000 éléments / 32 niveaux / 64 Kio par
+  texte, 64 demandes par réponse, 32 événements enchaînés. Chaque plugin tourne dans son propre
+  fil : un plugin occupé ne fige pas l’interface.
+- **Permissions (0.1)** : `hosts.read` (identifiant, nom, adresse, port, utilisateur, dossier,
+  protocole : **jamais** un secret, un chemin de clé, une méthode d’authentification ni une
+  empreinte) et `storage` (1 Mio, son propre fichier JSON en 0600). Rien d’autre en 0.1 : ni
+  session, ni trousseau, ni réseau.
+- **Accord** : un nouveau plugin ne tourne pas. L’utilisateur l’autorise sur la page
+  Plugins, avec un interrupteur par permission et un encadré rouge « non officiel, SSHRUST n’en
+  est pas responsable ». L’accord est gardé dans `plugins.toml` (0600, à côté de `hosts.toml`)
+  **avec le SHA-256 de `plugin.wasm`** : un fichier modifié arrête le plugin jusqu’à un nouvel
+  accord, et le fichier est relu et son empreinte revérifiée juste avant le chargement. Une
+  permission retirée par l’utilisateur n’est pas redemandée ; une nouvelle permission demandée
+  par le plugin exige un nouvel accord. Un plugin peut être désactivé ou oublié.
+- **Contre l’imitation** : les sections de plugin sont sous un libellé « PLUGINS » dans la barre
+  latérale (2 par plugin au plus) ; les noms des pages de SSHRUST et des mots comme Coffre /
+  Trousseau / Mot de passe sont réservés (casse et accents ignorés) pour les noms de plugin et
+  les titres de section ; chaque page de plugin a un en-tête dessiné par SSHRUST, hors de la
+  zone du plugin, qu’il ne peut pas masquer : nom, version, « Plugin non officiel », auteur,
+  « SSHRUST n’en est pas responsable », lien vers ses réglages. La barre d’état dit que le
+  plugin ne voit aucun secret. Il n’y a **pas de champ de mot de passe** en 0.1.
+- **Limites** : un plugin peut encore dessiner une fausse boîte de dialogue *dans* sa page
+  (l’en-tête reste au-dessus). La limite de calcul est comptée en instructions : sur un
+  ordinateur plus rapide, un plugin calcule plus longtemps par événement, jusqu’à environ une
+  seconde du travail du Pi. La mémoire utilisée par `wasmi` lui-même pour charger un module
+  n’est pas comptée dans les 64 Mio (bornée par la limite de 32 Mo du module). Un plugin
+  copié à la main n’est jamais officiel et rien ne prouve qui l’a écrit.
+
+Tests : `crates/plugin/tests/runtime.rs` (10 modules WAT écrits à la main : imports, fonction
+de démarrage, boucle et récursion sans fin, mémoire, réponses invalides, pages trop grandes),
+`tests/worker.rs` (demandes accordées et refusées, boucle de demandes), tests unitaires du
+manifeste (noms réservés), des accords (empreinte, permissions) et du stockage,
+`plugins::tests` dans l’app, et `tests/example.rs` (le vrai plugin d’exemple compilé depuis
+Rust : page, hôtes, stockage gardé entre deux lancements, tout refusé sans permission ;
+`--ignored`, demande la cible `wasm32-unknown-unknown`).
+
+## Plugins depuis GitHub et plugins officiels (27b) — 2026-12-23, à relire
+
+Code : `crates/plugin/src/package.rs` (release, signatures, installation), `official.rs`
+(liste officielle), `crates/app/src/plugin_install.rs` (téléchargement), `plugins.rs`
+(vérifications, mises à jour). Menaces : un paquet falsifié ou échangé, un plugin repris par
+quelqu’un d’autre, une vieille version vulnérable remise, un plugin communautaire qui se fait
+passer pour officiel.
+
+- **Paquets signés** : une release contient `<id>-<version>.wasm`, `<id>-<version>.toml` et un
+  `.minisig` minisign pour chacun. Chaque signature est vérifiée (`minisign-verify`, pas de
+  cryptographie maison) et son commentaire de confiance doit nommer le fichier
+  (`file:<nom>`) : un fichier renommé est refusé. Le manifeste doit avoir l’id et la version de
+  la release. Tout est téléchargé **en mémoire** ; rien n’est écrit avant l’accord de
+  l’utilisateur sur la carte de confirmation (clé, permissions, origine). L’installation écrit un
+  dossier temporaire complet, puis le renomme.
+- **Clé d’auteur retenue (confiance à la première utilisation)** : la `public_key` du manifeste
+  est retenue dans `plugins.toml` à la première installation ; une release signée par une autre
+  clé est refusée, comme une clé d’hôte changée. La changer = désinstaller puis réinstaller. Une
+  version qui n’est pas plus récente est refusée (pas de retour en arrière silencieux) ; la
+  version précédente est gardée pour un retour volontaire. Un id déjà installé depuis un autre
+  dépôt, ou copié à la main, est refusé.
+- **Plugins officiels** : une clé « plugins », distincte de celle des mises à jour de l’app, signe
+  la liste `official.toml` (release de `hermash-git/sshrust-plugins`). Un plugin n’est officiel
+  que si son dépôt est listé **et** si son paquet est signé par la clé « plugins » (la clé du
+  manifeste est alors ignorée) : reprendre un dépôt listé ne suffit pas pour livrer un paquet
+  « officiel ». L’id d’un plugin officiel est réservé à son dépôt.
+- **Retrait d’une version** : la liste peut retirer des versions (`[[revoked]]`) : elles ne
+  s’installent plus et ne se lancent plus. La liste porte un `serial` ; une liste plus ancienne
+  que celle gardée est refusée, pour qu’une vieille liste ne remette pas une version retirée. La
+  dernière liste valide est gardée sur le disque (0600, avec sa signature, revérifiée à la
+  lecture) : les pastilles restent justes hors ligne.
+- **Mises à jour** : vérifiées au démarrage au plus une fois par jour (selon le réglage des mises
+  à jour de l’app) ou à la demande ; installer une mise à jour passe par la même confirmation, et
+  une permission **nouvelle** est redemandée. Un plugin officiel tourne toujours dans le bac à
+  sable avec les seules permissions accordées.
+- **Surcharge d’essai** : `SSHRUST_GITHUB_API` (seul moyen d’utiliser `http`) et
+  `SSHRUST_PLUGINS_KEY`, honorée **seulement** avec `SSHRUST_GITHUB_API` ; jamais face au vrai
+  GitHub.
+- **Limites** : la première installation fait confiance à la clé trouvée (comme la première
+  connexion à un hôte). Si la clé « plugins » fuit, tous les plugins officiels sont exposés
+  jusqu’à ce que l’app intègre une nouvelle clé ; la liste des retraits limite les dégâts. GitHub
+  permet 60 requêtes anonymes par heure (une par plugin et par vérification). La clé « plugins »
+  est `53C54BDDA676E364` (minisign, Ed25519), créée sur le poste du mainteneur ; sa clé secrète
+  n’entre jamais dans le dépôt. Pas encore essayé avec le vrai GitHub, ni sous Windows (renommage d’un dossier
+  ouvert).
+
+Tests : `crates/plugin/tests/package.rs` (signature falsifiée, fichier renommé, autre clé
+d’auteur, version non plus récente, release et manifeste différents, clé absente, chemin hors du
+dossier des plugins, liste officielle signée / nommée / jamais en arrière, release officielle
+signée par la clé « plugins »), `plugins::tests` (installation, mise à jour, retour,
+désinstallation ; officiel, réservé, retiré, vérification des mises à jour),
+`tests/example.rs` (le modèle de plugin compilé et lancé).
+
+## Docker pour les plugins, côté SSHRUST (28a) — 2026-12-23, à relire
+
+Code : `crates/core/src/docker.rs` (HTTP sur un canal `direct-streamlocal`), `crates/app/src/docker_link.rs`
+(une connexion par hôte), `plugin_docker.rs` (demandes des plugins), permission `docker` dans
+`crates/plugin`. Menaces : un plugin qui joint un serveur qu’on ne lui a pas donné, qui fait
+surgir des invites ou atteint un secret, qui noie l’app.
+
+- **Par hôte, jamais global** : la permission `docker` seule ne permet rien ; chaque hôte est coché
+  à la main dans la carte du plugin, qui dit tel quel que l’accès Docker est un accès root. Le fil
+  du plugin vérifie la permission et l’hôte avant que rien ne sorte ; retirer la permission oublie
+  les hôtes ; un hôte ne peut pas être coché sans la permission.
+- **SSHRUST ouvre la connexion** : même parcours qu’un onglet (clé d’hôte confirmée ou bloquée,
+  secret du trousseau ou invite, rebonds). Le plugin n’envoie qu’une méthode, un chemin et un corps
+  JSON : jamais une commande, une adresse ni un secret. Une nouvelle connexion ne démarre que si la
+  page ou la fenêtre du plugin est affichée ; sinon la demande échoue sans invite.
+- **Demandes vérifiées** : méthodes permises, chemin qui commence par `/`, ASCII imprimable, aucun
+  segment `..`, 2 048 caractères, corps de 1 Mio. Réponses bornées (512 Kio), flux regroupés et
+  plafonnés (64 Kio par 250 ms, le reste compté comme sauté), 16 demandes et 4 flux par plugin.
+  Une réponse destinée à un ancien lancement du plugin est jetée.
+- **Limites** : le socket est `/var/run/docker.sock` (surcharge d’essai `SSHRUST_DOCKER_SOCKET`).
+  Un serveur avec `AllowStreamLocalForwarding no`, ou un utilisateur sans accès au socket, reçoit
+  une erreur pour l’instant (repli sur la commande `docker` en 28c). Vérifié seulement contre un
+  faux démon à travers l’OpenSSH de test, jamais contre un vrai Docker.
+
+Tests : `docker::tests` (vérification des demandes, chaque découpage HTTP, journaux multiplexés),
+`crates/core/tests/docker_api.rs` et `crates/app/tests/docker_link.rs` (faux démon à travers le
+sshd de test : appel, réponse en morceaux, journaux suivis avec un caractère UTF-8 coupé,
+annulation, identifiant en double, socket absent), `worker::docker_requests_go_out_only_for_ticked_hosts`,
+`approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
+
+## Docker compose et shell dans un conteneur (28c-2) — 2026-12-24, à relire
+
+- **`docker compose` (API 0.3) est une liste fermée :** `ls`, `up -d`, `down`, `restart`, `pull`. Le plugin ne donne que l’action, le projet et ses fichiers compose ; il n’écrit jamais de ligne de commande. SSHRUST vérifie le nom du projet (`[a-z0-9][a-z0-9_-]*`, 128 caractères), les fichiers (chemins absolus, sans caractère de contrôle, 8 au plus), puis **protège chaque argument** (`'…'`, un `'` devenant `'\''`) et lance `docker compose …` sur la connexion Docker de l’hôte, par `sudo` exactement comme le dit le chemin de 28c-1 (mot de passe sur l’entrée standard, jamais dans la commande). Un nom piégé comme `; rm -rf /` est refusé avant que rien n’arrive au serveur (testé). Sortie : 512 Kio au plus pour la sortie standard et pour la sortie d’erreur, 15 minutes au plus ; une commande qui échoue n’est pas une erreur, son code de sortie et sa sortie d’erreur reviennent au plugin.
+- **« Shell dans le conteneur » (`docker_shell`, API 0.3) :** le plugin ne fait que demander. SSHRUST vérifie le nom du conteneur (`[A-Za-z0-9][A-Za-z0-9_.-]*`), refuse si la page du plugin n’est pas affichée ou si une autre fenêtre est ouverte, puis affiche **sa propre confirmation** (« Ouvrir un shell dans « web » sur docker ? », avec le nom du plugin). Seulement après « Ouvrir le shell », il ouvre un **onglet terminal normal** par le parcours habituel (clé d’hôte, secret, rebonds), dont le PTY lance `docker exec -it '<conteneur>' sh -c 'command -v bash … && exec bash || exec sh'` au lieu du shell de connexion. **Le plugin ne voit pas ce terminal** (rien de ce qui y est tapé ou affiché ne lui revient). Sur un chemin par sudo, la commande commence par `sudo` tout court : sudo demande son mot de passe **dans le terminal**, et la barre des mots de passe de l’étape 25 peut le taper ; SSHRUST ne le tape jamais pour le plugin. Une reconnexion relance la commande. Annuler l’invite de secret de l’hôte oublie l’onglet en attente : une connexion suivante ne devient pas un shell de conteneur.
+- **Outils de test seulement :** le faux `docker` répond aussi à `compose ls/up/down/restart/pull` et `exec -it` (refusé sans terminal, comme le vrai) et note les arguments reçus (`run/fakedocker-calls.log`), ce qui prouve qu’un chemin avec une apostrophe et des espaces arrive en UN argument. Non vérifié : un vrai Docker et un vrai `docker compose`.
+
+## Repli Docker et sudo (28c-1) — 2026-12-23, à relire
+
+- **Chemin choisi une fois par connexion, avant toute demande :** le socket (`direct-streamlocal`) ; si le serveur le refuse, `docker system dial-stdio` lancé par SSH (Docker 18.09+), qui fait passer **la même API** par l’entrée et la sortie standard : les demandes du plugin sont vérifiées exactement comme avant ; si le démon refuse l’utilisateur (`permission denied`), `sudo -n docker system dial-stdio` (seulement sans mot de passe) ; si sudo veut un mot de passe, SSHRUST demande.
+- **Le plugin ne choisit jamais le chemin et ne voit jamais le mot de passe.** La question « Utiliser sudo pour Docker ? » est une fenêtre de SSHRUST (encadré rouge : accès root, mot de passe pour cette connexion seulement, Annuler = Docker sans sudo) ; 3 mots de passe au plus par connexion ; sans réponse en 5 minutes = sans sudo. Un mot de passe enregistré de l’hôte (étape 25) s’utilise d’un clic, seulement s’il est connu sans invite (mémorisé ou trousseau ouvert).
+- **Le mot de passe :** `Zeroizing`, écrit en première ligne de `sudo -k -S -p '' docker system dial-stdio`, puis la requête HTTP. `-k` : sudo lit toujours le mot de passe, qui n’est donc jamais remis à Docker comme octets de requête (avec un horodatage sudo en cours, la ligne arriverait sinon au démon). Il est gardé en mémoire **pour la connexion** (chaque requête relance sudo ; une authentification sudo par requête dans les journaux du serveur) et oublié avec elle ; « Mémoriser pour cette session » le garde jusqu’au verrouillage du trousseau, jamais sur le disque, jamais dans le coffre. Le `Debug` du chemin et de la réponse le masque. Même limite que pour tout mot de passe : russh copie les octets dans ses propres tampons (non effacés).
+- **Les erreurs** de `docker` et de `sudo` sont classées d’après leur sortie d’erreur (première ligne, 300 caractères au plus, 4 Kio lus) : mot de passe nécessaire, mot de passe refusé, permission refusée, pas de `dial-stdio`, autre.
+- **Outils de test seulement** (jamais distribués) : faux `docker` (`docker/docker/fake-docker`, `dial-stdio` vers le faux démon, mode « denied ») et faux `sudo` (`-n`, `-k`, `-S`, `-p`). Non vérifié : un vrai Docker, un vrai sudo (PAM, `requiretty`, `timestamp_type`).
+
+## État Tailscale et hôtes proposés (29) — 2026-12-24, à relire
+
+- **SSHRUST lance la commande, pas le plugin :** `tailscale.read` fait lancer par SSHRUST une commande fixe, `tailscale status --json`, sans aucun argument venu du plugin, sur CET ordinateur (Tailscale tourne en local ; rien ne passe par un serveur). Le programme est le premier `tailscale` trouvé dans le `PATH`, puis les emplacements habituels sous Windows et macOS (`SSHRUST_TAILSCALE` le remplace pour les essais). 10 s au plus, 8 Mio de sortie lus au plus, pas de fenêtre de console sous Windows.
+- **Données filtrées :** le plugin ne reçoit que l’état, le suffixe MagicDNS et, pour chaque machine, identifiant, nom, nom MagicDNS, adresses Tailscale (8 au plus), OS, en ligne, tags ACL et dernière connexion ; chaque texte est coupé à 256 caractères, caractères de contrôle retirés (une séquence d’échappement dans un nom de machine ne passe pas, testé). Clés de nœud, adresse de connexion (`AuthURL`), utilisateurs et comptes ne sont jamais donnés (testé sur une réponse type).
+- **Les hôtes sont seulement ajoutés, après une fenêtre de SSHRUST, à chaque fois :** `hosts.propose` donne une liste ; SSHRUST vérifie chaque entrée (adresse = nom DNS ou IP seulement : `-oProxyCommand=…`, espaces, `;`, chemins et séquences d’échappement refusés, testé), met de côté les adresses déjà dans la liste d’hôtes (revérifié à la confirmation), et affiche sa propre fenêtre avec les noms, adresses et tags, et le dossier de destination. Rien n’est écrit avant « Ajouter » ; « Annuler » n’ajoute rien. Un plugin ne peut ni supprimer ni modifier un hôte, et sa page doit être affichée sans autre fenêtre ouverte (un plugin en arrière-plan ne peut pas faire surgir de fenêtre).
+- **Les nouveaux hôtes sont des hôtes ordinaires :** dossier au nom du plugin, authentification et utilisateur hérités de ce dossier (sinon l’utilisateur local), port 22, **sans clé d’hôte** : la première connexion affiche la confirmation habituelle. Si vous avez créé un dossier du même nom, ses réglages (rebond, utilisateur) s’appliquent aussi à ces hôtes : la fenêtre nomme le dossier.
+- **Pastille :** un texte de 24 caractères au plus à côté des sections du plugin, coloré par SSHRUST ; elle est sous le séparateur « PLUGINS » comme les sections, elle ne peut donc pas passer pour une page de SSHRUST.
+- **Outil d’essai seulement :** `docker/tailscale/fake-tailscale` (répond à `status --json` depuis un fichier, modes « démon injoignable » et « arrêté »). Non vérifié : un vrai Tailscale (aucun dans le conteneur de test), les emplacements Windows et macOS.
+
+## Terminal local (30) — 2026-12-24, à relire
+
+- **Ni réseau ni secret :** un onglet local lance un shell de CETTE machine dans un pseudo-terminal (`openpty` sous Linux et macOS, ConPTY sous Windows, par `alacritty_terminal`) ; il n’a ni hôte, ni clé d’hôte, ni mot de passe enregistré, ni action à la connexion, ni barre de boutons, ni SFTP, ni tunnel, ni rebond. Les mots de passe enregistrés et les secrets d’action ne lui sont jamais proposés.
+- **Quel programme :** le réglage « Shell local » (programme puis arguments, découpés aux espaces, sans interprétation par un shell), sinon `$SHELL` en shell de connexion (`-l`) ou `/bin/sh` sous Linux, le shell de connexion de l’utilisateur sous macOS, PowerShell puis `cmd.exe` sous Windows. Il tourne avec vos droits, dans votre dossier personnel, avec `TERM=xterm-256color` ; SSHRUST n’ajoute aucun privilège.
+- **Les plugins ne l’atteignent pas :** aucune demande de plugin n’ouvre, ne lit ni ne tape dans un onglet local.
+- **Saisie partagée :** un onglet local dans un volet reçoit la saisie partagée comme toute session (bandeau et cadres rouges habituels).
+- **Journal :** seulement avec « Journaliser toutes les sessions », dans le dossier habituel (`local-<shell>_…`, 0600) ; un shell peut afficher des données sensibles comme toute session.
+- **Fin :** fermer l’onglet envoie SIGHUP au shell (Unix) et attend sa fin dans un autre fil ; `exit` affiche « Session terminée » avec « Relancer », jamais de relance automatique.
+- Non vérifié : Windows (ConPTY) et macOS ont seulement été compilés, pas lancés.
 
 ## Dossiers et réglages hérités (22) — 2026-12-15
 

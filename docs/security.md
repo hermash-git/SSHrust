@@ -25,6 +25,7 @@ In the interface, the encrypted vault is called the **keychain**; in the code it
 | Telnet session read or changed on the network | Red "unencrypted" pill that cannot be hidden, no stored secret (action secrets asked every time), no SFTP, tunnels, jump host or automatic reconnection |
 | Serial console used by another program at the same time | Port opened in exclusive mode, released only once both threads have stopped; no change to device rights |
 | Session password (sudo, enable) sent without the user knowing or to another server | Only in the keychain, sent after a gesture only (shortcut, button, palette, click on the proposal), to the session it was made in, without control characters; Telnet asks every time |
+| Plugin that reads secrets, freezes the app or imitates a SSHRUST page | WebAssembly without any import, limits on memory and computing, its own thread, permissions checked by SSHRUST (never a secret), approval tied to the file hash, reserved names and a header it cannot hide |
 
 Currently out of scope: a compromised local machine (keylogger, reading the process
 memory), host certificate authorities (`@cert-authority`), revocation (`@revoked`).
@@ -383,7 +384,8 @@ Code: `crates/app/src/panes.rs` (`broadcast_targets`, `broadcast_key`, `broadcas
 - **Visible all the time**: while it is on, a red banner on the tab bar says how many panes
   receive the input, with a "Stop" button, and every pane has a red frame. Nothing hides them.
 - **Only typed keys and pastes**: shortcuts (copy, scrolling, search, application shortcuts),
-  snippets and the button bar still go to one session only. Mouse events stay local.
+  snippets, the button bar and the snippets window (Ctrl+Shift+S, "⋯") still go to one
+  session only. Mouse events stay local.
 - **Each terminal encodes its own keys** (application cursor mode of vim, bracketed paste):
   the same key is not blindly copied as bytes from one session to another.
 - Only the **connected** sessions **shown in a pane** receive the input; a session hidden in a
@@ -542,6 +544,165 @@ secret_ids_and_are_inherited`, and `crates/app/tests/passwords_docker.rs` (real 
 nor in the session log, nor in `hosts.toml`). The test container has no real `sudo`:
 `docker/sudo/fake-sudo` imitates its prompt and runs the command without privileges; the
 reference Docker image has a real one (`SUDO_ACCESS=true`), not run here.
+
+## Plugins (27a) — 2026-12-19, to be reviewed
+
+Code: `crates/plugin-api` (protocol), `crates/plugin` (sandbox, manifest, approvals, storage,
+worker thread), `crates/app/src/plugins.rs` and `plugin_view.rs` (interface). Plugin authors'
+guide: [plugins.md](plugins.md). Installing from GitHub, signatures and official plugins: see
+the next section (27b).
+
+Threats: a plugin that reads secrets, touches files or the network, freezes or fills the app,
+or imitates a SSHRUST page to make the user type a password.
+
+- **Sandbox**: a plugin is a WebAssembly module run by the `wasmi` interpreter. A module with
+  **any import** is refused: it has no function to call outside itself (no file, network,
+  clock, randomness, process). Also refused: a start function, several memories, a module over
+  32 MB; SIMD and 64-bit memory are not compiled in.
+- **Message machine**: SSHRUST sends an event, the plugin answers with a page *described* in
+  JSON and requests. SSHRUST checks each request against the granted permissions, then runs it
+  itself; a refused request is answered "refused" to the plugin and shown on its page.
+- **Limits** (going past one stops the plugin, with the reason on its page): 64 MiB of memory,
+  a fuel count of about 1 s of computing per event on a Raspberry Pi 5 (an endless loop is
+  stopped in 0.77 s), 4 MiB per message, pages of 5,000 elements / 32 levels / 64 KiB per text,
+  64 requests per answer, 32 chained events. Each plugin runs in its own thread: a busy plugin
+  does not freeze the interface.
+- **Permissions (0.1)**: `hosts.read` (id, name, address, port, user, folder, protocol: **never**
+  a secret, a key path, an authentication method nor a fingerprint) and `storage` (1 MiB, its
+  own JSON file in 0600). Nothing else exists in 0.1: no session, no keychain, no network.
+- **Approval**: a new plugin does not run. The user allows it on the Plugins page, with one
+  switch per permission and a red "unofficial, SSHRUST is not responsible" box. The approval is
+  kept in `plugins.toml` (0600, next to `hosts.toml`) **with the SHA-256 of `plugin.wasm`**: a
+  changed file stops the plugin until it is allowed again, and the file is re-read and its hash
+  re-checked right before loading. A permission the user removed is not asked again; a new one
+  asked by the plugin needs a new approval. A plugin can be disabled or forgotten.
+- **Against imitation**: plugin sections sit under a "PLUGINS" label in the sidebar (2 per
+  plugin at most); names of SSHRUST pages and words like Vault / Keychain / Password are
+  reserved (case and accents ignored) for plugin names and section titles; each plugin page has
+  a header drawn by SSHRUST, outside the plugin's area, that the plugin cannot hide: name,
+  version, "Unofficial plugin", author, "SSHRUST is not responsible", link to its settings. The
+  status bar says the plugin sees no secret. There is **no password field** in 0.1.
+- **Limits**: a plugin can still draw a look-alike dialog *inside* its page (the header stays
+  above it). The computing limit is counted in instructions: on a faster computer a plugin
+  computes longer per event, up to about one second of the Pi's work. Memory used by `wasmi`
+  itself to load a module is not counted in the 64 MiB (bounded by the 32 MB module limit).
+  A plugin copied by hand is never official and nothing proves who wrote it.
+
+Tests: `crates/plugin/tests/runtime.rs` (10 hand-written WAT modules: imports, start function,
+endless loop and recursion, memory, bad answers, oversized pages), `tests/worker.rs` (requests
+granted and refused, request loop), unit tests of the manifest (reserved names), approvals
+(hash, permissions) and storage, `plugins::tests` in the app, and `tests/example.rs` (the real
+example plugin built from Rust: page, hosts, storage kept across launches, everything refused
+without permissions; `--ignored`, needs the `wasm32-unknown-unknown` target).
+
+## Plugins from GitHub and official plugins (27b) — 2026-12-23, to be reviewed
+
+Code: `crates/plugin/src/package.rs` (release, signatures, installation), `official.rs`
+(official list), `crates/app/src/plugin_install.rs` (download), `plugins.rs` (checks,
+updates). Threats: a forged or swapped package, a plugin taken over by someone else, an old
+vulnerable version brought back, a community plugin passing as official.
+
+- **Signed packages**: a release holds `<id>-<version>.wasm`, `<id>-<version>.toml` and a
+  minisign `.minisig` for each. Every signature is checked (`minisign-verify`, no home-made
+  crypto) and its trusted comment must name the file (`file:<name>`): a renamed file is
+  refused. The manifest must have the release's id and version. Everything is downloaded **in
+  memory**; nothing is written before the user allowed it on the confirmation card (key,
+  permissions, origin). Installation writes a complete temporary folder, then renames it.
+- **Author key kept (trust on first use)**: the manifest's `public_key` is kept in
+  `plugins.toml` at the first installation; a release signed by another key is refused, like a
+  changed host key. Changing it means uninstalling and reinstalling. A version that is not newer
+  is refused (no silent downgrade); the previous version is kept for an explicit rollback. An id
+  already installed from another repository, or copied by hand, is refused.
+- **Official plugins**: a "plugins" key, distinct from the app's update key, signs the list
+  `official.toml` (release of `hermash-git/sshrust-plugins`). A plugin is official only if its
+  repository is listed **and** its package is signed by the "plugins" key (then the manifest's
+  own key is ignored): taking over a listed repository is not enough to ship an "official"
+  package. The id of an official plugin is reserved for its repository.
+- **Withdrawing a version**: the list can withdraw versions (`[[revoked]]`): they are no longer
+  installed nor started. The list has a `serial`; an older list than the kept one is refused,
+  so an old list cannot bring a withdrawn version back. The last valid list is kept on disk
+  (0600, with its signature, checked again when read): pills stay right offline.
+- **Updates**: checked at startup at most once a day (with the app's update setting) or on
+  demand; installing an update goes through the same confirmation, and a **new** permission is
+  asked again. An official plugin still runs in the sandbox with only the granted permissions.
+- **Test override**: `SSHRUST_GITHUB_API` (the only way to use `http`) and
+  `SSHRUST_PLUGINS_KEY`, honoured **only** together with `SSHRUST_GITHUB_API`; never against the
+  real GitHub.
+- **Limits**: the first installation trusts the key it finds (like the first connection to a
+  host). If the "plugins" key leaks, every official plugin is exposed until the app embeds a new
+  key; the withdrawal list limits the damage. GitHub allows 60 anonymous requests per hour (one
+  per plugin per check). The "plugins" key is `53C54BDDA676E364` (minisign, Ed25519), created on
+  the maintainer’s computer; its secret key never enters the repository. Not tested yet against the real GitHub, nor on Windows (renaming an open
+  folder).
+
+Tests: `crates/plugin/tests/package.rs` (forged signature, renamed file, other author key, not
+newer, release/manifest mismatch, missing key, path outside the plugin folder, official list
+signed / named / never going back, official release signed by the "plugins" key),
+`plugins::tests` (install, update, rollback, uninstall; official, reserved, withdrawn, update
+check), `tests/example.rs` (the plugin template built and run).
+
+## Docker for plugins, host side (28a) — 2026-12-23, to be reviewed
+
+Code: `crates/core/src/docker.rs` (HTTP over a `direct-streamlocal` channel), `crates/app/src/docker_link.rs`
+(one connection per host), `plugin_docker.rs` (requests from plugins), the `docker` permission
+in `crates/plugin`. Threats: a plugin reaching a server it was not given, a plugin making
+prompts appear or reaching a secret, a plugin flooding the app.
+
+- **Per host, never global**: the `docker` permission alone allows nothing; each host is ticked
+  by hand in the plugin card, which says plainly that Docker access is root access. The plugin's
+  thread checks the permission and the host before anything leaves it; revoking the permission
+  forgets the hosts; a host cannot be ticked without the permission.
+- **SSHRUST opens the connection**: same flow as a tab (host key confirmed or blocked, secret
+  from the vault or a prompt, jump hosts). The plugin only sends a method, a path and a JSON body:
+  never a command, an address or a secret. A new connection is only started while the plugin's
+  page or window is shown; otherwise the request fails without any prompt.
+- **Requests are checked**: method allowlist, path starting with `/`, printable ASCII, no `..`
+  segment, 2,048 characters, body 1 MiB. Replies are bounded (512 KiB), streams grouped and
+  capped (64 KiB per 250 ms, the rest counted as skipped), 16 requests and 4 streams per plugin.
+  A reply for an older launch of the plugin is dropped.
+- **Limits**: the socket path is `/var/run/docker.sock` (test override `SSHRUST_DOCKER_SOCKET`).
+  A server with `AllowStreamLocalForwarding no`, or a user without access to the socket, gets an
+  error for now (fallback on the `docker` command in 28c). Checked only against a fake daemon
+  through the test OpenSSH, never against a real Docker.
+
+Tests: `docker::tests` (request checks, every HTTP framing, multiplexed logs),
+`crates/core/tests/docker_api.rs` and `crates/app/tests/docker_link.rs` (fake daemon through the
+test sshd: call, chunked answer, followed logs with a split UTF-8 character, cancel, duplicate
+id, missing socket), `worker::docker_requests_go_out_only_for_ticked_hosts`,
+`approvals::docker_hosts_are_chosen_one_by_one_and_follow_the_permission`.
+
+## Docker fallback and sudo (28c-1) — 2026-12-23, to be reviewed
+
+- **Route chosen once per connection, before any request:** the socket (`direct-streamlocal`); if the server refuses it, `docker system dial-stdio` run over SSH (Docker 18.09+), which carries the **same API** on stdin/stdout, so the plugin requests are checked exactly as before; if the daemon refuses the user (`permission denied`), `sudo -n docker system dial-stdio` (works only without a password); if sudo wants a password, SSHRUST asks.
+- **The plugin never chooses the route and never sees the password.** The question "Use sudo for Docker?" is a SSHRUST window (red box: root access, password for this connection only, Cancel = Docker without sudo); at most 3 passwords per connection; no answer within 5 minutes = no sudo. A saved password of the host (step 25) can be used with one click, only if it is known without a prompt (remembered or open keychain).
+- **The password:** `Zeroizing`, written as the first line of `sudo -k -S -p '' docker system dial-stdio`, then the HTTP request. `-k`: sudo always reads the password, so it is never handed to Docker as request bytes (with a cached sudo timestamp, the line would otherwise reach the daemon). It is kept in memory **for the connection** (each request runs sudo again; one sudo authentication per request in the server logs) and forgotten with it; "Remember for this session" keeps it until the keychain locks, never on disk, never in the vault. `Debug` of the route and of the answer hides it. Same limit as for every password: russh copies the bytes into its own buffers (not wiped).
+- **Errors** of `docker` and `sudo` are classified from their error output (first line, 300 characters at most, 4 KiB read): password needed, password refused, permission denied, no `dial-stdio`, other.
+- **Test tools only** (never distributed): fake `docker` (`docker/docker/fake-docker`, `dial-stdio` to the fake daemon, "denied" mode) and fake `sudo` (`-n`, `-k`, `-S`, `-p`). Not verified: a real Docker, a real sudo (PAM, `requiretty`, `timestamp_type`).
+
+## Docker compose and shell in a container (28c-2) — 2026-12-24, to be reviewed
+
+- **`docker compose` (API 0.3) is a closed list:** `ls`, `up -d`, `down`, `restart`, `pull`. The plugin gives only the action, the project and its compose files; it never writes a command line. SSHRUST checks the project name (`[a-z0-9][a-z0-9_-]*`, 128 characters), the files (absolute paths, no control character, 8 at most), then **quotes every argument** (`'…'`, a `'` becoming `'\''`) and runs `docker compose …` on the host's Docker connection, through `sudo` exactly as the route of 28c-1 says (password on stdin, never in the command). A booby-trapped name such as `; rm -rf /` is refused before anything reaches the server (tested). Output: 512 KiB at most for each of stdout and stderr, 15 minutes at most; a failing command is not an error, its exit code and error output go back to the plugin.
+- **"Shell in the container" (`docker_shell`, API 0.3):** the plugin only asks. SSHRUST checks the container name (`[A-Za-z0-9][A-Za-z0-9_.-]*`), refuses if the plugin's page is not shown or another window is open, then shows **its own confirmation** ("Open a shell in “web” on docker?", with the plugin's name). Only after "Open the shell" does it open a **normal terminal tab** through the usual connection path (host key, secret, jump hosts), whose PTY runs `docker exec -it '<container>' sh -c 'command -v bash … && exec bash || exec sh'` instead of the login shell. **The plugin does not see this terminal** (nothing typed or shown goes back to it). On a sudo route the command starts with plain `sudo`: sudo asks its password **in the terminal**, and the password bar of step 25 can type it; SSHRUST never types it for the plugin. A reconnection runs the command again. Cancelling the host's secret prompt forgets the pending tab, so a later connection does not become a container shell.
+- **Test tools only:** the fake `docker` now also answers `compose ls/up/down/restart/pull` and `exec -it` (refused without a terminal, like the real one) and logs the arguments it received (`run/fakedocker-calls.log`), which proves that a path with a quote and spaces arrives as ONE argument. Not verified: a real Docker and a real `docker compose` plugin.
+
+## Tailscale status and proposed hosts (29) — 2026-12-24, to be reviewed
+
+- **SSHRUST runs the command, not the plugin:** `tailscale.read` makes SSHRUST run a fixed command, `tailscale status --json`, with no argument coming from the plugin, on THIS computer (Tailscale runs locally; nothing goes through a server). The program is the first `tailscale` found in `PATH`, then the usual Windows and macOS locations (`SSHRUST_TAILSCALE` overrides it for tests). 10 s at most, 8 MiB of output read at most, no console window on Windows.
+- **Filtered data:** the plugin receives only the state, the MagicDNS suffix and, for each machine, id, name, MagicDNS name, Tailscale addresses (8 at most), OS, online, ACL tags and last seen; every text is cut to 256 characters with control characters removed (an escape sequence in a host name does not pass, tested). Node keys, the login URL (`AuthURL`), users and accounts are never given (tested on a sample answer).
+- **Hosts are only added, after a SSHRUST window, every time:** `hosts.propose` gives a list; SSHRUST checks each entry (address = DNS name or IP only: `-oProxyCommand=…`, spaces, `;`, paths and escape sequences are refused, tested), sets aside addresses already in the host list (checked again when you confirm), and shows its own window listing names, addresses and tags, with the target folder. Nothing is written before "Add"; "Cancel" adds nothing. A plugin cannot delete or change a host, and its page must be shown with no other window open (a background plugin cannot make a window pop up).
+- **New hosts are ordinary hosts:** folder named after the plugin, authentication and user inherited from that folder (else the local user), port 22, **no host key**: the first connection shows the usual confirmation. If you made a folder with the same name, its settings (jump host, user) apply to these hosts too: the window names the folder.
+- **Badge:** a text of 24 characters at most next to the plugin's sections, coloured by SSHRUST; it is under the "PLUGINS" separator like the sections, so it cannot pass for a SSHRUST page.
+- **Test tool only:** `docker/tailscale/fake-tailscale` (answers `status --json` from a file, "daemon down" and "stopped" modes). Not verified: a real Tailscale (none in the test container), Windows and macOS locations.
+
+## Local terminal (30) — 2026-12-24, to be reviewed
+
+- **No network, no secret:** a local tab runs a shell of THIS computer in a pseudo-terminal (`openpty` on Linux and macOS, ConPTY on Windows, through `alacritty_terminal`); it has no host, no host key, no saved password, no logon action, no button bar, no SFTP, no tunnel and no jump host. Saved passwords and logon secrets are never offered to it.
+- **Which program:** the "Local shell" setting (program then arguments, split on spaces, no shell interpretation), else `$SHELL` as a login shell (`-l`) or `/bin/sh` on Linux, the user's login shell on macOS, PowerShell then `cmd.exe` on Windows. It runs with your rights, in your home folder, with `TERM=xterm-256color`; SSHRUST adds no other privilege.
+- **Plugins cannot reach it:** no plugin request opens, reads or types into a local tab.
+- **Shared typing:** a local tab in a pane receives shared typing like any other session (red banner and frames as usual).
+- **Log:** only with "Log every session", in the usual log folder (`local-<shell>_…`, 0600); a shell can show sensitive data like any session.
+- **End:** closing the tab sends SIGHUP to the shell (Unix) and waits for it in another thread; `exit` shows "Session ended" with "Restart", never an automatic restart.
+- Not verified: Windows (ConPTY) and macOS were only compiled, not run.
 
 ## Folders and inherited settings (22) — 2026-12-15
 

@@ -1,0 +1,61 @@
+# Builds, names, signs and publishes the plugin when a tag `vX.Y.Z` is pushed.
+# Needs the repository secret MINISIGN_SECRET_KEY (minisign key WITHOUT password, see README).
+# SSHRUST installs from the latest release: <id>-<version>.wasm and <id>-<version>.toml,
+# each with its .minisig whose trusted comment names the file.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust + WebAssembly target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add wasm32-unknown-unknown
+      - run: cargo test
+      - run: cargo build --release --target wasm32-unknown-unknown
+      - name: Name the files
+        id: names
+        run: |
+          id=$(sed -n 's/^id *= *"\(.*\)"/\1/p' plugin.toml | head -1)
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' plugin.toml | head -1)
+          cargo_version=$(cargo pkgid | sed 's/.*[@#]//')
+          test -n "$id" && test -n "$version" || { echo "::error::id or version missing in plugin.toml"; exit 1; }
+          test "$version" = "$cargo_version" || { echo "::error::plugin.toml $version ≠ Cargo.toml $cargo_version"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            test "v$version" = "${GITHUB_REF_NAME}" || { echo "::error::tag ${GITHUB_REF_NAME} ≠ v$version"; exit 1; }
+          fi
+          grep -q '^public_key *= *"RW' plugin.toml || { echo "::error::public_key missing in plugin.toml"; exit 1; }
+          wasm=$(ls target/wasm32-unknown-unknown/release/*.wasm | head -1)
+          mkdir dist
+          cp "$wasm" "dist/$id-$version.wasm"
+          cp plugin.toml "dist/$id-$version.toml"
+          ls -l dist
+      - name: Sign (minisign)
+        if: github.ref_type == 'tag'
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          test -n "$MINISIGN_SECRET_KEY" || { echo "::error::secret MINISIGN_SECRET_KEY missing"; exit 1; }
+          sudo apt-get update && sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key")
+          # Default trusted comment: "timestamp:… file:<name> hashed" (SSHRUST checks the name).
+          for f in dist/*.wasm dist/*.toml; do minisign -S -s "$key" -m "$f" < /dev/null; done
+          rm -f "$key"
+          ls -l dist
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

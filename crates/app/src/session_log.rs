@@ -99,17 +99,40 @@ pub fn spec(
     if !(settings.log_all || host.log) {
         return None;
     }
+    Some(spec_named(settings, &host.name, &host.user, home, now))
+}
+
+/// Journal d'un terminal local (étape 30) : seulement avec « journaliser toutes les
+/// sessions ».
+pub fn local_spec(
+    settings: &Settings,
+    shell: &str,
+    home: &Path,
+    now: &jiff::ZonedDateTime,
+) -> Option<LogSpec> {
+    settings
+        .log_all
+        .then(|| spec_named(settings, &format!("local-{shell}"), "", home, now))
+}
+
+fn spec_named(
+    settings: &Settings,
+    name: &str,
+    user: &str,
+    home: &Path,
+    now: &jiff::ZonedDateTime,
+) -> LogSpec {
     let dir = settings
         .log_dir
         .clone()
         .unwrap_or_else(|| default_dir(home));
-    Some(LogSpec {
-        path: dir.join(file_name(&settings.log_name, &host.name, &host.user, now)),
+    LogSpec {
+        path: dir.join(file_name(&settings.log_name, name, user, now)),
         timestamps: settings.log_timestamps,
         max_bytes: u64::from(settings.log_max_mb.max(1)) * 1024 * 1024,
         full_screen: crate::t!("log-full-screen"),
         lost: crate::t!("log-lost", count = "{count}"),
-    })
+    }
 }
 
 /// Fichier `n` d'un journal : `nom.log` pour 1, puis `nom.2.log`, `nom.3.log`…

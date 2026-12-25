@@ -49,10 +49,12 @@ Objectif : écran principal, utilisé le plus souvent.
 - Barre de statut en bas : hôte connecté, durée de session, raccourcis utiles.
 - Raccourcis : nouvel onglet, fermer l'onglet, passer d'un onglet à l'autre.
 - Si la connexion est perdue : bandeau en haut de la zone avec « Reconnecter » et « Fermer ».
-- Barre de boutons [v0.3] : sous le terminal, seulement pour les hôtes qui ont des boutons ; un clic envoie le snippet dans la session affichée (sans confirmation), boutons grisés hors connexion, commande affichée au survol, « Modifier » ouvre la section Boutons de l’hôte. Masquée partout par Ctrl+Maj+B, la palette ou Réglages › Terminal ; le terminal reprend la place.
+- Barre de boutons [v0.3] : sous le terminal, seulement pour les hôtes qui ont des boutons ; un clic envoie le snippet dans la session affichée (sans confirmation), boutons grisés hors connexion, commande affichée au survol, « Modifier » ouvre la section Boutons de l’hôte. Un bouton n’est jamais coupé [v0.4] : dans un volet étroit, les boutons qui tiennent entiers, puis « ⋯ » (fenêtre des snippets sur les boutons de la barre). Masquée partout par Ctrl+Maj+B, la palette ou Réglages › Terminal ; le terminal reprend la place.
 - Journal [v0.3] : pastille « Journal » dans l’en-tête de session quand la session est journalisée (chemin du fichier au survol) ; si le fichier ne peut pas être écrit, une ligne du terminal le dit et la session continue sans journal.
 - Telnet [v0.3] : pastille rouge « Telnet · non chiffré » dans l’en-tête de session et dans la barre d’état (aussi sur la carte de l’hôte), impossible à masquer ; pas de lien SFTP, pas de reconnexion automatique. Le secret d’une action à la connexion est demandé à chaque fois, avec un avertissement rouge et sans option « Mémoriser » ni trousseau.
 - Série [v0.3] : pastille neutre « Série · 9600 8N1 » (réglages de la ligne) dans l’en-tête de session, la barre d’état et sur la carte de l’hôte ; pas de lien SFTP, pas de reconnexion automatique (câble débranché : le rebrancher puis « Reconnecter »).
+- Terminal local [v0.4] : « + Terminal local » dans la barre d’onglets (aussi sur la page Terminal vide), Ctrl+Maj+N ou la palette ; onglet au nom du shell, pastille violette « Local · cette machine » dans l’en-tête de session et la barre d’état à la place de l’hôte et des algorithmes ; ni lien SFTP, ni barre de boutons, ni bouton de mot de passe. Après `exit` : bandeau neutre « Session terminée · Le shell local s’est arrêté (code N) » avec « Relancer » / « Fermer ». Shell choisi dans Réglages › Terminal › « Shell local » (vide = shell du système).
+- Fenêtre des snippets [v0.4] : Ctrl+Maj+S, la palette de commandes réduite aux snippets (sans filtres) : titre « Snippets · vers <session> », recherche, ↑↓, Entrée envoie dans la session affichée seulement, Échap ferme, lien « Gérer les snippets » vers la page Snippets.
 - Mots de passe de serveur [v0.3] : lien « Mot de passe » dans l’en-tête de session quand l’hôte en a ; quand une invite de mot de passe est sur la ligne du curseur, une barre en haut à droite du terminal propose « Taper « sudo » (Ctrl+Maj+P) », « Autre… » (plusieurs mots de passe : palette) et « Ignorer » ; la grille ne change pas de taille et rien ne part sans clic.
 - Volets côte à côte [v0.3] : 2 à 4 volets (Ctrl+Maj+D, Ctrl+Maj+E ; « Diviser » et « Fermer le volet » dans la barre d’onglets), chacun avec son en-tête de session, son terminal et sa barre de boutons ; le volet actif a un cadre de couleur primaire, un volet vide indique « Cliquez sur un onglet ou glissez-le ici ». Glisser un onglet met en valeur le volet sous le pointeur. Saisie partagée (Ctrl+Maj+I, bouton « Saisie partagée ») : bandeau rouge à droite de la barre d’onglets (« Saisie envoyée aux N volets », « Arrêter ») et cadres rouges sur tous les volets tant qu’elle est active.
 
@@ -68,6 +70,7 @@ Objectif : écran principal, utilisé le plus souvent.
 - [v0.3] Surlignage : préréglages réseau (désactivés par défaut, chacun avec un exemple dans sa couleur) et règles personnelles pour toutes les sessions (mot ou expression, couleur du thème, ordre = priorité).
 - [v0.3] Terminal : afficher ou masquer la barre de boutons.
 - [v0.3] Journaux : avertissement, interrupteur « Journaliser toutes les sessions », dossier (Choisir…, Par défaut), modèle de nom avec un exemple, horodatage, nouveau fichier après 10 / 50 / 100 / 500 Mo.
+- [v0.4] Plugins : avertissement (un plugin est le programme de quelqu’un d’autre, isolé, qui ne voit aucun secret), dossier des plugins avec « Actualiser », une carte par plugin (nom, version, auteur, description, pastille « Plugin non officiel », statut : à autoriser, modifié, demande de nouvelles permissions, désactivé, arrêté, actif), accord en ligne avec un encadré rouge « non officiel » et un interrupteur par permission, interrupteur « Activé », révocation par permission, « Retirer l’autorisation » ; dossiers refusés listés avec leur raison.
 - [final] : couleur d'accent, raccourcis personnalisables, comportement à la fermeture, sauvegarde et restauration.
 - Présentation : page avec sections à gauche.
 
@@ -90,6 +93,41 @@ Objectif : écran principal, utilisé le plus souvent.
 ## 9. Snippets de commandes [final]
 
 - Liste : nom, commande, bouton « Exécuter dans la session active ».
+
+## 10. Page de plugin [v0.4]
+
+- Barre latérale : un groupe « PLUGINS » sous « SÉCURITÉ », toujours en tête une entrée « Plugins » (nombre de plugins, ou « N ↑ » quand des mises à jour sont disponibles), puis jusqu’à deux sections par plugin (titre pris dans son manifeste, dans la langue de l’interface) ; aussi dans la palette de commandes.
+- Une section s’ouvre en page (tout l’écran) ou en fenêtre au-dessus de la page en cours (760 × 600 au plus, Échap ou « Fermer ») ; le plugin choisit la valeur par défaut, l’utilisateur choisit par section sur la page Plugins.
+- En-tête dessiné par SSHRUST, impossible à masquer par le plugin : nom · version · pastille verte « Plugin officiel » ou orange « Plugin non officiel » · section · auteur · « SSHRUST n’en est pas responsable » · lien vers ses réglages.
+- Dessous : la page décrite par le plugin (colonnes, rangées, cartes, textes, boutons, champs, interrupteurs, listes, tableaux, journal, pastilles), dessinée avec le thème de SSHRUST. Pas de champ de mot de passe.
+- Plugin arrêté : la raison (trop long, trop de mémoire, plantage, réponse invalide) et « Redémarrer ». Demande refusée : message sur la page.
+- Barre d’état : « Plugin … · officiel » ou « · non officiel », « · ne voit aucun secret ».
+
+## 11. Page Plugins [v0.4]
+
+- Avertissement (un plugin est le programme de quelqu’un d’autre, isolé), dossier des plugins et « Actualiser ».
+- « Installer depuis GitHub » : champ `auteur/dépôt` → carte de confirmation **avant toute écriture** : nom, version, origine, clé de signature, permissions avec un interrupteur chacune, encadré vert « officiel » ou rouge « non officiel, SSHRUST n’en est pas responsable ».
+- État de la dernière vérification (« Liste officielle n° N vérifiée », erreur) et « Vérifier maintenant ».
+- Une carte par plugin : statut, pastille, origine et clé, « Activé », un interrupteur par permission, Page / Fenêtre par section, « Retirer l’autorisation », « Mise à jour disponible : X » + « Mettre à jour », « Rechercher une mise à jour », « Revenir à la version … », « Désinstaller » (confirmé). Une version retirée affiche un encadré rouge et ne se lance pas.
+
+## 12. Plugin Docker [v0.4]
+
+- Plugin officiel développé dans `plugins/docker/` (son propre dépôt à la v0.4.0). Une section « Docker » ; il demande `docker`, `hosts.read` et `storage`.
+- En haut : choix de l’hôte (les hôtes où vous avez coché Docker ; le dernier est retenu), pastille du moteur « Docker 27.3.1 · API 1.47 », « Actualiser ». Onglets Conteneurs / Images / Volumes / Réseaux / Compose. Rien n’est demandé à Docker avant que la page soit affichée.
+- Conteneurs : interrupteur « Afficher aussi les conteneurs arrêtés », tableau nom · image · état · ports. Une ligne ouvre une fiche : nom, pastille en marche/arrêté, id court, « Démarrer » ou « Arrêter », « Redémarrer », « Statistiques » (une ligne comme `docker stats`), « Supprimer » en deux clics (encadré rouge). Journal en direct dessous (200 dernières lignes, puis suivi ; 500 lignes gardées), « Arrêter le suivi ».
+- Images, volumes, réseaux : un tableau ; une ligne donne « Supprimer » en deux clics. Les refus du démon sont affichés tels quels (par exemple HTTP 409 ou 403).
+- Fiche d’un conteneur en marche : « Shell » en premier. SSHRUST demande « Ouvrir un shell dans « web » sur docker ? » (nom du plugin ; avec sudo, un encadré dit que sudo demandera son mot de passe dans le terminal), puis ouvre un onglet terminal « docker · web ».
+- Onglet Compose : tableau projet · état · fichiers. Une ligne donne « Démarrer (up -d) », « Redémarrer », « Mettre à jour les images » et « Arrêter et supprimer (down) » en deux clics (encadré : les volumes sont gardés) ; « Commande en cours… » pendant la commande, puis « Fait. » et la sortie de la commande, ou le code de sortie et la sortie d’erreur.
+- Aucun hôte coché : la page dit où en cocher un (la carte du plugin sur la page Plugins).
+
+## 13. Plugin Tailscale [v0.4]
+
+- Plugin officiel développé dans `plugins/tailscale/` (son propre dépôt à la v0.4.0), en lecture seule. Une section « Tailscale » ; il demande `tailscale.read`, `hosts.propose` et `hosts.read`. Sa pastille dans la barre latérale dit « 3 en ligne » (vert), « arrêté » (orange), « erreur » ou « absent » (rouge).
+- En haut : « Tailscale », pastille « N en ligne » ou l’état, suffixe MagicDNS, « Actualiser ».
+- Champ de filtre (nom, adresse, OS, tag), interrupteur « Hors ligne aussi » (machines hors ligne masquées par défaut), « Ajouter à SSHRUST (N) » (machines affichées, sauf cet ordinateur et celles déjà dans SSHRUST).
+- Tableau nom · état · système · adresse (MagicDNS) · IP · tags · vue le · SSHRUST (« oui » quand l’adresse est déjà un hôte). Une ligne propose cette machine seule.
+- Fenêtre de SSHRUST « Tailscale propose N hôtes » : dossier, liste avec noms, adresses et tags, « N machines sont déjà dans vos hôtes », Annuler / « Ajouter N hôtes ». Ensuite une ligne « N ajouté(s), M déjà présent(s). »
+- Tailscale absent, démon qui ne répond pas ou arrêté : un encadré dit quoi faire (« installez-le », « le service est-il lancé ? », « tailscale up »), et « Actualiser ».
 
 ## Transverse
 

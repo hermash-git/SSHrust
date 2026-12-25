@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use iced::widget::{Space, button, column, container, pick_list, row, scrollable, text, tooltip};
+use iced::widget::{Space, button, column, container, pick_list, row, text, tooltip};
 use iced::{Alignment, Background, Border, Element, Length};
 use sshrust_core::{HostStore, MAX_BUTTONS, Snippet};
 
@@ -70,18 +70,20 @@ impl ButtonEdit {
     }
 }
 
-/// Barre affichée sous le terminal : boutons (désactivés hors connexion), puis « + » qui
-/// ouvre la section Boutons de l'hôte. Trop de boutons = défilement horizontal.
+/// Barre affichée sous le terminal : boutons (désactivés hors connexion), puis « Modifier »
+/// qui ouvre la section Boutons de l'hôte. Trop de boutons : ceux qui tiennent ENTIERS,
+/// puis « ⋯ » (`on_more`) qui ouvre la fenêtre des snippets sur les boutons de la barre.
 pub fn bar<'a, M: Clone + 'a>(
     t: &Theme,
     snippets: &[&'a Snippet],
     connected: bool,
     on_press: impl Fn(u64) -> M,
+    on_more: M,
     on_edit: M,
 ) -> Element<'a, M> {
     let c = t.colors;
     let radius = t.radius.sm;
-    let mut buttons = row![].spacing(t.spacing.x(0.75));
+    let mut buttons: Vec<Element<'a, M>> = Vec::with_capacity(snippets.len());
     for snippet in snippets {
         let label = button(
             text(snippet.name.as_str())
@@ -90,25 +92,7 @@ pub fn bar<'a, M: Clone + 'a>(
         )
         .padding([t.spacing.x(0.5), t.spacing.x(1.5)])
         .on_press_maybe(connected.then(|| on_press(snippet.id)))
-        .style(move |_, status| {
-            let (background, border, text_color) = match status {
-                button::Status::Active => (c.surface_2, c.border_strong, c.text),
-                button::Status::Hovered | button::Status::Pressed => {
-                    (c.surface_2, c.primary, c.text)
-                }
-                button::Status::Disabled => (c.surface, c.border, c.text_subtle),
-            };
-            button::Style {
-                background: Some(Background::Color(background)),
-                text_color,
-                border: Border {
-                    color: border,
-                    width: 1.0,
-                    radius: radius.into(),
-                },
-                ..button::Style::default()
-            }
-        });
+        .style(move |_, status| bar_style(&c, radius, status));
         // Bulle : la commande envoyée (première ligne, sans la révéler en entier).
         let command = snippet.command.lines().next().unwrap_or_default();
         let more = snippet.command.lines().count() > 1;
@@ -124,13 +108,22 @@ pub fn bar<'a, M: Clone + 'a>(
         )
         .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
         .style(move |_| ui::surface(c.surface_2, Some(c.border_strong)));
-        buttons = buttons.push(tooltip(label, tip, tooltip::Position::Top).gap(6));
+        buttons.push(tooltip(label, tip, tooltip::Position::Top).gap(6).into());
     }
-    let list = scrollable(buttons)
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new().width(4).scroller_width(4),
-        ))
-        .width(Length::Fill);
+    // « ⋯ » a le cadre des boutons de la barre : on voit que c'est un bouton.
+    let more = button(text("⋯").size(t.text.md).font(ui::SEMIBOLD))
+        .padding([t.spacing.x(0.5), t.spacing.x(1.25)])
+        .on_press(on_more)
+        .style(move |_, status| bar_style(&c, radius, status));
+    let more = tooltip(
+        more,
+        container(text(t!("buttons-more")).size(t.text.sm).color(c.text))
+            .padding([t.spacing.x(0.5), t.spacing.x(1.0)])
+            .style(move |_| ui::surface(c.surface_2, Some(c.border_strong))),
+        tooltip::Position::Top,
+    )
+    .gap(6);
+    let list = crate::overflow::Overflow::new(buttons, more, t.spacing.x(0.75));
     container(
         row![list, ui::ghost_button(t, t!("buttons-edit"), Some(on_edit)),]
             .spacing(t.spacing.x(1.0))
@@ -140,6 +133,8 @@ pub fn bar<'a, M: Clone + 'a>(
     .width(Length::Fill)
     .padding([0.0, t.layout.terminal_padding])
     .align_y(Alignment::Center)
+    // Rien ne dépasse de la barre, même dans un volet plus étroit que « Modifier ».
+    .clip(true)
     .style(move |_| iced::widget::container::Style {
         background: Some(Background::Color(c.terminal)),
         border: Border {
@@ -150,6 +145,25 @@ pub fn bar<'a, M: Clone + 'a>(
         ..iced::widget::container::Style::default()
     })
     .into()
+}
+
+/// Cadre des boutons de la barre (et de « ⋯ »).
+fn bar_style(c: &crate::theme::Colors, radius: f32, status: button::Status) -> button::Style {
+    let (background, border, text_color) = match status {
+        button::Status::Active => (c.surface_2, c.border_strong, c.text),
+        button::Status::Hovered | button::Status::Pressed => (c.surface_2, c.primary, c.text),
+        button::Status::Disabled => (c.surface, c.border, c.text_subtle),
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: radius.into(),
+        },
+        ..button::Style::default()
+    }
 }
 
 /// Section « Boutons » du formulaire d'hôte : boutons choisis (ordre, suppression) et liste

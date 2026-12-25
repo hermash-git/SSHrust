@@ -5,7 +5,7 @@
 A **100% Rust** desktop SSH client inspired by Termius: simple, modern, dark or light theme.
 UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, SSH via `russh`, SFTP via `russh-sftp`. No webview, no JavaScript, no libssh2.
 
-> Status: **v0.3.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9), v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) and v0.3 (steps 17 to 25: English and French interface, keyword highlighting, button bar, session logs, split panes, nested folders with inherited settings, logon actions, Telnet and serial port, server passwords on demand, post-quantum key exchange) are done.
+> Status: **v0.4.0** released (https://github.com/hermash-git/SSHrust/releases). v1 (steps 0 to 9), v0.2 (steps 10 to 16: advanced terminal, tunnels, jump hosts / ProxyJump, snippets and command palette, text-only selection, multi-file SFTP with folders, signed updates) and v0.3 (steps 17 to 25: English and French interface, keyword highlighting, button bar, session logs, split panes, nested folders with inherited settings, logon actions, Telnet and serial port, server passwords on demand, post-quantum key exchange) and v0.4 (steps 26 to 30: plugins in WebAssembly installed from GitHub and signed, official Docker and Tailscale plugins, local terminal) are done.
 >
 > Security design: [docs/security.md](docs/security.md). Original screen specification: [docs/screens.md](docs/screens.md).
 
@@ -36,8 +36,10 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 | ![Telnet host form](docs/captures/en/25-formulaire-telnet.png) | ![Serial session](docs/captures/en/26-serie.png) |
 | **Serial host form** | **Server passwords (host form)** |
 | ![Serial host form](docs/captures/en/27-formulaire-serie.png) | ![Passwords section of the host form](docs/captures/en/28-mots-de-passe.png) |
-| **Password proposal on a sudo prompt** | |
-| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | |
+| **Password proposal on a sudo prompt** | **Snippets window (Ctrl+Shift+S)** |
+| ![Password proposal bar](docs/captures/en/29-proposition-mot-de-passe.png) | ![Snippets window](docs/captures/en/30-fenetre-snippets.png) |
+| **Plugin page (example plugin)** | **Allowing a plugin (Settings › Plugins)** |
+| ![Plugin page with the SSHRUST header](docs/captures/en/31-plugin.png) | ![Plugin approval with one switch per permission](docs/captures/en/32-reglages-plugins.png) |
 
 ## Features
 
@@ -50,16 +52,18 @@ UI built with [iced](https://iced.rs), terminal based on `alacritty_terminal`, S
 - **Reliability**: dropped connections detected in ~45 s (keepalive), "Reconnect" banner, automatic reconnection (3 attempts) when no password has to be asked again.
 - **Tunnels**: local (-L) and remote (-R) forwards saved per host, on/off switch, live status, throughput and connections, route preview; listens on 127.0.0.1 by default (0.0.0.0 only by explicit choice, flagged in red); one dedicated SSH connection per host, opened with the same checks (host key, keychain).
 - **Jump hosts (ProxyJump)**: a host can go through one or more jump hosts ("Rebond (ProxyJump)" field in the host form, `ProxyJump` imported from `~/.ssh/config`); the key of each hop is checked as for a direct connection (confirmation, blocked if it changes), each hop has its own secret; terminal, SFTP and tunnels all go through the jumps.
-- **Snippets and palette**: saved commands sent to one or several sessions (confirmation before sending to several); command palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) to open hosts, tabs, pages, snippets and actions from the keyboard, with fuzzy search.
+- **Snippets and palette**: saved commands sent to one or several sessions (confirmation before sending to several); command palette (Ctrl+Shift+K everywhere, Ctrl+K outside the terminal) to open hosts, tabs, pages, snippets and actions from the keyboard, with fuzzy search; a snippets window (Ctrl+Shift+S) sends a snippet to the displayed session.
 - **Logon actions**: per host or folder, wait for a text shown by the server (word or regex) then send a command or a keychain secret, in order (`terminal length 0`, `enable`…); secrets never in `hosts.toml`; a text not seen in time stops the chain with a clear message.
 - **Telnet** for devices without SSH: red "Telnet · unencrypted" pill that cannot be hidden, minimal negotiation (window size, terminal type), no stored secret, no SFTP, tunnels, jump host or automatic reconnection.
 - **Serial port** (USB adapters, `COM`, console cables): port picked from the detected ones or typed, speed, data bits, parity, stop bits and flow control; neutral "Serial · 9600 8N1" pill, exclusive access to the port, no SFTP, tunnels or automatic reconnection.
 - **Server passwords on demand**: `sudo`, `su`, `enable`… passwords kept in the keychain per host or folder and typed in the session with Ctrl+Shift+P, the header button, the palette, or a click when a password prompt shows up; never sent without a gesture nor to another session.
-- **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar).
+- **Button bar**: snippets as buttons below the terminal, a different bar per host; one click sends the command to the displayed session (Ctrl+Shift+B hides the bar); buttons that do not fit go behind "⋯".
 - **Session logs** (off by default): terminal output saved as plain text, without ANSI sequences, for every session or for chosen hosts; optional timestamps, file name template, size-based rotation (nothing is ever deleted), files readable by you only (`0600`). Full-screen applications (vim, htop) are not logged.
+- **Local terminal**: a shell of this computer in a tab (Ctrl+Shift+N or "+ Local terminal"), with the same terminal as SSH sessions (search, links, panes, snippets); shell chosen in Settings › Terminal.
 - **Split panes**: the Terminal page splits into 2 to 4 panes (Ctrl+Shift+D right, Ctrl+Shift+E down, Ctrl+Shift+X to close a pane; the session stays open in its tab). Each session gets the size of its pane; drag the separators, click a tab or drag it onto a pane. **Shared typing** (Ctrl+Shift+I) sends what you type to every pane, with a red banner and red frames that cannot be hidden while it is on; it is always off at start.
 - **SFTP**: two panes, local and remote (size, date, permissions), multiple selection (Ctrl+click, Shift+click), upload and download of files and whole folders with progress, speed, time left, cancel and transfer history (≈ 250 MB/s locally).
 - **Updates**: check at startup (at most once a day, can be turned off) against GitHub releases, notice in the sidebar, download then minisign signature check before any install (AppImage replaced, Windows installer launched, DMG opened, `.deb` saved with the command to run).
+- **Plugins** (API 0.4, unstable): WebAssembly plugins add up to two sections under "PLUGINS" in the sidebar. Each runs in a sandbox without any access of its own (no files, no network, never a secret), with memory and computing limits; it only runs once you allow it, with the permissions you choose, and again after any change to its file. Every page shows a header from SSHRUST that the plugin cannot hide. Plugins are installed from their own GitHub repository (`owner/repository` on the Plugins page, always visible in the sidebar): every file signed, nothing written before you allow it, the author key kept at the first installation, updates announced at startup, previous version kept. Official plugins carry a green pill (signed list and "plugins" key); every other plugin is marked unofficial. A section opens as a page or as a window over the current page. See [docs/plugins.md](docs/plugins.md), the example in `examples/plugin-hello` and the template in `templates/plugin`. First official plugin: **Docker** (`plugins/docker`): containers, live logs, statistics, images, volumes, networks and compose projects of a server, and a shell in a container (after a SSHRUST confirmation), through its SSH connection, nothing installed on the server. Second: **Tailscale** (`plugins/tailscale`, read only): the machines of your tailnet with their status and tags, added as hosts after a SSHRUST confirmation.
 - **Settings**: interface language (English, French, or the system language), dark / light theme, terminal font (bundled or installed), size, cursor shape, live preview, lock delay, master password.
 
 ## Installation
@@ -104,6 +108,8 @@ cargo run --release -p sshrust-app
 | New tab (Hosts page) / close tab | Ctrl+Shift+T / Ctrl+Shift+W |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Command palette | Ctrl+Shift+K (Ctrl+K outside the terminal) |
+| Snippets window (sends to the displayed session) | Ctrl+Shift+S |
+| Local terminal | Ctrl+Shift+N |
 | Lock the keychain | Ctrl+Shift+L |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V (or Shift+Insert) |
 | Select text while the app captures the mouse (vim, tmux, htop) | Shift + drag |
@@ -122,8 +128,11 @@ On Linux in `~/.config/sshrust/`, on Windows in `%APPDATA%\sshrust\config\`, on 
 | `known_hosts` | Host keys approved in SSHRUST (OpenSSH format) |
 | `vault.age` | Encrypted keychain (passwords, passphrases), if created |
 | `settings.toml` | Settings |
+| `plugins.toml` | Plugins you allowed: file hash, permissions, on/off; repository and author key of plugins installed from GitHub |
 
-Test variables (to leave your real configuration untouched): `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`.
+Plugins live in the data folder: `~/.local/share/sshrust/plugins/` on Linux, `%APPDATA%\sshrust\data\plugins\` on Windows, `~/Library/Application Support/sshrust/plugins/` on macOS (their storage in `plugin-data/` next to it).
+
+Test variables (to leave your real configuration untouched): `SSHRUST_HOSTS_FILE`, `SSHRUST_SETTINGS_FILE`, `SSHRUST_SSH_CONFIG`, `SSHRUST_KNOWN_HOSTS`, `SSHRUST_SSH_KNOWN_HOSTS`, `SSHRUST_VAULT_FILE`, `SSHRUST_AUTO_LOCK_SECS`, `SSHRUST_KEEPALIVE_SECS`, `SSHRUST_PLUGINS_DIR`, `SSHRUST_PLUGIN_DATA_DIR`, `SSHRUST_GITHUB_API` (plugins from a local test server; `SSHRUST_PLUGINS_KEY` only with it).
 
 ## Development
 
@@ -149,6 +158,7 @@ Other tools:
 - terminal rendering speed: `cargo run --release -p sshrust-app --example flood`;
 - keychain key-derivation cost: `cargo run --release -p sshrust-vault --example kdf_timing`;
 - icon: `cargo run -p sshrust-app --example icon`;
+- example plugin and plugin template (need `rustup target add wasm32-unknown-unknown`): `cargo test -p sshrust-plugin --test example -- --ignored` (also builds and loads the Docker and Tailscale plugins);
 - README screenshots (fake data, no connection): `SSHRUST_SCREENSHOT=docs/captures/en SSHRUST_SCREENSHOT_LANG=en cargo run --release -p sshrust-app` (French: `SSHRUST_SCREENSHOT=docs/captures`).
 
 | Folder | Role |
@@ -157,6 +167,10 @@ Other tools:
 | `crates/vault` | Encrypted keychain (age) |
 | `crates/terminal` | Terminal engine, keyboard input, iced widget |
 | `crates/app` | iced application (screens, theme, fonts, settings) |
+| `crates/plugin-api`, `crates/plugin` | Plugin protocol, then sandbox, manifest, approvals and storage (no iced dependency) |
+| `crates/plugin-sdk`, `examples/plugin-hello`, `templates/plugin` | Library to write a plugin in Rust (git dependency with the SSHRUST tag), the example plugin, the template of a plugin repository |
+| `plugins/docker` | Official Docker plugin (published in its own repository) |
+| `plugins/tailscale` | Official Tailscale plugin, read only (published in its own repository) |
 | `docs/` | Screen specification, security document, screenshots (English in `docs/captures/en`, French in `docs/captures`) |
 | `docker/` | Local SSH test server (throwaway credentials) |
 

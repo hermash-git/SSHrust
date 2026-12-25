@@ -6,6 +6,30 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.4.0] — 2026-12-24
+
+### Ajouté
+
+- **Plugins** (API 0.1 à 0.4, instable) : des plugins WebAssembly copiés dans le dossier des plugins ajoutent jusqu’à deux sections sous « PLUGINS » dans la barre latérale. Bac à sable sans aucun import (ni fichiers, ni réseau, ni secrets), 64 Mio de mémoire, environ une seconde de calcul par événement, fil dédié ; ne tourne qu’une fois autorisé dans Réglages › Plugins, avec un interrupteur par permission (`hosts.read` sans aucun secret, `storage`), et à nouveau après toute modification de son fichier. Chaque page de plugin a un en-tête de SSHRUST qu’il ne peut pas masquer ; les noms des pages de SSHRUST sont réservés. Guide dans `docs/plugins.fr.md`, plugin d’exemple dans `examples/plugin-hello`, bibliothèque Rust `crates/plugin-sdk`.
+- **Plugins depuis GitHub** : installation par `auteur/dépôt` depuis la dernière release du plugin ; chaque fichier signé avec minisign (la signature nomme le fichier), téléchargé en mémoire, rien d’écrit avant la carte de confirmation ; la clé de l’auteur est retenue à la première installation et une autre clé est refusée ; mises à jour vérifiées au démarrage (au plus une fois par jour) et à la demande, « Mettre à jour » redemande les permissions nouvelles, « Revenir à la version … », « Désinstaller ».
+- **Plugins officiels** : liste signée de `hermash-git/sshrust-plugins` (numéro jamais en arrière, versions retirées) et clé « plugins » distincte de celle de l’app ; pastille verte « Plugin officiel », id officiels réservés.
+- **Page Plugins** toujours dans la barre latérale (nombre de plugins ou de mises à jour), aussi dans la palette ; une section de plugin s’ouvre en page ou en fenêtre au-dessus de la page en cours (`display` dans le manifeste, le choix de l’utilisateur l’emporte).
+- **Modèle de plugin** `templates/plugin` : plugin minimal et workflow GitHub qui le teste, le compile, le nomme, le signe et le publie.
+- **Docker pour les plugins** (API 0.2 ; la 0.1 reste acceptée) : permission `docker` donnée hôte par hôte dans la carte du plugin (« accès Docker = accès root »). SSHRUST ouvre sa propre connexion SSH par hôte (clé d’hôte, secret et rebonds comme pour un onglet, seulement pendant que le plugin est affiché) et joint le socket Docker par `direct-streamlocal` ; le plugin n’envoie que des requêtes vérifiées (réponses bornées, flux de journaux regroupés et plafonnés, annulation). Rien à installer sur le serveur.
+- **Plugin Docker** (officiel, `plugins/docker`) : conteneurs (en marche ou tous, démarrer, arrêter, redémarrer, statistiques, suppression en deux clics, journal en direct), images, volumes et réseaux (suppression en deux clics), hôte choisi parmi ceux cochés et retenu. Rien à installer sur le serveur.
+- **Docker sans le socket** : quand le serveur refuse le socket transféré, la même API passe par `docker system dial-stdio` en SSH ; quand le démon refuse l’utilisateur, `sudo -n`, puis une fenêtre de SSHRUST « Utiliser sudo pour Docker ? » (mot de passe donné à sudo, jamais au plugin, gardé pour la connexion seulement ; un mot de passe enregistré de l’hôte en un clic).
+- **Docker compose et shell dans un conteneur** (API 0.3 ; 0.1 et 0.2 toujours acceptées) : `docker_compose` avec une liste fermée d’actions (`ls`, `up -d`, `down`, `restart`, `pull` ; projet et fichiers vérifiés, chaque argument protégé par SSHRUST, sudo quand l’hôte en a besoin) et `docker_shell` : après une confirmation de SSHRUST, un onglet terminal normal lance `docker exec -it` (bash, sinon sh) dans le conteneur ; le plugin ne le voit pas. Le plugin Docker gagne un onglet Compose et un bouton « Shell ».
+- **Tailscale pour les plugins** (API 0.4 ; 0.1 à 0.3 toujours acceptées) : `tailscale.read` (SSHRUST lance `tailscale status --json` sur cet ordinateur et donne des champs filtrés, jamais de clé), `hosts.propose` (une fenêtre de SSHRUST à chaque fois ; hôtes seulement ajoutés, dans le dossier du plugin, clé d’hôte confirmée à la première connexion) et une pastille à côté des sections d’un plugin dans la barre latérale.
+- **Plugin Tailscale** (officiel, `plugins/tailscale`, lecture seule) : les machines de votre tailnet avec leur état, OS, adresses et tags, filtre, machines hors ligne sur demande, « Ajouter à SSHRUST », pastille « N en ligne ».
+- **Terminal local** (Ctrl+Maj+N, « + Terminal local » dans la barre d’onglets, ou la palette) : un shell de cette machine dans un onglet (pseudo-terminal : openpty, ConPTY sous Windows), avec recherche, liens, sélection, volets, saisie partagée, snippets et journal si toutes les sessions sont journalisées ; ni réseau ni secret. Shell dans Réglages › Terminal › « Shell local » (vide = `$SHELL` en shell de connexion, PowerShell sous Windows) ; `exit` affiche « Session terminée » avec « Relancer » ; fermer l’onglet arrête le shell.
+- **Fenêtre des snippets** (Ctrl+Maj+S) : la palette de commandes réduite aux snippets, par-dessus le terminal ; la frappe filtre, Entrée envoie le snippet dans la session affichée seulement (avec Entrée à la fin seulement si le snippet est réglé sur « exécuter »), Échap ferme, « Gérer les snippets » ouvre la page Snippets.
+
+### Modifié
+
+- La **barre de boutons** ne coupe plus jamais un bouton : dans un volet étroit, elle montre les boutons qui tiennent entiers, puis « ⋯ », qui ouvre la fenêtre des snippets sur les boutons de la barre (dans leur ordre, envoyés à la session de ce volet).
+- Pendant un gros flot de sortie, ce qui est déjà arrivé est remis à l’interface d’un coup (jusqu’à 64 Kio) au lieu de paquet par paquet : beaucoup moins de messages pour l’interface, les mêmes octets dans le même ordre, aucune attente ajoutée.
+- Un gros collage part en morceaux de 64 Kio : la session continue de lire la sortie et applique un redimensionnement ou une fermeture entre deux morceaux ; les touches tapées pendant ce temps passent après le collage, jamais au milieu.
+
 ## [0.3.0] — 2026-12-18
 
 ### Ajouté

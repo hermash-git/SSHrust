@@ -83,11 +83,56 @@ impl App {
         ]
         .spacing(t.spacing.x(0.5));
 
+        // Groupe « Plugins » toujours visible : la page de gestion d'abord, puis les sections
+        // des plugins, sous leur propre séparateur, jamais mêlées aux pages de SSHRUST (un
+        // plugin ne doit pas pouvoir passer pour l'une d'elles).
+        let mut plugins = column![
+            ui::section_label(t, &t!("nav-plugins")),
+            ui::nav_item(
+                t,
+                t!("page-plugins"),
+                // Mises à jour disponibles, sinon le nombre de plugins.
+                match self.plugins.update_count() {
+                    0 => count(self.plugins.entries.len()),
+                    updates => Some(t!("nav-plugin-updates", count = updates)),
+                },
+                page == Page::Plugins,
+                Message::ShowPage(Page::Plugins),
+            ),
+        ]
+        .spacing(t.spacing.x(0.5));
+        for (section, title) in self.plugins.sections() {
+            let open = page == Page::Plugin(section) || self.plugin_popup == Some(section);
+            // Pastille donnée par le plugin (API 0.4), couleur choisie dans le thème.
+            let badge = self
+                .plugins
+                .entries
+                .get(usize::from(section.entry))
+                .and_then(|e| e.run.as_ref()?.badge.as_ref())
+                .map(|badge| {
+                    let color = match badge.tone {
+                        sshrust_plugin::api::Tone::Neutral => c.text_subtle,
+                        sshrust_plugin::api::Tone::Success => c.success,
+                        sshrust_plugin::api::Tone::Warning => c.warning,
+                        sshrust_plugin::api::Tone::Error => c.error,
+                    };
+                    (badge.text.clone(), color)
+                });
+            plugins = plugins.push(ui::nav_item_with(
+                t,
+                title,
+                badge,
+                open,
+                Message::ShowPage(Page::Plugin(section)),
+            ));
+        }
+
         let content = column![
             container(ui::logo(t, 30.0, true)).padding([t.spacing.x(0.5), t.spacing.x(0.75)]),
             workspace,
             tools,
             security,
+            plugins,
             Space::new().height(Length::Fill),
             // Carte « mise à jour disponible » (rien quand il n'y en a pas).
             self.update_card(),

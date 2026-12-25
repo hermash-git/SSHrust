@@ -684,6 +684,8 @@ pub(crate) mod tests {
             log: None,
             protocol: sshrust_core::Protocol::Ssh,
             serial: None,
+            exec: None,
+            local: None,
         };
         let palette = Palette {
             foreground: Default::default(),

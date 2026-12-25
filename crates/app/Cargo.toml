@@ -14,6 +14,7 @@ path = "src/main.rs"
 iced.workspace = true
 sshrust-terminal.workspace = true
 sshrust-core.workspace = true
+sshrust-plugin.workspace = true
 tokio = { workspace = true, features = ["macros", "sync", "rt", "net", "io-util"] }
 sshrust-vault = { path = "../vault" }
 directories.workspace = true
@@ -38,6 +39,8 @@ tokio = { workspace = true, features = ["macros", "rt", "time"] }
 ttf-parser.workspace = true
 # Test série de bout en bout : paire de pseudo-terminaux (déjà dans l’arbre via le cœur).
 serialport.workspace = true
+# Signatures minisign de test (installation de plugins depuis un faux GitHub local).
+sshrust-plugin = { workspace = true, features = ["test-signing"] }
 
 [lints]
 workspace = true
