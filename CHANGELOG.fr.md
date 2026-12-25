@@ -6,6 +6,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+### Corrigé
+
+- Quand GitHub refuse une demande parce que sa limite est atteinte (60 demandes par heure depuis une adresse, sans compte), les plugins et les mises à jour le disent, avec le nombre de minutes avant de réessayer, au lieu de « le serveur a répondu 403 ».
+
 ## [0.4.0] — 2026-12-24
 
 ### Ajouté

@@ -569,6 +569,7 @@ update-install-interrupted = installation interrompue
 update-restart-failed = relance impossible ({ $error }) : relancez SSHRUST vous-même
 update-bad-json = réponse de GitHub illisible : { $error }
 update-http-status = le serveur a répondu { $code }
+update-rate-limited = GitHub limite les demandes sans compte (60 par heure depuis votre adresse) : réessayez dans { $minutes } min
 update-too-large = réponse trop volumineuse
 update-connection-failed = connexion impossible ({ $error })
 update-bad-public-key = clé publique invalide

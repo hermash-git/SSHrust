@@ -8,7 +8,6 @@ use sshrust_plugin::official::{Listing, MAX_LIST, OFFICIAL_FILE, OfficialList};
 use sshrust_plugin::package::{self, Downloaded, Expect, PackageError, Repo, Verified};
 
 use crate::t;
-use crate::update::{agent, http_error};
 
 /// API de GitHub ; `SSHRUST_GITHUB_API` la remplace pour les essais (serveur local, `http`
 /// permis seulement dans ce cas).
@@ -55,11 +54,10 @@ fn get(url: &str, limit: u64, test_server: bool) -> Result<Vec<u8>, String> {
     if !test_server && !url.starts_with("https://") {
         return Err(t!("plugins-install-insecure", url = url));
     }
-    let mut response = agent()
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(http_error)?;
+    let mut response = crate::update::api_get(url).map_err(|e| match e {
+        crate::update::ApiError::NotFound => t!("update-http-status", code = 404),
+        crate::update::ApiError::Other(e) => e,
+    })?;
     let mut bytes = Vec::new();
     response
         .body_mut()

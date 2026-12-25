@@ -212,21 +212,66 @@ pub(crate) fn http_error(error: ureq::Error) -> String {
     }
 }
 
+/// Échec d'une demande à l'API de GitHub.
+pub(crate) enum ApiError {
+    NotFound,
+    Other(String),
+}
+
+/// GET sur l'API de GitHub. Un refus pour quota dépassé (60 demandes par heure et par
+/// adresse sans compte) dit dans combien de minutes réessayer, d'après `x-ratelimit-reset`.
+pub(crate) fn api_get(url: &str) -> Result<ureq::http::Response<ureq::Body>, ApiError> {
+    let response = agent()
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .call()
+        .map_err(|e| ApiError::Other(http_error(e)))?;
+    let status = response.status().as_u16();
+    if status < 400 {
+        return Ok(response);
+    }
+    if status == 404 {
+        return Err(ApiError::NotFound);
+    }
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    if matches!(status, 403 | 429) && header("x-ratelimit-remaining").as_deref() == Some("0") {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let reset = header("x-ratelimit-reset").and_then(|v| v.parse::<u64>().ok());
+        return Err(ApiError::Other(t!(
+            "update-rate-limited",
+            minutes = rate_limit_minutes(reset, now)
+        )));
+    }
+    Err(ApiError::Other(t!("update-http-status", code = status)))
+}
+
+/// Minutes avant la réouverture du quota (au moins 1 ; 60 si GitHub ne dit rien).
+fn rate_limit_minutes(reset: Option<u64>, now: u64) -> u64 {
+    reset.map_or(60, |reset| reset.saturating_sub(now).div_ceil(60).max(1))
+}
+
 /// Demande à GitHub s'il existe une version plus récente.
 pub fn check(platform: Platform) -> Result<Option<Release>, String> {
     check_from(Version::current(), platform)
 }
 
 fn check_from(current: Version, platform: Platform) -> Result<Option<Release>, String> {
-    let mut response = match agent()
-        .get(LATEST_URL)
-        .header("Accept", "application/vnd.github+json")
-        .call()
-    {
+    let mut response = match api_get(LATEST_URL) {
         Ok(response) => response,
         // Aucune version publiée : rien à proposer.
-        Err(ureq::Error::StatusCode(404)) => return Ok(None),
-        Err(e) => return Err(http_error(e)),
+        Err(ApiError::NotFound) => return Ok(None),
+        Err(ApiError::Other(e)) => return Err(e),
     };
     let json = response
         .body_mut()
@@ -404,6 +449,15 @@ fn replace_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rate_limit_says_when_to_try_again() {
+        assert_eq!(rate_limit_minutes(Some(1_000 + 41 * 60), 1_000), 41);
+        assert_eq!(rate_limit_minutes(Some(1_000 + 61), 1_000), 2);
+        // Déjà passé, ou GitHub ne dit rien.
+        assert_eq!(rate_limit_minutes(Some(900), 1_000), 1);
+        assert_eq!(rate_limit_minutes(None, 1_000), 60);
+    }
 
     /// Clé et signatures de test (paire jetable, voir `PUBLIC_KEY`).
     const KEY: &str = "RWT9ZZcJeb2GobDz6ha/0JoWSo9HfJaK8yF4RtozWy9/0vnxMuemM4Lb";
