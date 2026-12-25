@@ -6,7 +6,7 @@ Official SSHRUST plugin: manage the Docker engine of a server **through its SSH 
 Nothing is installed on the server; SSHRUST reaches `/var/run/docker.sock` over SSH
 (`direct-streamlocal`) and the plugin never sees a secret.
 
-- Containers: running or all, start, stop, restart, statistics, delete (two clicks), live log.
+- Containers: grouped by compose project, search, filters (running, stopped, problems), health, live CPU and memory, start, stop, restart, delete on one or several containers (confirmed), live log.
 - Images, volumes, networks: list, delete (two clicks).
 - Compose projects: list, `up -d`, restart, pull, `down` (two clicks), with the command output.
 - "Shell" in a running container: SSHRUST asks you, then opens a terminal tab with `docker exec -it`.

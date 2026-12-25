@@ -312,14 +312,14 @@ fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
         &std::fs::read_to_string(root().join("plugins/docker/plugin.toml")).unwrap(),
     )
     .unwrap();
-    assert_eq!(manifest.api, "0.3");
+    assert_eq!(manifest.api, "0.5");
     assert!(manifest.permissions.contains(&Permission::Docker));
     let wasm = build_docker();
     println!("docker plugin.wasm: {} KiB", wasm.len() / 1024);
     let mut plugin = Plugin::load(&wasm).unwrap();
     let init = plugin
         .handle(&Event::Init {
-            api: "0.3".into(),
+            api: "0.5".into(),
             lang: "en".into(),
             granted: vec![Permission::Docker],
             docker_hosts: vec![3],
@@ -329,7 +329,7 @@ fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
         !init
             .requests
             .iter()
-            .any(|r| r.permission() == Permission::Docker),
+            .any(|r| r.permission() == Some(Permission::Docker)),
         "no Docker request before the page is shown: {:?}",
         init.requests
     );
@@ -346,7 +346,33 @@ fn the_docker_plugin_loads_and_asks_docker_only_once_shown() {
             _ => None,
         })
         .collect();
-    assert_eq!(paths, ["/containers/json?all=0", "/version"]);
+    assert_eq!(paths, ["/containers/json?all=1", "/version"]);
+
+    // 600 conteneurs : la page reste dans les limites de calcul et de taille du bac à sable.
+    let list: Vec<serde_json::Value> = (0..600)
+        .map(|i| {
+            serde_json::json!({
+                "Id": format!("{i:064}"), "Names": [format!("/service-{i}")],
+                "Image": "ghcr.io/example/service:1.0", "State": "running",
+                "Status": "Up 2 hours (healthy)", "Ports": [],
+                "Labels": {"com.docker.compose.project": format!("project-{}", i / 4)},
+            })
+        })
+        .collect();
+    let list_id = open.requests.iter().find_map(|r| match r {
+        Request::Docker { id, path, .. } if path.starts_with("/containers") => Some(id.clone()),
+        _ => None,
+    });
+    let started = std::time::Instant::now();
+    let read = plugin
+        .handle(&Event::DockerReply {
+            id: list_id.unwrap(),
+            status: 200,
+            body: serde_json::Value::Array(list).to_string(),
+        })
+        .unwrap();
+    println!("600 containers: {} ms", started.elapsed().as_millis());
+    assert!(read.view.unwrap().size().0 > 1000);
 }
 
 #[test]

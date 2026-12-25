@@ -6,7 +6,7 @@ Plugin officiel de SSHRUST : gérer le moteur Docker d’un serveur **par sa con
 Rien n’est installé sur le serveur ; SSHRUST joint `/var/run/docker.sock` par SSH
 (`direct-streamlocal`) et le plugin ne voit jamais un secret.
 
-- Conteneurs : en marche ou tous, démarrer, arrêter, redémarrer, statistiques, supprimer (deux clics), journal en direct.
+- Conteneurs : regroupés par projet compose, recherche, filtres (en marche, arrêtés, problèmes), santé, processeur et mémoire en direct, démarrer, arrêter, redémarrer, supprimer un ou plusieurs conteneurs (confirmé), journal en direct.
 - Images, volumes, réseaux : liste, suppression (deux clics).
 - Projets compose : liste, `up -d`, redémarrage, mise à jour des images, `down` (deux clics), avec la sortie de la commande.
 - « Shell » dans un conteneur en marche : SSHRUST vous demande confirmation, puis ouvre un onglet terminal avec `docker exec -it`.

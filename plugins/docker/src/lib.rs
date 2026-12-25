@@ -5,15 +5,17 @@
 //! (méthode, chemin, corps) que SSHRUST vérifie puis fait passer par SA connexion SSH. Tout ce
 //! qui vient du serveur (noms, identifiants) est revérifié avant d'entrer dans un chemin.
 
+mod containers;
+
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 use sshrust_plugin_sdk::Plugin;
 use sshrust_plugin_sdk::api::{
-    ButtonStyle, ComposeAction, Event, Permission, Request, Response, TableRow, TextStyle, Tone,
-    UiEvent, View,
+    ButtonStyle, ComposeAction, Event, Icon, Permission, Request, Response, TabItem, TableRow,
+    TextStyle, Tone, UiEvent, View,
 };
-use sshrust_plugin_sdk::view::{button, card, column, muted, row, table, text, title};
+use sshrust_plugin_sdk::view::{button, card, column, muted, row, table, text};
 
 /// Lignes de journal gardées à l'écran.
 pub const MAX_LOG_LINES: usize = 500;
@@ -59,6 +61,8 @@ pub struct Container {
     pub state: String,
     pub status: String,
     pub ports: String,
+    /// Projet compose (étiquette `com.docker.compose.project`), vide sans projet.
+    pub project: String,
 }
 
 /// Projet listé par `docker compose ls --all --format json`.
@@ -95,9 +99,10 @@ pub struct DockerPlugin {
     names: BTreeMap<u64, String>,
     host: Option<u64>,
     tab: Tab,
-    all: bool,
     version: Option<String>,
     containers: Vec<Container>,
+    /// Recherche, filtres, cases, relevés et actions de la liste des conteneurs.
+    list: containers::List,
     images: Vec<TableRow>,
     volumes: Vec<TableRow>,
     networks: Vec<TableRow>,
@@ -112,6 +117,8 @@ pub struct DockerPlugin {
     waiting: BTreeMap<&'static str, String>,
     seq: u64,
     error: Option<String>,
+    /// La prochaine lecture de la liste n'efface pas l'erreur affichée.
+    keep_error: bool,
     notice: Option<String>,
 }
 
@@ -258,7 +265,7 @@ impl DockerPlugin {
 
     fn refresh(&mut self) -> Vec<Request> {
         let path = match self.tab {
-            Tab::Containers => format!("/containers/json?all={}", u8::from(self.all)),
+            Tab::Containers => "/containers/json?all=1".into(),
             Tab::Images => "/images/json".into(),
             Tab::Volumes => "/volumes".into(),
             Tab::Networks => "/networks".into(),
@@ -296,6 +303,7 @@ impl DockerPlugin {
         self.host = host;
         self.version = None;
         self.containers.clear();
+        self.list.reset();
         self.images.clear();
         self.volumes.clear();
         self.networks.clear();
@@ -320,6 +328,7 @@ impl DockerPlugin {
     }
 
     fn open_container(&mut self, id: String) -> Vec<Request> {
+        self.list.hide();
         let mut requests = self.stop_following();
         let known = self.containers.iter().find(|c| c.id == id).cloned();
         self.detail = Some(Detail {
@@ -354,9 +363,6 @@ impl DockerPlugin {
         };
         match action {
             "start" | "stop" | "restart" => {
-                if action == "stop" {
-                    self.all = true;
-                }
                 if let Some(detail) = &mut self.detail {
                     detail.stats = None;
                     detail.confirm_remove = false;
@@ -384,26 +390,13 @@ impl DockerPlugin {
                 .into_iter()
                 .collect(),
             "logs" => self.follow_logs(&id).into_iter().collect(),
-            // SSHRUST demande confirmation puis ouvre un onglet terminal ; rien ne revient ici.
-            // Le nom (« web ») plutôt que l'id de 64 caractères : c'est lui que l'utilisateur
-            // reconnaît dans la confirmation.
-            "shell" => {
-                let name = self
-                    .containers
-                    .iter()
-                    .find(|c| c.id == id)
-                    .or(self.detail.as_ref().and_then(|d| d.known.as_ref()))
-                    .map(|c| c.name.clone())
-                    .filter(|n| is_container_ref(n))
-                    .unwrap_or(id);
-                self.host
-                    .map(|host| Request::DockerShell {
-                        host,
-                        container: name,
-                    })
-                    .into_iter()
-                    .collect()
-            }
+            "shell" => self
+                .containers
+                .iter()
+                .find(|c| c.id == id)
+                .or(self.detail.as_ref().and_then(|d| d.known.as_ref()))
+                .map(|c| self.shell(c))
+                .unwrap_or_default(),
             "logs-stop" => self.stop_following(),
             _ => Vec::new(),
         }
@@ -429,7 +422,25 @@ impl DockerPlugin {
     }
 
     fn on_ui(&mut self, event: UiEvent) -> Vec<Request> {
+        if let Some(requests) = self.list_ui(&event) {
+            return requests;
+        }
         match event {
+            UiEvent::Select { id, value } if id == "tab" => {
+                let Some(tab) = Tab::ALL.into_iter().find(|t| t.id() == value) else {
+                    return Vec::new();
+                };
+                let mut requests = self.stop_following();
+                self.list.hide();
+                self.tab = tab;
+                self.detail = None;
+                self.selected = None;
+                self.confirm_remove = false;
+                self.compose_log.clear();
+                self.notice = None;
+                requests.extend(self.refresh());
+                requests
+            }
             UiEvent::Select { id, value } if id == "host" => {
                 let host = self
                     .hosts
@@ -440,24 +451,16 @@ impl DockerPlugin {
             }
             UiEvent::Click { id } => {
                 self.notice = None;
-                if let Some(tab) = Tab::ALL.into_iter().find(|t| t.id() == id) {
-                    let mut requests = self.stop_following();
-                    self.tab = tab;
-                    self.detail = None;
-                    self.selected = None;
-                    self.confirm_remove = false;
-                    self.compose_log.clear();
-                    requests.extend(self.refresh());
-                    return requests;
-                }
                 match id.as_str() {
                     "refresh" => {
                         self.error = None;
+                        self.list.stop_round();
                         self.refresh()
                     }
                     "close" => {
-                        let requests = self.stop_following();
+                        let mut requests = self.stop_following();
                         self.detail = None;
+                        requests.extend(self.refresh());
                         requests
                     }
                     "remove-selected" => self.remove_selected(),
@@ -472,17 +475,13 @@ impl DockerPlugin {
                     action => self.container_action(action),
                 }
             }
-            UiEvent::Toggle { id, value } if id == "all" => {
-                self.all = value;
-                self.refresh()
-            }
             UiEvent::Row { id, row } => {
                 // Un identifiant venu du serveur n'entre dans un chemin que s'il est sûr.
                 if !is_safe_name(&row) {
                     return Vec::new();
                 }
                 self.confirm_remove = false;
-                if id == "containers" {
+                if id.starts_with("group:") {
                     self.open_container(row)
                 } else {
                     if id == "projects" {
@@ -520,7 +519,9 @@ impl DockerPlugin {
                 Vec::new()
             }
             "list" => {
-                self.error = None;
+                if !std::mem::take(&mut self.keep_error) {
+                    self.error = None;
+                }
                 match self.tab {
                     Tab::Containers => {
                         self.containers = containers(&json);
@@ -529,6 +530,7 @@ impl DockerPlugin {
                         {
                             detail.known = Some(found.clone());
                         }
+                        return self.list_read();
                     }
                     Tab::Images => self.images = images(&json),
                     Tab::Volumes => self.volumes = volumes(&json),
@@ -604,7 +606,8 @@ impl DockerPlugin {
     }
 
     fn view(&self) -> View {
-        let mut page = vec![title("Docker")];
+        // Pas de titre : l’en-tête de SSHRUST porte déjà le nom du plugin.
+        let mut page = Vec::new();
         if !self.can(Permission::Docker) || self.hosts.is_empty() {
             page.push(text(
                 self.tr(
@@ -631,11 +634,14 @@ impl DockerPlugin {
             });
         }
         if self.host.is_some() {
-            top.push(button(
-                "refresh",
-                self.tr("Actualiser", "Refresh"),
-                ButtonStyle::Secondary,
-            ));
+            top.push(View::Action {
+                id: "refresh".into(),
+                icon: Icon::Refresh,
+                label: self.tr("Actualiser", "Refresh").into(),
+                style: ButtonStyle::Secondary,
+                compact: true,
+                enabled: true,
+            });
         }
         page.push(row(top));
         let Some(_) = self.host else {
@@ -645,24 +651,26 @@ impl DockerPlugin {
             )));
             return column(page);
         };
-        page.push(row(Tab::ALL
-            .into_iter()
-            .map(|tab| {
-                let label = match tab {
-                    Tab::Containers => self.tr("Conteneurs", "Containers"),
-                    Tab::Images => "Images",
-                    Tab::Volumes => "Volumes",
-                    Tab::Networks => self.tr("Réseaux", "Networks"),
-                    Tab::Compose => "Compose",
-                };
-                let style = if tab == self.tab {
-                    ButtonStyle::Primary
-                } else {
-                    ButtonStyle::Secondary
-                };
-                button(tab.id(), label, style)
-            })
-            .collect()));
+        let tabs = Tab::ALL.into_iter().map(|tab| {
+            let (label, icon) = match tab {
+                Tab::Containers => (self.tr("Conteneurs", "Containers"), Icon::Container),
+                Tab::Images => ("Images", Icon::Layers),
+                Tab::Volumes => ("Volumes", Icon::Disk),
+                Tab::Networks => (self.tr("Réseaux", "Networks"), Icon::Network),
+                Tab::Compose => ("Compose", Icon::Folder),
+            };
+            TabItem {
+                id: tab.id().into(),
+                label: label.into(),
+                icon: Some(icon),
+                count: None,
+            }
+        });
+        page.push(View::Tabs {
+            id: "tab".into(),
+            items: tabs.collect(),
+            selected: self.tab.id().into(),
+        });
         if let Some(error) = &self.error {
             page.push(text(error.clone(), TextStyle::Error));
         }
@@ -677,47 +685,12 @@ impl DockerPlugin {
         column(page)
     }
 
+    /// La fiche remplace la liste (« Retour » pour revenir).
     fn containers_view(&self) -> Vec<View> {
-        let mut out = vec![View::Toggle {
-            id: "all".into(),
-            label: self
-                .tr(
-                    "Afficher aussi les conteneurs arrêtés",
-                    "Also show stopped containers",
-                )
-                .into(),
-            value: self.all,
-        }];
-        if self.containers.is_empty() && self.waiting.contains_key("list") {
-            out.push(muted(self.tr("Chargement…", "Loading…")));
-        } else if self.containers.is_empty() {
-            out.push(muted(self.tr("Aucun conteneur.", "No container.")));
-        } else {
-            let rows = self
-                .containers
-                .iter()
-                .map(|c| TableRow {
-                    id: c.id.clone(),
-                    cells: vec![
-                        c.name.clone(),
-                        c.image.clone(),
-                        c.status.clone(),
-                        c.ports.clone(),
-                    ],
-                })
-                .collect();
-            let columns = [
-                self.tr("Nom", "Name"),
-                "Image",
-                self.tr("État", "Status"),
-                "Ports",
-            ];
-            out.push(table("containers", &columns, rows));
+        match &self.detail {
+            Some(detail) => vec![self.detail_view(detail)],
+            None => self.list_view(),
         }
-        if let Some(detail) = &self.detail {
-            out.push(self.detail_view(detail));
-        }
-        out
     }
 
     fn detail_view(&self, detail: &Detail) -> View {
@@ -728,28 +701,20 @@ impl DockerPlugin {
             .or(detail.known.as_ref());
         let name = container.map_or_else(|| short(&detail.id).to_owned(), |c| c.name.clone());
         let running = container.is_some_and(|c| c.state == "running");
-        let (state, tone) = match container.map(|c| c.state.as_str()) {
-            Some("running") => (self.tr("en marche", "running"), Tone::Success),
-            Some("paused") => (self.tr("en pause", "paused"), Tone::Warning),
-            Some("restarting") => (self.tr("redémarre", "restarting"), Tone::Warning),
-            Some("exited") | Some("dead") | Some("created") => {
-                (self.tr("arrêté", "stopped"), Tone::Neutral)
-            }
-            _ => ("?", Tone::Neutral),
-        };
-        let mut head = vec![
-            text(name, TextStyle::Title),
-            View::Badge {
-                text: state.into(),
-                tone,
+        let (state, tone) = container.map_or(("?".into(), Tone::Neutral), |c| self.state_of(c));
+        let head = vec![
+            View::Action {
+                id: "close".into(),
+                icon: Icon::Back,
+                label: self.tr("Retour à la liste", "Back to the list").into(),
+                style: ButtonStyle::Secondary,
+                compact: true,
+                enabled: true,
             },
-            muted(short(&detail.id).to_owned()),
+            text(name, TextStyle::Title),
+            View::Status { text: state, tone },
+            text(short(&detail.id), TextStyle::MonoCaption),
         ];
-        head.push(button(
-            "close",
-            self.tr("Fermer", "Close"),
-            ButtonStyle::Secondary,
-        ));
         let mut actions = Vec::new();
         if running {
             actions.push(button(
@@ -1060,7 +1025,13 @@ impl Plugin for DockerPlugin {
                 Vec::new()
             }
             Event::Ui(ui) => self.on_ui(ui),
-            Event::DockerReply { id, status, body } => self.on_reply(id, status, body),
+            Event::DockerReply { id, status, body } => {
+                match self.list_reply(&id, Ok((status, &body))) {
+                    Some((requests, false)) => return quiet(requests),
+                    Some((requests, true)) => requests,
+                    None => self.on_reply(id, status, body),
+                }
+            }
             Event::DockerOutput {
                 id,
                 status,
@@ -1073,9 +1044,16 @@ impl Plugin for DockerPlugin {
                 Vec::new()
             }
             Event::DockerEnd { id, error } => {
-                self.on_end(&id, error);
-                Vec::new()
+                match self.list_reply(&id, Err(error.as_deref().unwrap_or("?"))) {
+                    Some((requests, false)) => return quiet(requests),
+                    Some((requests, true)) => requests,
+                    None => {
+                        self.on_end(&id, error);
+                        Vec::new()
+                    }
+                }
             }
+            Event::Timer { id } => self.on_timer(&id),
             Event::Refused { request, reason } => {
                 self.error = Some(format!("{request}: {reason}"));
                 Vec::new()
@@ -1091,6 +1069,14 @@ impl Plugin for DockerPlugin {
 }
 
 sshrust_plugin_sdk::plugin!(DockerPlugin);
+
+/// Réponse qui laisse la page telle quelle.
+fn quiet(requests: Vec<Request>) -> Response {
+    Response {
+        requests,
+        ..Default::default()
+    }
+}
 
 /// Nom de projet compose tel que Docker l'accepte (`[a-z0-9][a-z0-9_-]*`, 128 au plus) :
 /// SSHRUST refuserait les autres.
@@ -1224,6 +1210,11 @@ pub fn containers(json: &Value) -> Vec<Container> {
                 state: c["State"].as_str().unwrap_or_default().to_owned(),
                 status: c["Status"].as_str().unwrap_or_default().to_owned(),
                 ports: ports.join(", "),
+                project: c["Labels"]["com.docker.compose.project"]
+                    .as_str()
+                    .filter(|p| is_project_name(p))
+                    .unwrap_or_default()
+                    .to_owned(),
             })
         })
         .collect()
@@ -1380,15 +1371,14 @@ mod tests {
 
     fn texts(view: &View, out: &mut Vec<String>) {
         match view {
-            View::Column { children } | View::Row { children } | View::Card { children } => {
-                children.iter().for_each(|c| texts(c, out));
+            View::Text { text, .. } | View::Badge { text, .. } | View::Status { text, .. } => {
+                out.push(text.clone());
             }
-            View::Text { text, .. } | View::Badge { text, .. } => out.push(text.clone()),
-            View::Button { label, .. } => out.push(label.clone()),
+            View::Button { label, .. } | View::Action { label, .. } => out.push(label.clone()),
             View::Log { lines } => out.extend(lines.iter().cloned()),
             View::Table { rows, .. } => out.extend(rows.iter().flat_map(|r| r.cells.clone())),
             View::Select { options, .. } => out.extend(options.iter().cloned()),
-            _ => {}
+            _ => view.children().into_iter().for_each(|c| texts(c, out)),
         }
     }
 
@@ -1416,6 +1406,13 @@ mod tests {
 
     fn click(plugin: &mut DockerPlugin, id: &str) -> Response {
         plugin.handle(Event::Ui(UiEvent::Click { id: id.into() }))
+    }
+
+    fn tab(plugin: &mut DockerPlugin, value: &str) -> Response {
+        plugin.handle(Event::Ui(UiEvent::Select {
+            id: "tab".into(),
+            value: value.into(),
+        }))
     }
 
     fn reply(plugin: &mut DockerPlugin, id: &str, status: u16, body: &str) -> Response {
@@ -1470,7 +1467,7 @@ mod tests {
             section: "main".into(),
         });
         let calls = docker_ids(&opened);
-        assert_eq!(calls[0].2, "/containers/json?all=0");
+        assert_eq!(calls[0].2, "/containers/json?all=1");
         assert_eq!(calls[1].2, "/version");
         reply(
             &mut plugin,
@@ -1510,13 +1507,13 @@ mod tests {
 
         // Une ligne au nom dangereux n'ouvre rien.
         let evil = plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "../../etc".into(),
         }));
         assert!(evil.requests.is_empty());
 
         let chosen = plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "aaaaaaaaaaaa1111".into(),
         }));
         let stream = docker_ids(&chosen);
@@ -1545,7 +1542,7 @@ mod tests {
         );
 
         // Changer d'onglet arrête le suivi.
-        let images = click(&mut plugin, "tab-images");
+        let images = tab(&mut plugin, "tab-images");
         assert!(
             images
                 .requests
@@ -1562,7 +1559,7 @@ mod tests {
         });
         reply(&mut plugin, &docker_ids(&opened)[0].0, 200, CONTAINERS);
         plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "bbbbbbbbbbbb2222".into(),
         }));
         let start = click(&mut plugin, "start");
@@ -1573,7 +1570,7 @@ mod tests {
         );
         // Réussite : la liste est redemandée.
         let done = reply(&mut plugin, &call.0, 204, "");
-        assert_eq!(docker_ids(&done)[0].2, "/containers/json?all=0");
+        assert_eq!(docker_ids(&done)[0].2, "/containers/json?all=1");
 
         // Supprimer : premier clic = confirmation seulement.
         let first = click(&mut plugin, "remove");
@@ -1605,7 +1602,7 @@ mod tests {
         });
         reply(&mut plugin, &docker_ids(&opened)[0].0, 200, CONTAINERS);
         let chosen = plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "aaaaaaaaaaaa1111".into(),
         }));
         let logs = docker_ids(&chosen)[0].0.clone();
@@ -1705,7 +1702,7 @@ mod tests {
     fn compose_projects_are_listed_checked_and_driven() {
         let mut plugin = DockerPlugin::default();
         init(&mut plugin, vec![4]);
-        let tab = click(&mut plugin, "tab-compose");
+        let tab = tab(&mut plugin, "tab-compose");
         let ls = tab
             .requests
             .iter()
@@ -1818,7 +1815,7 @@ mod tests {
         let list = docker_ids(&opened)[0].0.clone();
         reply(&mut plugin, &list, 200, CONTAINERS);
         let chosen = plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "aaaaaaaaaaaa1111".into(),
         }));
         assert!(shown(&chosen).contains("Shell"));
@@ -1833,7 +1830,7 @@ mod tests {
         );
         // Conteneur arrêté : pas de bouton Shell.
         let stopped = plugin.handle(Event::Ui(UiEvent::Row {
-            id: "containers".into(),
+            id: "group:".into(),
             row: "bbbbbbbbbbbb2222".into(),
         }));
         assert!(!shown(&stopped).contains("Shell"), "{}", shown(&stopped));
