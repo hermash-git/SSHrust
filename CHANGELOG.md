@@ -29,6 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - The **button bar** never cuts a button any more: in a narrow pane it shows the buttons that fit whole, then "⋯", which opens the snippets window on the bar's buttons (in their order, sent to that pane's session).
 - During a large output flood, what has already arrived is handed to the interface in one go (up to 64 KiB) instead of packet by packet: far fewer messages for the interface, the same bytes in the same order, no added delay.
 - A large paste is sent in 64 KiB pieces: the session keeps reading the output and applies a resize or a close between two pieces; keys typed meanwhile go after the paste, never in the middle.
+- The **Hosts page** fits narrow windows: the buttons move under the title, the number of card columns follows the width, a long address wraps inside its card and the status bar keeps its right part on one line.
 
 ## [0.3.0] — 2026-12-18
 
