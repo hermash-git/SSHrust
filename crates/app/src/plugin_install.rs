@@ -340,7 +340,11 @@ mod tests {
             let (catalog, _, _) = fetched.catalog.expect("signed catalog");
             for official in &fetched.list.plugins {
                 let entry = catalog.entry(&official.id).expect("catalog entry");
-                println!("  {} : {}", entry.name.get("fr"), entry.description.get("fr"));
+                println!(
+                    "  {} : {}",
+                    entry.name.get("fr"),
+                    entry.description.get("fr")
+                );
             }
         }
     }
