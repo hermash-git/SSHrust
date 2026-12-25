@@ -1,6 +1,7 @@
-//! Protocole des plugins SSHRUST, version 0.3 (INSTABLE : peut changer jusqu'à la 1.0). Un
-//! plugin écrit pour la 0.1 ou la 0.2 est toujours accepté (la 0.2 ajoute Docker, la 0.3
-//! `docker compose` et « Shell dans le conteneur »).
+//! Protocole des plugins SSHRUST, version 0.5 (INSTABLE : peut changer jusqu'à la 1.0). Un
+//! plugin écrit pour une version plus ancienne est toujours accepté (la 0.2 ajoute Docker, la
+//! 0.3 `docker compose` et « Shell dans le conteneur », la 0.4 Tailscale, la 0.5 des éléments
+//! de page plus riches — icônes, grille, jauges, courbes, onglets — et une minuterie).
 //!
 //! Un plugin est un module WebAssembly SANS aucun import : il ne peut rien faire seul. C'est
 //! une machine à messages : SSHRUST lui envoie un [`Event`], il répond par une [`Response`]
@@ -23,9 +24,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Version du protocole, telle qu'écrite dans le manifeste (`api = "0.2"`).
-pub const API: &str = "0.4";
+pub const API: &str = "0.5";
 /// Versions acceptées dans un manifeste.
-pub const SUPPORTED_APIS: [&str; 4] = ["0.1", "0.2", "0.3", "0.4"];
+pub const SUPPORTED_APIS: [&str; 5] = ["0.1", "0.2", "0.3", "0.4", "0.5"];
 /// Version du protocole renvoyée par l'export `sshrust_api`.
 pub const API_NUMBER: i32 = 1;
 
@@ -139,6 +140,8 @@ pub enum Event {
     },
     /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques).
     DockerData { id: String, data: String },
+    /// Fin d'une minuterie [`Request::Timer`] (API 0.5).
+    Timer { id: String },
     /// Fin d'une demande Docker : `error` absent = fin normale d'un flux ; présent = échec
     /// (connexion, socket refusé, réponse trop grande…), pour une demande simple aussi.
     DockerEnd {
@@ -174,6 +177,13 @@ pub enum UiEvent {
     Row {
         id: String,
         row: String,
+    },
+    /// Case d'une ligne de [`View::Grid`] cochée ou décochée (API 0.5) ; `row` vide = la
+    /// case de l'en-tête (toutes les lignes).
+    Check {
+        id: String,
+        row: String,
+        value: bool,
     },
 }
 
@@ -314,6 +324,11 @@ pub enum Request {
     /// Hôtes à ajouter ([`Permission::HostsPropose`], API 0.4) : SSHRUST demande
     /// confirmation ; réponse [`Event::HostsAdded`].
     ProposeHosts { hosts: Vec<ProposedHost> },
+    /// Minuterie (API 0.5, sans permission) : [`Event::Timer`] une seule fois dans
+    /// `seconds` secondes (1 à 3600), SEULEMENT quand une page du plugin est affichée — une
+    /// minuterie échue pendant qu'elle est cachée attend son retour. Le même `id` remplace
+    /// la précédente ; 8 au plus.
+    Timer { id: String, seconds: u32 },
 }
 
 /// Actions `docker compose` permises.
@@ -330,9 +345,10 @@ pub enum ComposeAction {
 }
 
 impl Request {
-    /// Permission nécessaire.
-    pub fn permission(&self) -> Permission {
-        match self {
+    /// Permission nécessaire (`None` : aucune).
+    pub fn permission(&self) -> Option<Permission> {
+        Some(match self {
+            Self::Timer { .. } => return None,
             Self::Hosts => Permission::HostsRead,
             Self::StorageGet { .. } | Self::StorageSet { .. } => Permission::Storage,
             Self::Docker { .. }
@@ -342,7 +358,7 @@ impl Request {
             | Self::DockerShell { .. } => Permission::Docker,
             Self::TailscaleStatus { .. } => Permission::TailscaleRead,
             Self::ProposeHosts { .. } => Permission::HostsPropose,
-        }
+        })
     }
 
     /// Nom court (messages de refus).
@@ -358,6 +374,7 @@ impl Request {
             Self::DockerShell { .. } => "docker_shell",
             Self::TailscaleStatus { .. } => "tailscale_status",
             Self::ProposeHosts { .. } => "propose_hosts",
+            Self::Timer { .. } => "timer",
         }
     }
 
@@ -385,6 +402,12 @@ pub enum TextStyle {
     Success,
     Warning,
     Error,
+    /// Texte courant en semi-gras (API 0.5).
+    Strong,
+    /// Petit texte atténué, sous un autre (API 0.5).
+    Caption,
+    /// Petit texte atténué en police mono : image, identifiant (API 0.5).
+    MonoCaption,
 }
 
 /// Style d'un bouton.
@@ -395,6 +418,8 @@ pub enum ButtonStyle {
     #[default]
     Secondary,
     Danger,
+    /// Texte seul, fond au survol (API 0.5).
+    Ghost,
 }
 
 /// État d'une pastille.
@@ -406,6 +431,111 @@ pub enum Tone {
     Success,
     Warning,
     Error,
+    /// Bleu (API 0.5).
+    Info,
+    /// Violet (API 0.5).
+    Accent,
+}
+
+/// Icône dessinée par SSHRUST dans la couleur du thème (API 0.5) : liste fermée, un plugin ne
+/// fournit aucune image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Icon {
+    Play,
+    Stop,
+    Restart,
+    Pause,
+    Terminal,
+    Log,
+    Trash,
+    Search,
+    Check,
+    Close,
+    Plus,
+    Refresh,
+    Upload,
+    Download,
+    Container,
+    Layers,
+    Disk,
+    Network,
+    Folder,
+    Dashboard,
+    Activity,
+    Warning,
+    Copy,
+    Key,
+    Back,
+    More,
+    ChevronDown,
+    ChevronRight,
+}
+
+impl Icon {
+    pub const ALL: [Icon; 28] = [
+        Self::Play,
+        Self::Stop,
+        Self::Restart,
+        Self::Pause,
+        Self::Terminal,
+        Self::Log,
+        Self::Trash,
+        Self::Search,
+        Self::Check,
+        Self::Close,
+        Self::Plus,
+        Self::Refresh,
+        Self::Upload,
+        Self::Download,
+        Self::Container,
+        Self::Layers,
+        Self::Disk,
+        Self::Network,
+        Self::Folder,
+        Self::Dashboard,
+        Self::Activity,
+        Self::Warning,
+        Self::Copy,
+        Self::Key,
+        Self::Back,
+        Self::More,
+        Self::ChevronDown,
+        Self::ChevronRight,
+    ];
+}
+
+/// Onglet de [`View::Tabs`] (API 0.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabItem {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Icon>,
+    /// Compteur affiché après le libellé.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+}
+
+/// Colonne de [`View::Grid`] (API 0.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridColumn {
+    pub title: String,
+    /// Part de la largeur (1 à 100) par rapport aux autres colonnes.
+    pub width: u16,
+}
+
+/// Ligne de [`View::Grid`] (API 0.5) : chaque cellule est un élément de page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GridRow {
+    pub id: String,
+    pub cells: Vec<View>,
+    /// Ligne mise en avant (fiche ouverte).
+    #[serde(default)]
+    pub selected: bool,
+    /// Case à cocher au début de la ligne ([`UiEvent::Check`]) ; absente = pas de case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
 }
 
 /// Ligne d'un tableau.
@@ -479,21 +609,123 @@ pub enum View {
     },
     Divider,
     Space,
+    /// Éléments côte à côte qui passent à la ligne quand la place manque (API 0.5).
+    Wrap {
+        children: Vec<View>,
+    },
+    /// Éléments empilés sans espace : un texte et sa légende (API 0.5).
+    Lines {
+        children: Vec<View>,
+    },
+    /// Barre d'outils (API 0.5) : `start` à gauche passe à la ligne si besoin, `end` à droite.
+    Bar {
+        start: Vec<View>,
+        #[serde(default)]
+        end: Vec<View>,
+    },
+    /// Encadré teinté : sélection en cours, avertissement (API 0.5).
+    Notice {
+        #[serde(default)]
+        tone: Tone,
+        children: Vec<View>,
+    },
+    /// Icône seule (API 0.5).
+    Icon {
+        icon: Icon,
+        #[serde(default)]
+        tone: Tone,
+    },
+    /// Bouton avec icône (API 0.5), événement [`UiEvent::Click`]. `compact` : icône seule, le
+    /// libellé devient la bulle d'aide.
+    Action {
+        id: String,
+        icon: Icon,
+        label: String,
+        #[serde(default)]
+        style: ButtonStyle,
+        #[serde(default)]
+        compact: bool,
+        #[serde(default = "yes")]
+        enabled: bool,
+    },
+    /// Pastille d'état avec un point de couleur (API 0.5).
+    Status {
+        text: String,
+        #[serde(default)]
+        tone: Tone,
+    },
+    /// Jauge de 0 à 100 (API 0.5).
+    Meter {
+        value: u8,
+        #[serde(default)]
+        tone: Tone,
+    },
+    /// Petite courbe des dernières valeurs, la plus récente à droite (API 0.5, 120 au plus) ;
+    /// l'échelle va de 0 à la plus grande valeur, ou à `max` si elle est plus haute.
+    Sparkline {
+        values: Vec<u32>,
+        #[serde(default)]
+        max: u32,
+        #[serde(default)]
+        tone: Tone,
+    },
+    /// Rangée d'onglets (API 0.5), événement [`UiEvent::Select`] avec l'`id` de l'onglet.
+    Tabs {
+        id: String,
+        items: Vec<TabItem>,
+        selected: String,
+    },
+    /// Champ de recherche étroit avec une loupe (API 0.5), mêmes événements que `Input`.
+    Search {
+        id: String,
+        value: String,
+        #[serde(default)]
+        placeholder: String,
+    },
+    /// Tableau dont chaque cellule est un élément (API 0.5). Un clic hors d'un bouton donne
+    /// [`UiEvent::Row`]. `check_all` : case de l'en-tête (absente = pas de case).
+    Grid {
+        id: String,
+        columns: Vec<GridColumn>,
+        rows: Vec<GridRow>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check_all: Option<bool>,
+    },
 }
 
 impl View {
+    /// Éléments contenus dans celui-ci (y compris les cellules d'une grille).
+    pub fn children(&self) -> Vec<&View> {
+        match self {
+            Self::Column { children }
+            | Self::Row { children }
+            | Self::Card { children }
+            | Self::Wrap { children }
+            | Self::Lines { children }
+            | Self::Notice { children, .. } => children.iter().collect(),
+            Self::Bar { start, end } => start.iter().chain(end).collect(),
+            Self::Grid { rows, .. } => rows.iter().flat_map(|r| &r.cells).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Nombre d'éléments et profondeur (limites vérifiées par SSHRUST).
     pub fn size(&self) -> (usize, usize) {
+        let own = match self {
+            Self::Grid { rows, columns, .. } => 1 + rows.len() + columns.len(),
+            Self::Tabs { items, .. } => 1 + items.len(),
+            _ => 1,
+        };
         match self {
-            Self::Column { children } | Self::Row { children } | Self::Card { children } => {
-                children.iter().fold((1, 1), |(count, depth), child| {
-                    let (c, d) = child.size();
-                    (count + c, depth.max(d + 1))
-                })
-            }
             Self::Table { rows, .. } => (1 + rows.len(), 1),
             Self::Log { lines } => (1 + lines.len(), 1),
-            _ => (1, 1),
+            _ => self
+                .children()
+                .into_iter()
+                .fold((own, 1), |(count, depth), child| {
+                    let (c, d) = child.size();
+                    (count + c, depth.max(d + 1))
+                }),
         }
     }
 
@@ -501,15 +733,25 @@ impl View {
     pub fn longest_text(&self) -> usize {
         let many =
             |texts: &mut dyn Iterator<Item = &String>| texts.map(String::len).max().unwrap_or(0);
-        match self {
-            Self::Column { children } | Self::Row { children } | Self::Card { children } => {
-                children.iter().map(View::longest_text).max().unwrap_or(0)
+        let inside = self
+            .children()
+            .into_iter()
+            .map(View::longest_text)
+            .max()
+            .unwrap_or(0);
+        let own = match self {
+            Self::Text { text, .. } | Self::Badge { text, .. } | Self::Status { text, .. } => {
+                text.len()
             }
-            Self::Text { text, .. } | Self::Badge { text, .. } => text.len(),
-            Self::Button { id, label, .. } | Self::Toggle { id, label, .. } => {
-                id.len().max(label.len())
-            }
+            Self::Button { id, label, .. }
+            | Self::Toggle { id, label, .. }
+            | Self::Action { id, label, .. } => id.len().max(label.len()),
             Self::Input {
+                id,
+                value,
+                placeholder,
+            }
+            | Self::Search {
                 id,
                 value,
                 placeholder,
@@ -521,8 +763,23 @@ impl View {
                     .flat_map(|r| std::iter::once(&r.id).chain(&r.cells)),
             )),
             Self::Log { lines } => many(&mut lines.iter()),
-            Self::Divider | Self::Space => 0,
-        }
+            Self::Tabs {
+                id,
+                items,
+                selected,
+            } => id
+                .len()
+                .max(selected.len())
+                .max(many(&mut items.iter().flat_map(|i| [&i.id, &i.label]))),
+            Self::Grid {
+                id, columns, rows, ..
+            } => id
+                .len()
+                .max(many(&mut columns.iter().map(|c| &c.title)))
+                .max(many(&mut rows.iter().map(|r| &r.id))),
+            _ => 0,
+        };
+        own.max(inside)
     }
 }
 
@@ -543,7 +800,7 @@ mod tests {
                 "requests":[{"type":"storage_set","key":"n","value":"1"}]}"#,
         )
         .unwrap();
-        assert_eq!(response.requests[0].permission(), Permission::Storage);
+        assert_eq!(response.requests[0].permission(), Some(Permission::Storage));
         assert_eq!(response.view.unwrap().size(), (3, 2));
         assert_eq!(
             serde_json::from_str::<Response>("{}").unwrap(),
@@ -578,5 +835,62 @@ mod tests {
         };
         assert_eq!(table.size(), (51, 1));
         assert_eq!(table.longest_text(), 49);
+    }
+
+    #[test]
+    fn new_elements_count_everything_they_hold() {
+        let cell = |text: &str| View::Lines {
+            children: vec![View::Text {
+                text: text.into(),
+                style: TextStyle::Strong,
+            }],
+        };
+        let grid = View::Grid {
+            id: "g".into(),
+            columns: vec![GridColumn {
+                title: "Nom".into(),
+                width: 1,
+            }],
+            rows: vec![GridRow {
+                id: "a".into(),
+                cells: vec![cell("un texte dans une cellule")],
+                selected: false,
+                checked: Some(true),
+            }],
+            check_all: None,
+        };
+        // Grille + colonne + ligne + Lines + Text : une cellule ne peut pas échapper aux limites.
+        assert_eq!(grid.size(), (5, 3));
+        assert_eq!(grid.longest_text(), 25);
+        let bar = View::Bar {
+            start: vec![View::Space],
+            end: vec![grid],
+        };
+        assert_eq!(bar.size(), (7, 4));
+        let json = serde_json::to_string(&bar).unwrap();
+        assert_eq!(serde_json::from_str::<View>(&json).unwrap(), bar);
+    }
+
+    #[test]
+    fn a_timer_needs_no_permission() {
+        let timer = Request::Timer {
+            id: "t".into(),
+            seconds: 5,
+        };
+        assert_eq!(timer.permission(), None);
+        assert_eq!(
+            serde_json::from_str::<View>(
+                r#"{"type":"action","id":"x","icon":"chevron_down","label":"Plus"}"#
+            )
+            .unwrap(),
+            View::Action {
+                id: "x".into(),
+                icon: Icon::ChevronDown,
+                label: "Plus".into(),
+                style: ButtonStyle::Secondary,
+                compact: false,
+                enabled: true,
+            }
+        );
     }
 }

@@ -1,17 +1,15 @@
 //! Rendu des plugins : page d'une section (en-tête de SSHRUST impossible à masquer + page
 //! décrite par le plugin, dessinée avec le thème) et Réglages › Plugins (accords).
 
-use iced::widget::{
-    Space, button, column, container, opaque, pick_list, row, scrollable, stack, text, text_input,
-};
-use iced::{Alignment, Background, Border, Color, Element, Length};
-use sshrust_plugin::api::{ButtonStyle, Permission, TextStyle, Tone, UiEvent, View};
+use iced::widget::{Space, column, container, opaque, row, scrollable, stack, text, text_input};
+use iced::{Alignment, Color, Element, Length};
+use sshrust_plugin::api::Permission;
 use sshrust_plugin::{SectionDisplay, Status};
 
 use crate::app::{App, Message, Page};
-use crate::plugins::{InstallState, Pending, PluginMsg, PluginPage, Run};
+use crate::plugins::{InstallState, Pending, PluginMsg, PluginPage};
 use crate::theme::Theme;
-use crate::{fonts, t, ui};
+use crate::{fonts, plugin_render, t, ui};
 use sshrust_plugin::package::key_id;
 
 /// Taille maximale d’une fenêtre surgissante de plugin (bornée par la fenêtre de l’app).
@@ -231,7 +229,7 @@ impl App {
                 body = body.push(ui::caption(t, last.as_str()));
             }
             match &run.view {
-                Some(view) => body = body.push(render(t, index, run, view)),
+                Some(view) => body = body.push(plugin_render::render(t, index, run, view)),
                 None if run.stopped.is_none() => {
                     body = body.push(ui::caption(t, t!("plugin-loading")));
                 }
@@ -931,201 +929,4 @@ impl App {
         ));
         actions.into()
     }
-}
-
-/// Dessine la page décrite par le plugin avec les composants et le thème de SSHRUST.
-fn render<'a>(t: &Theme, index: usize, run: &'a Run, view: &'a View) -> Element<'a, Message> {
-    let c = t.colors;
-    let ui_msg = move |event: UiEvent| Message::Plugin(PluginMsg::Ui(index, event));
-    let gap = t.spacing.x(1.0);
-    let children = |children: &'a [View]| -> Vec<Element<'a, Message>> {
-        children
-            .iter()
-            .map(|child| render(t, index, run, child))
-            .collect()
-    };
-    match view {
-        View::Column { children: items } => column(children(items)).spacing(gap).into(),
-        View::Row { children: items } => row(children(items))
-            .spacing(gap)
-            .align_y(Alignment::Center)
-            .into(),
-        View::Card { children: items } => container(column(children(items)).spacing(gap))
-            .width(Length::Fill)
-            .padding(t.spacing.x(2.0))
-            .style(move |_| ui::surface(c.surface, Some(c.border)))
-            .into(),
-        View::Text {
-            text: content,
-            style,
-        } => {
-            let (size, color, font) = match style {
-                TextStyle::Title => (t.text.h4, c.text, ui::SEMIBOLD),
-                TextStyle::Body => (t.text.base, c.text, fonts::UI),
-                TextStyle::Muted => (t.text.md, c.text_muted, fonts::UI),
-                TextStyle::Mono => (t.text.md, c.text, fonts::MONO),
-                TextStyle::Success => (t.text.base, c.success, fonts::UI),
-                TextStyle::Warning => (t.text.base, c.warning, fonts::UI),
-                TextStyle::Error => (t.text.base, c.error, fonts::UI),
-            };
-            text(content.as_str())
-                .size(size)
-                .color(color)
-                .font(font)
-                .into()
-        }
-        View::Button {
-            id,
-            label,
-            style,
-            enabled,
-        } => {
-            let press = enabled.then(|| ui_msg(UiEvent::Click { id: id.clone() }));
-            match style {
-                ButtonStyle::Primary => ui::primary_button(t, label.as_str(), press),
-                ButtonStyle::Secondary => ui::secondary_button(t, label.as_str(), press),
-                ButtonStyle::Danger => ui::danger_button(t, label.as_str(), press),
-            }
-        }
-        View::Input {
-            id,
-            value,
-            placeholder,
-        } => {
-            let shown = run.inputs.get(id).unwrap_or(value);
-            let (input_id, submit_id) = (id.clone(), id.clone());
-            ui::styled_input(
-                t,
-                text_input(placeholder, shown)
-                    .on_input(move |value| {
-                        ui_msg(UiEvent::Input {
-                            id: input_id.clone(),
-                            value,
-                        })
-                    })
-                    .on_submit(ui_msg(UiEvent::Submit { id: submit_id })),
-                false,
-            )
-            .into()
-        }
-        View::Toggle { id, label, value } => {
-            let id = id.clone();
-            row![
-                ui::switch(t, *value, move |value| ui_msg(UiEvent::Toggle {
-                    id: id.clone(),
-                    value
-                })),
-                text(label.as_str()).size(t.text.base).color(c.text),
-            ]
-            .spacing(t.spacing.x(1.5))
-            .align_y(Alignment::Center)
-            .into()
-        }
-        View::Select {
-            id,
-            options,
-            selected,
-        } => {
-            let id = id.clone();
-            pick_list(options.as_slice(), selected.clone(), move |value| {
-                ui_msg(UiEvent::Select {
-                    id: id.clone(),
-                    value,
-                })
-            })
-            .style(ui::pick_list_style(t))
-            .into()
-        }
-        View::Table { id, columns, rows } => {
-            let cell = |content: &'a str, color| {
-                text(content)
-                    .size(t.text.md)
-                    .color(color)
-                    .width(Length::FillPortion(1))
-            };
-            let mut table = column![
-                row(columns
-                    .iter()
-                    .map(|h| cell(h.as_str(), c.text_subtle).into()))
-                .spacing(gap)
-                .padding([t.spacing.x(0.75), t.spacing.x(1.0)])
-            ];
-            for table_row in rows {
-                let (table_id, row_id) = (id.clone(), table_row.id.clone());
-                table = table.push(
-                    button(
-                        row(table_row
-                            .cells
-                            .iter()
-                            .map(|v| cell(v.as_str(), c.text).into()))
-                        .spacing(gap),
-                    )
-                    .width(Length::Fill)
-                    .padding([t.spacing.x(0.75), t.spacing.x(1.0)])
-                    .on_press(ui_msg(UiEvent::Row {
-                        id: table_id,
-                        row: row_id,
-                    }))
-                    .style(move |_, status| button::Style {
-                        background: matches!(
-                            status,
-                            button::Status::Hovered | button::Status::Pressed
-                        )
-                        .then_some(Background::Color(c.surface_2)),
-                        text_color: c.text,
-                        border: Border {
-                            radius: t_radius(),
-                            ..Border::default()
-                        },
-                        ..button::Style::default()
-                    }),
-                );
-            }
-            container(table)
-                .width(Length::Fill)
-                .style(move |_| ui::surface(c.surface, Some(c.border)))
-                .into()
-        }
-        View::Log { lines } => container(
-            scrollable(
-                column(lines.iter().map(|line| {
-                    text(line.as_str())
-                        .font(fonts::MONO)
-                        .size(t.text.sm)
-                        .color(c.text)
-                        .into()
-                }))
-                .width(Length::Fill)
-                .padding(t.spacing.x(1.0)),
-            )
-            .anchor_bottom()
-            .width(Length::Fill)
-            .height(240),
-        )
-        .width(Length::Fill)
-        .style(move |_| ui::surface(c.background, Some(c.border)))
-        .into(),
-        View::Badge {
-            text: content,
-            tone,
-        } => {
-            let (fg, bg) = match tone {
-                Tone::Neutral => (c.text_muted, c.surface_2),
-                Tone::Success => (c.success, c.primary_tint),
-                Tone::Warning => (c.warning, c.warning_tint),
-                Tone::Error => (c.error, c.error_tint),
-            };
-            ui::pill(t, text(content.as_str()).size(t.text.xs).color(fg), bg)
-        }
-        View::Divider => container(Space::new())
-            .width(Length::Fill)
-            .height(1)
-            .style(move |_| ui::surface(c.border, None))
-            .into(),
-        View::Space => Space::new().height(t.spacing.x(1.0)).into(),
-    }
-}
-
-fn t_radius() -> iced::border::Radius {
-    6.0.into()
 }

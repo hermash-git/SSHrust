@@ -255,6 +255,7 @@ pub enum Message {
     /// Connexion Docker d'un hôte (plugins).
     Docker((u64, crate::docker_link::DockerEvent)),
     DockerTick,
+    PluginTimerTick(Instant),
     Select(TabId),
     Close(TabId),
     /// Recherche dans l'historique d'un onglet de terminal.
@@ -1355,6 +1356,9 @@ impl App {
                 }
             }
             Message::DockerTick => self.docker_tick(),
+            Message::PluginTimerTick(now) => {
+                self.plugin_timer_tick(now);
+            }
             Message::Update(message) => return self.update_msg(message),
             Message::Select(id) => self.set_active(Some(id)),
             Message::Close(id) => self.close(id),
@@ -2954,6 +2958,9 @@ impl App {
         }
         if self.docker.needs_tick() {
             subscriptions.push(time::every(Duration::from_secs(1)).map(|_| Message::DockerTick));
+        }
+        if self.plugin_timers_pending() {
+            subscriptions.push(time::every(Duration::from_secs(1)).map(Message::PluginTimerTick));
         }
         // Progression d'un téléchargement de mise à jour (relue à chaque image).
         if self.update.is_downloading() {

@@ -96,6 +96,10 @@ impl App {
                 self.propose_hosts(index, generation, hosts);
                 Task::none()
             }
+            Request::Timer { id, seconds } => {
+                self.plugin_timer(index, id, seconds);
+                Task::none()
+            }
             _ => Task::none(),
         }
     }

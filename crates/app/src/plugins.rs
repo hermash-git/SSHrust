@@ -66,6 +66,8 @@ pub struct Run {
     pub badge: Option<Badge>,
     /// Lecture de l'état Tailscale en cours.
     pub tailscale_busy: bool,
+    /// Minuteries en attente (API 0.5) : identifiant, échéance.
+    pub timers: Vec<(String, std::time::Instant)>,
 }
 
 /// Accord en cours de saisie (Réglages › Plugins).
@@ -558,11 +560,13 @@ impl PluginsState {
 /// Valeur donnée par le plugin au champ `id` de sa page.
 fn input_value<'a>(view: &'a View, id: &str) -> Option<&'a str> {
     match view {
-        View::Column { children } | View::Row { children } | View::Card { children } => {
-            children.iter().find_map(|child| input_value(child, id))
+        View::Input { id: own, value, .. } | View::Search { id: own, value, .. } if own == id => {
+            Some(value)
         }
-        View::Input { id: own, value, .. } if own == id => Some(value),
-        _ => None,
+        _ => view
+            .children()
+            .into_iter()
+            .find_map(|child| input_value(child, id)),
     }
 }
 

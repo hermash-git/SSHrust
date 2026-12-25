@@ -271,7 +271,7 @@ impl TailscalePlugin {
             let style = match tone {
                 Tone::Success => TextStyle::Success,
                 Tone::Warning | Tone::Error => TextStyle::Warning,
-                Tone::Neutral => TextStyle::Muted,
+                _ => TextStyle::Muted,
             };
             children.push(text(notice.clone(), style));
         }

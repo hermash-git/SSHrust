@@ -115,6 +115,8 @@ impl App {
                         sshrust_plugin::api::Tone::Success => c.success,
                         sshrust_plugin::api::Tone::Warning => c.warning,
                         sshrust_plugin::api::Tone::Error => c.error,
+                        sshrust_plugin::api::Tone::Info => c.accent,
+                        sshrust_plugin::api::Tone::Accent => c.violet,
                     };
                     (badge.text.clone(), color)
                 });
