@@ -8,9 +8,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 ### Added
 
-- **Official plugins in one click**: the Plugins page lists the official plugins (Docker, Tailscale…) with their name and description, even when none is installed; "Install" opens the usual confirmation. Names and descriptions come from `catalog.toml`, signed by the "plugins" key in the same release as the official list.
 - **Docker plugin: new container list** (plugin 0.3.0): containers grouped by compose project, search, filters with counts (All, Running, Stopped, Problems), health, CPU curve and memory bar live, Shell / Log / Restart / Stop / Start / Delete on each row, and the same actions on several ticked containers after a confirmation.
 - **Plugin API 0.5** (0.1 to 0.4 still accepted): tables with rich cells and tick boxes, tabs, search field, icon buttons, status pills, meters, curves, notices, 28 icons drawn by SSHRUST, and a timer that only runs while the plugin is shown.
+
+## [0.4.1] — 2026-12-25
+
+### Added
+
+- **Official plugins in one click**: the Plugins page lists the official plugins (Docker, Tailscale…) with their name and description, even when none is installed; "Install" opens the usual confirmation. Names and descriptions come from `catalog.toml`, signed by the "plugins" key in the same release as the official list.
 
 ### Changed
 
