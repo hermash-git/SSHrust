@@ -6,6 +6,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.4.1] — 2026-12-25
+
 ### Ajouté
 
 - **Plugins officiels en un clic** : la page Plugins liste les plugins officiels (Docker, Tailscale…) avec leur nom et leur description, même quand aucun n’est installé ; « Installer » ouvre la confirmation habituelle. Noms et descriptions viennent de `catalog.toml`, signé par la clé « plugins » dans la même release que la liste officielle.
