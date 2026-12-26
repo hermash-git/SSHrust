@@ -14,7 +14,7 @@ use std::time::Duration;
 use iced::futures::StreamExt;
 use sshrust_app::docker_link::{self, DockerCommand, DockerEvent, SudoAnswer};
 use sshrust_app::session::{self, Command, Connection, SecretSlot, SessionEvent};
-use sshrust_core::docker_cli::{self, ComposeAction};
+use sshrust_core::docker_cli::{self, ComposeAction, UpOption};
 use sshrust_core::{HostAuth, HostKeyPolicy, Protocol, Target, Zeroizing};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -360,6 +360,9 @@ async fn compose_arguments_are_quoted_and_the_shell_tab_runs_docker_exec() {
             action,
             project: project.map(str::to_owned),
             files: files.iter().map(|f| (*f).to_owned()).collect(),
+            options: Vec::new(),
+            live: false,
+            draft: None,
         };
     let last_call = || {
         let log = std::fs::read_to_string(&calls).unwrap_or_default();
@@ -509,6 +512,188 @@ async fn compose_arguments_are_quoted_and_the_shell_tab_runs_docker_exec() {
     );
     println!("shell dans le conteneur : OK ({exec})");
     let _ = std::fs::remove_file(&calls);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+#[ignore = "nécessite le serveur SSH de test"]
+async fn a_stack_is_read_checked_saved_and_deployed_live() {
+    let dir = std::env::temp_dir().join(format!("sshrust-stack-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let socket = dir.join("docker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            tokio::spawn(serve(conn));
+        }
+    });
+    let run = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("sshtest/run");
+    let _fake = FakeDocker(run.clone());
+    let compose = dir.join("compose.yml");
+    let file = compose.to_string_lossy().into_owned();
+    let text = "services:\n  web:\n    image: nginx\n    networks: [front]\nnetworks:\n  front:\n";
+    std::fs::write(&compose, text).unwrap();
+    let stacks = run.join("fakecompose.json");
+    let list = serde_json::json!([{ "Name": "site", "Status": "running(1)", "ConfigFiles": file, "Vanish": true }]);
+    std::fs::write(&stacks, list.to_string()).unwrap();
+    let connection = Connection {
+        host_id: 9,
+        target: target(),
+        auth: HostAuth::Password,
+        jumps: Vec::new(),
+        log: None,
+        protocol: Protocol::Ssh,
+        serial: None,
+        exec: None,
+        local: None,
+    };
+    let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
+    let data = (9, connection, secret, socket.to_string_lossy().into_owned());
+    let mut events = Box::pin(docker_link::stream(&data));
+    let DockerEvent::Ready(commands) = next(&mut events).await else {
+        panic!("Ready attendu")
+    };
+    assert!(matches!(next(&mut events).await, DockerEvent::Route { .. }));
+    let owner = (0, 1);
+    let read = |project: &str, file: &str| DockerCommand::StackRead {
+        owner,
+        id: "read".into(),
+        project: project.into(),
+        file: file.into(),
+    };
+    let write = |content: &str, version: &str| DockerCommand::StackWrite {
+        owner,
+        id: "write".into(),
+        project: "site".into(),
+        file: file.clone(),
+        content: content.into(),
+        version: Some(version.into()),
+    };
+    let run_compose = |action, options: Vec<UpOption>, live, draft| DockerCommand::Compose {
+        owner,
+        id: "compose".into(),
+        action,
+        project: Some("site".into()),
+        files: vec![file.clone()],
+        options,
+        live,
+        draft,
+    };
+
+    // Lu ; un fichier qui n'est pas à la stack est refusé, le `.env` absent est dit absent.
+    commands.send(read("site", &file)).unwrap();
+    let DockerEvent::StackFile {
+        found: Some((content, version)),
+        ..
+    } = next(&mut events).await
+    else {
+        panic!("fichier attendu")
+    };
+    assert_eq!(content, text);
+    let secret_file = dir.join("autre.yml").to_string_lossy().into_owned();
+    std::fs::write(&secret_file, "x: 1\n").unwrap();
+    for (project, wrong) in [("site", secret_file.as_str()), ("autre", file.as_str())] {
+        commands.send(read(project, wrong)).unwrap();
+        match next(&mut events).await {
+            DockerEvent::End { error: Some(e), .. } => {
+                assert!(e.contains("not one of the files of this stack"), "{e}");
+            }
+            other => panic!("refus attendu : {other:?}"),
+        }
+    }
+    let env = dir.join(".env").to_string_lossy().into_owned();
+    commands.send(read("site", &env)).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::StackFile { found: None, .. }
+    ));
+
+    // Brouillon vérifié sans rien écrire.
+    let draft = text.replace("[front]", "[frnt]");
+    commands
+        .send(run_compose(
+            ComposeAction::Config,
+            Vec::new(),
+            false,
+            Some((file.clone(), draft)),
+        ))
+        .unwrap();
+    match next(&mut events).await {
+        DockerEvent::Output { status, stderr, .. } => {
+            assert_ne!(status, Some(0));
+            assert!(stderr.contains("undefined network frnt"), "{stderr}");
+        }
+        other => panic!("vérification attendue : {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(&compose).unwrap(), text);
+
+    // Enregistré, puis conflit quand le fichier a changé.
+    let new = format!("{text}# fin\n");
+    commands.send(write(&new, &version)).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::StackSaved {
+            version: Some(_),
+            ..
+        }
+    ));
+    commands.send(write("perdu\n", &version)).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::StackSaved { version: None, .. }
+    ));
+    assert_eq!(std::fs::read_to_string(&compose).unwrap(), new);
+
+    // Arrêtée, la stack quitte `compose ls` : son fichier reste ouvert à cette connexion.
+    commands
+        .send(run_compose(ComposeAction::Down, Vec::new(), false, None))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Output {
+            status: Some(0),
+            ..
+        }
+    ));
+    commands.send(read("site", &file)).unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::StackFile { found: Some(_), .. }
+    ));
+
+    // Déployée : la sortie arrive en plusieurs fois, avant la fin.
+    let options = vec![UpOption::PullAlways, UpOption::RemoveOrphans];
+    commands
+        .send(run_compose(ComposeAction::Up, options, true, None))
+        .unwrap();
+    let mut pieces = Vec::new();
+    loop {
+        match next(&mut events).await {
+            DockerEvent::Data { data, .. } => pieces.push(data),
+            DockerEvent::Output {
+                status,
+                stdout,
+                stderr,
+                ..
+            } => {
+                assert_eq!(status, Some(0));
+                assert!(stdout.is_empty() && stderr.is_empty());
+                break;
+            }
+            other => panic!("sortie en direct attendue : {other:?}"),
+        }
+    }
+    assert!(pieces.len() >= 4, "{pieces:?}");
+    assert!(pieces.concat().ends_with("site-web-1  Started\n"));
+    let calls = std::fs::read_to_string(run.join("fakedocker-calls.log")).unwrap();
+    let last = calls.lines().last().unwrap();
+    assert!(
+        last.ends_with(r#""up","-d","--pull","always","--remove-orphans"]"#),
+        "{last}"
+    );
+    let _ = std::fs::remove_file(&stacks);
+    let _ = std::fs::remove_file(run.join("fakedocker-calls.log"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

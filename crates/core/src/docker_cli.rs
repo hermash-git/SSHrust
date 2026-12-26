@@ -33,6 +33,29 @@ pub enum ComposeAction {
     Down,
     Restart,
     Pull,
+    /// `compose config -q`: checks the files and prints only the errors (the resolved file
+    /// would hold the values of `.env`).
+    Config,
+}
+
+/// Options of `compose up` a plugin may ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpOption {
+    PullAlways,
+    Build,
+    ForceRecreate,
+    RemoveOrphans,
+}
+
+impl UpOption {
+    fn words(self) -> &'static [&'static str] {
+        match self {
+            Self::PullAlways => &["--pull", "always"],
+            Self::Build => &["--build"],
+            Self::ForceRecreate => &["--force-recreate"],
+            Self::RemoveOrphans => &["--remove-orphans"],
+        }
+    }
 }
 
 /// Output of a `docker` command.
@@ -79,16 +102,33 @@ pub fn short_container(name: &str) -> &str {
 }
 
 /// Absolute path without control characters.
-fn is_compose_file(path: &str) -> bool {
+pub(crate) fn is_compose_file(path: &str) -> bool {
     path.starts_with('/') && path.len() <= MAX_PATH && !path.chars().any(char::is_control)
 }
 
-/// Arguments of `docker compose` for an action (checked).
+/// Folder of an absolute path.
+pub fn parent(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some(("", _)) | None => "/",
+        Some((folder, _)) => folder,
+    }
+}
+
+/// Arguments of `docker compose` for an action (checked). `draft`: with `config`, the one of
+/// `files` whose text is given on stdin instead of being read on the server.
 pub fn compose_args(
     action: ComposeAction,
     project: Option<&str>,
     files: &[String],
+    options: &[UpOption],
+    draft: Option<&str>,
 ) -> Result<Vec<String>, DockerError> {
+    if !options.is_empty() && action != ComposeAction::Up {
+        return Err(DockerError::Invalid("options are for `up` only"));
+    }
+    if draft.is_some() && action != ComposeAction::Config {
+        return Err(DockerError::Invalid("a draft is for `config` only"));
+    }
     let mut args = vec!["compose".to_owned()];
     if action == ComposeAction::Ls {
         if project.is_some() || !files.is_empty() {
@@ -110,8 +150,19 @@ pub fn compose_args(
         ));
     }
     args.extend(["-p".to_owned(), project.to_owned()]);
+    if let Some(draft) = draft {
+        if files.iter().filter(|f| *f == draft).count() != 1 {
+            return Err(DockerError::Invalid("the draft must be one of the files"));
+        }
+        // Read from stdin, a file has no folder: relative paths and `.env` would be lost.
+        args.extend([
+            "--project-directory".to_owned(),
+            parent(&files[0]).to_owned(),
+        ]);
+    }
     for file in files {
-        args.extend(["-f".to_owned(), file.clone()]);
+        let file = if draft == Some(file) { "-" } else { file };
+        args.extend(["-f".to_owned(), file.to_owned()]);
     }
     let words: &[&str] = match action {
         ComposeAction::Ls => unreachable!(),
@@ -119,25 +170,54 @@ pub fn compose_args(
         ComposeAction::Down => &["down"],
         ComposeAction::Restart => &["restart"],
         ComposeAction::Pull => &["pull"],
+        ComposeAction::Config => &["config", "-q"],
     };
-    args.extend(words.iter().map(|w| (*w).to_owned()));
+    let mut used: Vec<UpOption> = Vec::new();
+    for option in options {
+        if !used.contains(option) {
+            used.push(*option);
+        }
+    }
+    let words = words.iter().chain(used.iter().flat_map(|o| o.words()));
+    args.extend(words.map(|w| (*w).to_owned()));
     Ok(args)
 }
 
 /// `docker` with every argument quoted, through `sudo` as the route says. The password, if
 /// any, is NOT in the command: it is written on stdin.
 pub fn cli_command(route: &DockerRoute, args: &[String]) -> String {
-    let prefix = match route {
-        DockerRoute::Socket(_) | DockerRoute::Command(None) => "docker",
-        DockerRoute::Command(Some(Sudo::NoPassword)) => "sudo -n docker",
-        DockerRoute::Command(Some(Sudo::Password(_))) => "sudo -k -S -p '' docker",
+    let sudo = match route {
+        DockerRoute::Socket(_) => None,
+        DockerRoute::Command(sudo) => sudo.as_ref(),
     };
-    let mut command = prefix.to_owned();
+    with_sudo(sudo, "docker", args)
+}
+
+/// `program` (a fixed word) and its quoted arguments, through `sudo` if asked.
+pub(crate) fn with_sudo(sudo: Option<&Sudo>, program: &str, args: &[String]) -> String {
+    let mut command = match sudo {
+        None => String::new(),
+        Some(Sudo::NoPassword) => "sudo -n ".to_owned(),
+        Some(Sudo::Password(_)) => "sudo -k -S -p '' ".to_owned(),
+    };
+    command.push_str(program);
     for arg in args {
         command.push(' ');
         command.push_str(&shell_quote(arg));
     }
     command
+}
+
+/// The password, if `sudo` did not read it (a rule without password for this very command),
+/// would be read by the command as the start of its input and could come back in an error.
+fn hide(out: &mut Vec<u8>, password: &str) {
+    if password.is_empty() || out.is_empty() {
+        return;
+    }
+    let text = String::from_utf8_lossy(out);
+    if text.contains(password) {
+        *out = text.replace(password, "•••").into_bytes();
+    }
 }
 
 /// Command of a "shell in the container" tab: bash if the container has it, else sh. When the
@@ -165,7 +245,38 @@ impl Session {
         args: &[String],
         max: usize,
     ) -> Result<CliOutput, DockerError> {
-        let command = cli_command(route, args);
+        self.docker_cli_with(route, args, &[], max, &mut |_| {})
+            .await
+    }
+
+    /// Same as [`Session::docker_cli`], with `input` given on stdin and every piece of
+    /// output (stdout and stderr, in order) handed to `live` as it arrives.
+    pub async fn docker_cli_with(
+        &self,
+        route: &DockerRoute,
+        args: &[String],
+        input: &[u8],
+        max: usize,
+        live: &mut (dyn FnMut(&[u8]) + Send),
+    ) -> Result<CliOutput, DockerError> {
+        let sudo = match route {
+            DockerRoute::Socket(_) => None,
+            DockerRoute::Command(sudo) => sudo.as_ref(),
+        };
+        self.run_command(sudo, cli_command(route, args), input, max, live)
+            .await
+    }
+
+    /// Runs a command already quoted. `sudo` says how it was prefixed: its password goes on
+    /// the first line of stdin, before `input`.
+    pub(crate) async fn run_command(
+        &self,
+        sudo: Option<&Sudo>,
+        command: String,
+        input: &[u8],
+        max: usize,
+        live: &mut (dyn FnMut(&[u8]) + Send),
+    ) -> Result<CliOutput, DockerError> {
         let channel = self
             .handle
             .channel_open_session()
@@ -178,11 +289,15 @@ impl Session {
         let (mut read, write) = channel.split();
         {
             let mut stdin = write.make_writer();
-            if let DockerRoute::Command(Some(Sudo::Password(password))) = route {
+            if let Some(Sudo::Password(password)) = sudo {
                 let mut line = Zeroizing::new(password.as_bytes().to_vec());
                 line.push(b'\n');
                 stdin.write_all(&line).await?;
                 stdin.flush().await?;
+            }
+            // A command that stops before reading everything is judged on its status.
+            if !input.is_empty() && stdin.write_all(input).await.is_ok() {
+                let _ = stdin.flush().await;
             }
         }
         let _ = write.eof().await;
@@ -191,9 +306,11 @@ impl Session {
             while let Some(msg) = read.wait().await {
                 match msg {
                     ChannelMsg::Data { data } => {
+                        live(&data);
                         keep(&mut out.stdout, &data, max, &mut out.truncated)
                     }
                     ChannelMsg::ExtendedData { data, ext: 1 } => {
+                        live(&data);
                         keep(&mut out.stderr, &data, max, &mut out.truncated)
                     }
                     ChannelMsg::ExitStatus { exit_status } => out.status = Some(exit_status),
@@ -211,7 +328,13 @@ impl Session {
             Ok(Err(e)) => return Err(e),
             Ok(Ok(())) => {}
         }
-        if out.status != Some(0) && matches!(route, DockerRoute::Command(Some(_))) {
+        if !input.is_empty()
+            && let Some(Sudo::Password(password)) = sudo
+        {
+            hide(&mut out.stdout, password);
+            hide(&mut out.stderr, password);
+        }
+        if out.status != Some(0) && sudo.is_some() {
             let lower = String::from_utf8_lossy(&out.stderr).to_lowercase();
             if lower.contains("a password is required") {
                 return Err(DockerError::SudoPasswordNeeded);
@@ -245,14 +368,14 @@ mod tests {
     fn arguments_are_checked_and_quoted() {
         assert_eq!(shell_quote("a'b"), r"'a'\''b'");
         assert_eq!(
-            compose_args(ComposeAction::Ls, None, &[])
+            compose_args(ComposeAction::Ls, None, &[], &[], None)
                 .unwrap()
                 .join(" "),
             "compose ls --all --format json"
         );
         let files = vec!["/srv/app/compose.yml".to_owned()];
         assert_eq!(
-            compose_args(ComposeAction::Up, Some("web-1"), &files)
+            compose_args(ComposeAction::Up, Some("web-1"), &files, &[], None)
                 .unwrap()
                 .join(" "),
             "compose -p web-1 -f /srv/app/compose.yml up -d"
@@ -260,24 +383,24 @@ mod tests {
         // Booby-trapped names and paths never reach a shell.
         for bad in ["; rm -rf /", "Web", "-p", "", "a b", "$(id)"] {
             assert!(
-                compose_args(ComposeAction::Down, Some(bad), &[]).is_err(),
+                compose_args(ComposeAction::Down, Some(bad), &[], &[], None).is_err(),
                 "{bad}"
             );
         }
         for bad in ["relative.yml", "/a\nb", "/a\0b"] {
             let files = vec![bad.to_owned()];
             assert!(
-                compose_args(ComposeAction::Pull, Some("p"), &files).is_err(),
+                compose_args(ComposeAction::Pull, Some("p"), &files, &[], None).is_err(),
                 "{bad:?}"
             );
         }
-        assert!(compose_args(ComposeAction::Ls, Some("p"), &[]).is_err());
-        assert!(compose_args(ComposeAction::Restart, None, &[]).is_err());
+        assert!(compose_args(ComposeAction::Ls, Some("p"), &[], &[], None).is_err());
+        assert!(compose_args(ComposeAction::Restart, None, &[], &[], None).is_err());
         let many = vec!["/a.yml".to_owned(); MAX_COMPOSE_FILES + 1];
-        assert!(compose_args(ComposeAction::Up, Some("p"), &many).is_err());
+        assert!(compose_args(ComposeAction::Up, Some("p"), &many, &[], None).is_err());
         // A path with a quote stays one quoted argument.
         let files = vec!["/srv/it's/compose.yml".to_owned()];
-        let args = compose_args(ComposeAction::Down, Some("p"), &files).unwrap();
+        let args = compose_args(ComposeAction::Down, Some("p"), &files, &[], None).unwrap();
         assert_eq!(
             cli_command(&DockerRoute::Command(None), &args),
             r"docker 'compose' '-p' 'p' '-f' '/srv/it'\''s/compose.yml' 'down'"
@@ -286,6 +409,47 @@ mod tests {
         let command = cli_command(&sudo, &args);
         assert!(command.starts_with("sudo -k -S -p '' docker "));
         assert!(!command.contains("secret"));
+    }
+
+    #[test]
+    fn up_options_and_drafts_are_a_closed_list() {
+        let files = vec![
+            "/srv/web/compose.yml".to_owned(),
+            "/srv/web/prod.yml".to_owned(),
+        ];
+        let up = |options: &[UpOption]| {
+            compose_args(ComposeAction::Up, Some("web"), &files[..1], options, None)
+                .unwrap()
+                .join(" ")
+        };
+        assert_eq!(
+            up(&[
+                UpOption::PullAlways,
+                UpOption::RemoveOrphans,
+                UpOption::PullAlways
+            ]),
+            "compose -p web -f /srv/web/compose.yml up -d --pull always --remove-orphans"
+        );
+        let config = |draft: &str| {
+            compose_args(ComposeAction::Config, Some("web"), &files, &[], Some(draft))
+        };
+        assert_eq!(
+            config("/srv/web/prod.yml").unwrap().join(" "),
+            "compose -p web --project-directory /srv/web -f /srv/web/compose.yml -f - config -q"
+        );
+        assert!(config("/etc/passwd").is_err());
+        let build = [UpOption::Build];
+        assert!(compose_args(ComposeAction::Down, Some("web"), &files, &build, None).is_err());
+        let draft = Some("/srv/web/prod.yml");
+        assert!(compose_args(ComposeAction::Up, Some("web"), &files, &[], draft).is_err());
+        assert_eq!(parent("/compose.yml"), "/");
+    }
+
+    #[test]
+    fn a_password_never_comes_back_in_the_output() {
+        let mut out = b"yaml: line 1: hunter2 found".to_vec();
+        hide(&mut out, "hunter2");
+        assert!(!String::from_utf8(out).unwrap().contains("hunter2"));
     }
 
     #[test]

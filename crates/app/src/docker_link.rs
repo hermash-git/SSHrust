@@ -19,12 +19,14 @@ use iced::Subscription;
 use iced::futures::channel::mpsc::Sender;
 use iced::futures::{SinkExt, Stream};
 use sshrust_core::docker::{DEFAULT_SOCKET, DockerError, DockerRoute, Sudo};
-use sshrust_core::docker_cli::{self, ComposeAction};
+use sshrust_core::docker_cli::{self, ComposeAction, UpOption};
+use sshrust_core::stack_file::Written;
 use sshrust_core::{Session, Zeroizing};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::session::{self, Connection, SecretSlot};
+use crate::stacks::{self, Stacks};
 
 /// Lancement de plugin qui a fait la demande : (entrée, numéro de lancement).
 pub type Owner = (usize, u64);
@@ -94,6 +96,27 @@ pub enum DockerCommand {
         action: ComposeAction,
         project: Option<String>,
         files: Vec<String>,
+        options: Vec<UpOption>,
+        /// Sortie envoyée au fur et à mesure.
+        live: bool,
+        /// Texte vérifié à la place d'un fichier (fichier, contenu).
+        draft: Option<(String, String)>,
+    },
+    /// Lecture d'un fichier de stack.
+    StackRead {
+        owner: Owner,
+        id: String,
+        project: String,
+        file: String,
+    },
+    /// Écriture d'un fichier de stack resté à `version` (`None` : fichier à créer).
+    StackWrite {
+        owner: Owner,
+        id: String,
+        project: String,
+        file: String,
+        content: String,
+        version: Option<String>,
     },
     /// Réponse à [`DockerEvent::NeedSudo`].
     Sudo(SudoAnswer),
@@ -105,7 +128,9 @@ impl DockerCommand {
             Self::Call { owner, .. }
             | Self::Stream { owner, .. }
             | Self::Cancel { owner, .. }
-            | Self::Compose { owner, .. } => *owner,
+            | Self::Compose { owner, .. }
+            | Self::StackRead { owner, .. }
+            | Self::StackWrite { owner, .. } => *owner,
             Self::Sudo(_) => (usize::MAX, 0),
         }
     }
@@ -115,7 +140,9 @@ impl DockerCommand {
             Self::Call { id, .. }
             | Self::Stream { id, .. }
             | Self::Cancel { id, .. }
-            | Self::Compose { id, .. } => id,
+            | Self::Compose { id, .. }
+            | Self::StackRead { id, .. }
+            | Self::StackWrite { id, .. } => id,
             Self::Sudo(_) => "",
         }
     }
@@ -153,6 +180,21 @@ pub enum DockerEvent {
         stdout: String,
         stderr: String,
         truncated: bool,
+    },
+    /// Fichier de stack lu (`None` : il n'existe pas) : contenu et empreinte.
+    StackFile {
+        owner: Owner,
+        id: String,
+        file: String,
+        found: Option<(String, String)>,
+    },
+    /// Fichier de stack écrit (nouvelle empreinte), ou changé entre-temps (`None` : rien
+    /// n'a été écrit).
+    StackSaved {
+        owner: Owner,
+        id: String,
+        file: String,
+        version: Option<String>,
     },
     /// Fin d'une requête : `None` = fin normale d'un flux.
     End {
@@ -214,6 +256,8 @@ async fn run(
     let sudo = matches!(route, DockerRoute::Command(Some(_)));
     let _ = output.send((host_id, DockerEvent::Route { sudo })).await;
     let route = Arc::new(route);
+    // Fichiers des stacks déjà données par `compose ls` pendant cette connexion.
+    let stacks = Arc::new(Stacks::default());
     let (results, mut done) = unbounded_channel::<DockerEvent>();
     let mut running: HashMap<(Owner, String), (bool, JoinHandle<()>)> = HashMap::new();
     let mut probe = tokio::time::interval(Duration::from_secs(15));
@@ -260,6 +304,7 @@ async fn run(
                         let task = tokio::spawn(execute(
                             session.clone(),
                             route.clone(),
+                            stacks.clone(),
                             command,
                             results.clone(),
                         ));
@@ -270,6 +315,8 @@ async fn run(
             Some(event) = done.recv() => {
                 if let DockerEvent::Reply { owner, id, .. }
                 | DockerEvent::Output { owner, id, .. }
+                | DockerEvent::StackFile { owner, id, .. }
+                | DockerEvent::StackSaved { owner, id, .. }
                 | DockerEvent::End { owner, id, .. } = &event
                 {
                     // Annulé entre-temps : déjà terminé pour l'interface.
@@ -386,6 +433,7 @@ async fn resolve_route(
 async fn execute(
     session: Arc<Session>,
     route: Arc<DockerRoute>,
+    stacks: Arc<Stacks>,
     command: DockerCommand,
     results: UnboundedSender<DockerEvent>,
 ) {
@@ -434,11 +482,30 @@ async fn execute(
             action,
             project,
             files,
+            options,
+            live,
+            draft,
         } => {
-            let result = match docker_cli::compose_args(action, project.as_deref(), &files) {
-                Ok(args) => session.docker_cli(&route, &args, MAX_REPLY).await,
+            let file = draft.as_ref().map(|(file, _)| file.as_str());
+            let args = docker_cli::compose_args(action, project.as_deref(), &files, &options, file);
+            let input = draft.as_ref().map_or("", |(_, text)| text.as_str());
+            let result = match args {
+                Ok(args) if live => {
+                    let batch = Batch::new(owner, &id, &results);
+                    compose_live(&session, &route, &args, input, batch).await
+                }
+                Ok(args) => {
+                    session
+                        .docker_cli_with(&route, &args, input.as_bytes(), MAX_REPLY, &mut |_| {})
+                        .await
+                }
                 Err(e) => Err(e),
             };
+            if let Ok(out) = &result
+                && action == ComposeAction::Ls
+            {
+                stacks.learn(&out.stdout);
+            }
             let event = match result {
                 Ok(out) => DockerEvent::Output {
                     owner,
@@ -456,8 +523,151 @@ async fn execute(
             };
             let _ = results.send(event);
         }
+        DockerCommand::StackRead {
+            owner,
+            id,
+            project,
+            file,
+        } => {
+            let read = async {
+                stacks::allow(&session, &route, &stacks, &project, &file).await?;
+                session.read_stack_file(&route, &file).await
+            };
+            let event = match read.await {
+                Ok(found) => DockerEvent::StackFile {
+                    owner,
+                    id,
+                    file,
+                    found: found.map(|f| (f.content, f.version)),
+                },
+                Err(e) => failed(owner, id, &e),
+            };
+            let _ = results.send(event);
+        }
+        DockerCommand::StackWrite {
+            owner,
+            id,
+            project,
+            file,
+            content,
+            version,
+        } => {
+            let write = async {
+                stacks::allow(&session, &route, &stacks, &project, &file).await?;
+                session
+                    .write_stack_file(&route, &file, &content, version.as_deref())
+                    .await
+            };
+            let event = match write.await {
+                Ok(written) => DockerEvent::StackSaved {
+                    owner,
+                    id,
+                    file,
+                    version: match written {
+                        Written::Saved(version) => Some(version),
+                        Written::Changed => None,
+                    },
+                },
+                Err(e) => failed(owner, id, &e),
+            };
+            let _ = results.send(event);
+        }
         DockerCommand::Cancel { .. } | DockerCommand::Sudo(_) => {}
     }
+}
+
+fn failed(owner: Owner, id: String, error: &DockerError) -> DockerEvent {
+    DockerEvent::End {
+        owner,
+        id,
+        error: Some(describe(error)),
+    }
+}
+
+/// Morceaux regroupés d'une sortie : [`STREAM_CHUNK`] au plus par envoi ; au-delà, le surplus
+/// est remplacé par une ligne qui dit combien d'octets ont été sautés.
+struct Batch {
+    owner: Owner,
+    id: String,
+    results: UnboundedSender<DockerEvent>,
+    buffer: Vec<u8>,
+    skipped: usize,
+}
+
+impl Batch {
+    fn new(owner: Owner, id: &str, results: &UnboundedSender<DockerEvent>) -> Self {
+        Self {
+            owner,
+            id: id.to_owned(),
+            results: results.clone(),
+            buffer: Vec::new(),
+            skipped: 0,
+        }
+    }
+
+    fn push(&mut self, piece: &[u8]) {
+        let room = STREAM_CHUNK.saturating_sub(self.buffer.len());
+        let take = room.min(piece.len());
+        self.buffer.extend_from_slice(&piece[..take]);
+        self.skipped += piece.len() - take;
+    }
+
+    /// `last` : fin de la sortie, tout part (même un caractère UTF-8 incomplet).
+    fn send(&mut self, last: bool) {
+        // Un caractère coupé entre deux morceaux attend la suite au lieu d'être abîmé.
+        let keep = match std::str::from_utf8(&self.buffer) {
+            Err(e) if !last && e.error_len().is_none() => self.buffer.len() - e.valid_up_to(),
+            _ => 0,
+        };
+        if self.buffer.len() == keep && self.skipped == 0 {
+            return;
+        }
+        let tail = self.buffer.split_off(self.buffer.len() - keep);
+        let mut data = String::from_utf8_lossy(&self.buffer).into_owned();
+        if self.skipped > 0 {
+            data.push_str(&format!("\n[… {} bytes skipped …]\n", self.skipped));
+            self.skipped = 0;
+        }
+        self.buffer = tail;
+        let _ = self.results.send(DockerEvent::Data {
+            owner: self.owner,
+            id: self.id.clone(),
+            data,
+        });
+    }
+}
+
+/// `docker compose` dont la sortie part au fur et à mesure (déploiement) ; le résultat ne
+/// garde que le code de sortie.
+async fn compose_live(
+    session: &Session,
+    route: &DockerRoute,
+    args: &[String],
+    input: &str,
+    mut batch: Batch,
+) -> Result<docker_cli::CliOutput, DockerError> {
+    let (pieces, mut arrived) = unbounded_channel::<Vec<u8>>();
+    let mut live = move |piece: &[u8]| {
+        let _ = pieces.send(piece.to_vec());
+    };
+    let command = session.docker_cli_with(route, args, input.as_bytes(), MAX_REPLY, &mut live);
+    tokio::pin!(command);
+    let mut tick = tokio::time::interval(STREAM_EVERY);
+    let result = loop {
+        tokio::select! {
+            result = &mut command => break result,
+            Some(piece) = arrived.recv() => batch.push(&piece),
+            _ = tick.tick() => batch.send(false),
+        }
+    };
+    while let Ok(piece) = arrived.try_recv() {
+        batch.push(&piece);
+    }
+    batch.send(true);
+    result.map(|out| docker_cli::CliOutput {
+        status: out.status,
+        ..docker_cli::CliOutput::default()
+    })
 }
 
 /// Suit un flux : les morceaux sont regroupés et envoyés au plus tous les [`STREAM_EVERY`],
@@ -487,32 +697,8 @@ async fn follow(
             String::from_utf8_lossy(&body).trim()
         )));
     }
-    let mut buffer: Vec<u8> = Vec::new();
-    let mut skipped = 0usize;
+    let mut batch = Batch::new(owner, id, results);
     let mut tick = tokio::time::interval(STREAM_EVERY);
-    // `last` : fin du flux, tout part (même un caractère UTF-8 incomplet).
-    let send = |buffer: &mut Vec<u8>, skipped: &mut usize, last: bool| {
-        // Un caractère coupé entre deux morceaux attend la suite au lieu d'être abîmé.
-        let keep = match std::str::from_utf8(buffer) {
-            Err(e) if !last && e.error_len().is_none() => buffer.len() - e.valid_up_to(),
-            _ => 0,
-        };
-        if buffer.len() == keep && *skipped == 0 {
-            return;
-        }
-        let tail = buffer.split_off(buffer.len() - keep);
-        let mut data = String::from_utf8_lossy(buffer).into_owned();
-        if *skipped > 0 {
-            data.push_str(&format!("\n[… {skipped} bytes skipped …]\n"));
-            *skipped = 0;
-        }
-        *buffer = tail;
-        let _ = results.send(DockerEvent::Data {
-            owner,
-            id: id.to_owned(),
-            data,
-        });
-    };
     loop {
         // Le même `next()` est gardé d'un tic à l'autre : un morceau à moitié lu n'est
         // jamais abandonné par la minuterie.
@@ -521,18 +707,13 @@ async fn follow(
         let piece = loop {
             tokio::select! {
                 piece = &mut next => break piece?,
-                _ = tick.tick() => send(&mut buffer, &mut skipped, false),
+                _ = tick.tick() => batch.send(false),
             }
         };
         match piece {
-            Some(piece) => {
-                let room = STREAM_CHUNK.saturating_sub(buffer.len());
-                let take = room.min(piece.len());
-                buffer.extend_from_slice(&piece[..take]);
-                skipped += piece.len() - take;
-            }
+            Some(piece) => batch.push(&piece),
             None => {
-                send(&mut buffer, &mut skipped, true);
+                batch.send(true);
                 return Ok(());
             }
         }

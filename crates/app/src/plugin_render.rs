@@ -15,6 +15,8 @@ use crate::{fonts, icons, ui};
 
 /// Largeur d'un champ de recherche de plugin.
 const SEARCH_WIDTH: f32 = 260.0;
+/// En dessous, les deux colonnes de [`View::Split`] passent l'une sous l'autre.
+const SPLIT_WIDTH: f32 = 780.0;
 
 /// Dessine la page décrite par le plugin avec les composants et le thème de SSHRUST.
 pub(crate) fn render<'a>(
@@ -235,6 +237,40 @@ pub(crate) fn render<'a>(
         .spacing(gap)
         .align_y(Alignment::Center)
         .into(),
+        View::Split { main, side } => {
+            let theme = t.clone();
+            iced::widget::responsive(move |space| {
+                let gap = theme.spacing.x(1.5);
+                let part = |items: &'a [View], width: Length| {
+                    column(items.iter().map(|item| render(&theme, index, run, item)))
+                        .spacing(theme.spacing.x(1.0))
+                        .width(width)
+                };
+                if space.width < SPLIT_WIDTH {
+                    column![part(main, Length::Fill), part(side, Length::Fill)]
+                        .spacing(gap)
+                        .into()
+                } else {
+                    row![
+                        part(main, Length::FillPortion(5)),
+                        part(side, Length::FillPortion(3))
+                    ]
+                    .spacing(gap)
+                    .into()
+                }
+            })
+            .height(Length::Shrink)
+            .into()
+        }
+        View::Editor {
+            id,
+            language,
+            marks,
+            ..
+        } => match run.editors.get(id) {
+            Some(editor) => crate::editor::view(t, index, id, editor, *language, marks),
+            None => Space::new().into(),
+        },
         View::Notice {
             tone,
             children: items,
@@ -394,7 +430,7 @@ pub(crate) fn render<'a>(
 }
 
 /// Couleurs d'un ton : texte et fond teinté.
-fn tone_colors(t: &Theme, tone: Tone) -> (Color, Color) {
+pub(crate) fn tone_colors(t: &Theme, tone: Tone) -> (Color, Color) {
     let c = t.colors;
     match tone {
         Tone::Neutral => (c.text_muted, c.surface_2),

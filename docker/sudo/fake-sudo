@@ -7,6 +7,8 @@
 # -k (seul : oublie le mot de passe ; avec une commande : le redemande sans le retenir),
 # -n (jamais d'invite : « a password is required »), -S (lit sur l'entrée standard, ce que ce
 # faux fait toujours), -p <invite>. L'image Docker de référence a un vrai sudo.
+# Étape 33 : ~/sshtest/run/fakesudo.unlock contient un fichier rendu accessible (600) le temps
+# de la commande, comme si root l'ouvrait ; fakesudo.nopasswd = le mot de passe n'est pas lu.
 stamp="${TMPDIR:-/tmp}/fake-sudo-$(id -u)"
 prompt="[sudo] password for $(id -un): "
 forget= never=
@@ -26,7 +28,9 @@ if [ $# -eq 0 ]; then
   echo 'usage: sudo -k | sudo [-n] [-S] [-p prompt] command' >&2
   exit 1
 fi
-if [ -n "$forget" ] || [ ! -e "$stamp" ]; then
+run="$(cd "$(dirname "$0")/../../run" 2>/dev/null && pwd)"
+if [ -n "$run" ] && [ -e "$run/fakesudo.nopasswd" ]; then :
+elif [ -n "$forget" ] || [ ! -e "$stamp" ]; then
   [ -n "$never" ] && { echo 'sudo: a password is required' >&2; exit 1; }
   ok=
   for _ in 1 2 3; do
@@ -42,5 +46,12 @@ if [ -n "$forget" ] || [ ! -e "$stamp" ]; then
   unset pass
   [ -n "$ok" ] || { echo 'sudo: 3 incorrect password attempts' >&2; exit 1; }
   [ -n "$forget" ] || : > "$stamp"
+fi
+unlock="$(cat "$run/fakesudo.unlock" 2>/dev/null)"
+if [ -n "$unlock" ]; then
+  chmod 600 "$unlock"
+  FAKE_SUDO=1 "$@"; code=$?
+  chmod 000 "$unlock"
+  exit $code
 fi
 FAKE_SUDO=1 exec "$@"

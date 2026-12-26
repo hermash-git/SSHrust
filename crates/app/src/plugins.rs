@@ -22,6 +22,7 @@ use sshrust_plugin::{
 };
 
 use crate::app::{App, Message, Page};
+use crate::editor::{Edit, Editors};
 use crate::plugin_install::{self, Fetched, FetchedList, Trust};
 use crate::t;
 
@@ -58,6 +59,8 @@ pub struct Run {
     pub view: Option<View>,
     /// Texte tapé dans les champs de la page, en attendant la page suivante du plugin.
     pub inputs: HashMap<String, String>,
+    /// Éditeurs de texte de la page (API 0.5).
+    pub editors: Editors,
     /// Raison de l'arrêt (traduite).
     pub stopped: Option<String>,
     /// Demandes refusées, les plus récentes à la fin (traduites).
@@ -143,6 +146,8 @@ pub enum PluginMsg {
     Event(usize, u64, PluginEvent),
     /// Geste dans la page d'un plugin.
     Ui(usize, UiEvent),
+    /// Geste dans un éditeur de la page (entrée, élément).
+    Edit(usize, String, Edit),
     Rescan,
     Ask(usize),
     AskPermission(Permission, bool),
@@ -698,6 +703,25 @@ impl App {
                 }
                 self.plugins.send(index, Event::Ui(event));
             }
+            PluginMsg::Edit(index, id, edit) => {
+                let Some(run) = self
+                    .plugins
+                    .entries
+                    .get_mut(index)
+                    .and_then(|e| e.run.as_mut())
+                else {
+                    return Task::none();
+                };
+                let save = matches!(edit, Edit::Save);
+                let (text, task) = run.editors.apply(index, &id, edit);
+                if save {
+                    self.plugins.send(index, Event::Ui(UiEvent::Submit { id }));
+                } else if let Some(value) = text {
+                    let input = UiEvent::Input { id, value };
+                    self.plugins.send(index, Event::Ui(input));
+                }
+                return task;
+            }
             PluginMsg::Rescan => {
                 self.plugins.rescan();
                 // Les indices des sections ont pu changer.
@@ -1189,6 +1213,11 @@ impl App {
             }
             _ => None,
         };
+        // Page du plugin affichée, sans fenêtre de SSHRUST par-dessus.
+        let free = current.is_some()
+            && self.modal.is_none()
+            && self.palette.is_none()
+            && self.lock_screen.is_none();
         let Some(run) = self
             .plugins
             .entries
@@ -1221,7 +1250,9 @@ impl App {
                     let after = input_value(&view, id);
                     after.is_some() && before == after
                 });
+                let placed = run.editors.sync(&view);
                 run.view = Some(view);
+                return Task::batch(placed.iter().map(|id| run.editors.place(index, id, free)));
             }
             PluginEvent::Output(Output::Refused { request, reason }) => {
                 run.refusals.push_back(t!(

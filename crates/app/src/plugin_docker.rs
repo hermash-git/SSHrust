@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use iced::Task;
 use sshrust_core::Host;
-use sshrust_core::docker_cli;
-use sshrust_plugin::api::{ComposeAction, Event, Request};
+use sshrust_core::docker_cli::{self, UpOption};
+use sshrust_plugin::api::{ComposeAction, ComposeOption, Event, Request};
 use tokio::sync::mpsc::UnboundedSender;
 
 use sshrust_core::Zeroizing;
@@ -95,6 +95,9 @@ impl App {
                 action,
                 project,
                 files,
+                options,
+                live,
+                draft,
                 ..
             } => DockerCommand::Compose {
                 owner,
@@ -102,6 +105,32 @@ impl App {
                 action: compose_action(action),
                 project,
                 files,
+                options: options.into_iter().map(up_option).collect(),
+                live,
+                draft: draft.map(|d| (d.file, d.content)),
+            },
+            Request::StackRead {
+                id, project, file, ..
+            } => DockerCommand::StackRead {
+                owner,
+                id,
+                project,
+                file,
+            },
+            Request::StackWrite {
+                id,
+                project,
+                file,
+                content,
+                version,
+                ..
+            } => DockerCommand::StackWrite {
+                owner,
+                id,
+                project,
+                file,
+                content,
+                version,
             },
             Request::DockerShell { host, container } => {
                 self.ask_docker_shell(index, host, container);
@@ -293,6 +322,35 @@ impl App {
                 };
                 self.docker_to_plugin(owner, event);
             }
+            DockerEvent::StackFile {
+                owner,
+                id,
+                file,
+                found,
+            } => {
+                self.docker_done(host_id, owner, &id);
+                let (content, version) = found.unzip();
+                let event = Event::StackFile {
+                    id,
+                    file,
+                    content,
+                    version,
+                };
+                self.docker_to_plugin(owner, event);
+            }
+            DockerEvent::StackSaved {
+                owner,
+                id,
+                file,
+                version,
+            } => {
+                self.docker_done(host_id, owner, &id);
+                let event = match version {
+                    Some(version) => Event::StackSaved { id, file, version },
+                    None => Event::StackConflict { id, file },
+                };
+                self.docker_to_plugin(owner, event);
+            }
             DockerEvent::Data { owner, id, data } => {
                 if let Some(link) = self.docker.links.get_mut(&host_id) {
                     link.last_used = Instant::now();
@@ -476,6 +534,16 @@ fn compose_action(action: ComposeAction) -> docker_cli::ComposeAction {
         ComposeAction::Down => docker_cli::ComposeAction::Down,
         ComposeAction::Restart => docker_cli::ComposeAction::Restart,
         ComposeAction::Pull => docker_cli::ComposeAction::Pull,
+        ComposeAction::Config => docker_cli::ComposeAction::Config,
+    }
+}
+
+fn up_option(option: ComposeOption) -> UpOption {
+    match option {
+        ComposeOption::PullAlways => UpOption::PullAlways,
+        ComposeOption::Build => UpOption::Build,
+        ComposeOption::ForceRecreate => UpOption::ForceRecreate,
+        ComposeOption::RemoveOrphans => UpOption::RemoveOrphans,
     }
 }
 

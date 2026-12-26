@@ -10,6 +10,7 @@ pub mod serial;
 mod session;
 pub mod sftp;
 mod shell;
+pub mod stack_file;
 pub mod telnet;
 pub mod tunnel;
 

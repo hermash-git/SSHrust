@@ -872,12 +872,19 @@ settings-password-prompts-hint = Quand une invite de mot de passe apparaît, une
 ## Plugins (étape 27a)
 nav-plugins = Plugins
 settings-section-plugins = Plugins
-status-plugin = Plugin « { $name } » · non officiel · ne voit aucun secret
+status-plugin = Plugin « { $name } » · non officiel · ne voit aucun secret de SSHRUST
 palette-plugin-section = { $name }
 palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Lire la liste des hôtes (noms, adresses, utilisateurs ; jamais de secret)
 plugin-permission-storage = Garder ses propres données (1 Mio au plus)
+plugin-editor-position = Ligne { $line }, colonne { $column } · { $lines ->
+        [0] { $lines } ligne
+        [one] { $lines } ligne
+       *[other] { $lines } lignes
+    }
+plugin-editor-full = Texte trop long : la dernière modification a été refusée (60 Ko au plus).
 plugin-permission-docker = Utiliser Docker sur les hôtes choisis (par la connexion SSH)
+plugin-permission-docker-files = Lire et modifier les fichiers compose et .env des stacks de ces hôtes
 plugin-permission-tailscale-read = Lire l’état Tailscale de cet ordinateur (noms, adresses et tags des machines ; jamais de clé)
 plugin-permission-hosts-propose = Proposer des hôtes à ajouter (SSHRUST vous demande à chaque fois ; ne supprime ni ne modifie aucun hôte)
 plugins-docker-root = Accès Docker = accès root : ce plugin pourra tout faire sur les hôtes cochés (lancer des conteneurs, lire leurs fichiers).
@@ -918,7 +925,7 @@ plugin-stopped = Plugin arrêté : { $reason }
 plugin-restart = Redémarrer le plugin
 plugin-loading = Démarrage du plugin…
 plugin-refused = Demande « { $request } » refusée : { $reason }
-plugins-warning = Un plugin est un programme écrit par quelqu’un d’autre. Il tourne isolé : il ne voit aucun secret, n’a accès ni aux fichiers ni au réseau, et ne fait que ce que vous lui permettez ci-dessous.
+plugins-warning = Un plugin est un programme écrit par quelqu’un d’autre. Il tourne isolé : il ne voit aucun secret de SSHRUST, n’a accès ni aux fichiers ni au réseau, et ne fait que ce que vous lui permettez ci-dessous.
 plugins-folder = Dossier des plugins (un sous-dossier par plugin : plugin.toml et plugin.wasm)
 plugins-rescan = Actualiser
 plugins-none = Aucun plugin installé.
@@ -1027,7 +1034,7 @@ palette-install-plugin = Installer un plugin depuis GitHub
 # Plugins officiels et mises à jour (27b-2)
 plugin-official = Plugin officiel
 plugin-header-detail-official = { $section } · par { $author } · plugin officiel vérifié par SSHRUST
-status-plugin-official = Plugin « { $name } » · officiel · ne voit aucun secret
+status-plugin-official = Plugin « { $name } » · officiel · ne voit aucun secret de SSHRUST
 plugins-install-official-key = Signé par la clé « plugins » de SSHRUST.
 plugins-official-note = Plugin OFFICIEL : son dépôt est dans la liste signée de SSHRUST et ce paquet est signé par la clé « plugins ». Il tourne isolé, comme les autres, et ne fait que ce que vous lui permettez.
 plugins-checking = Vérification de la liste officielle et des mises à jour…

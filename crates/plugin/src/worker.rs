@@ -216,6 +216,8 @@ impl Host<'_> {
             | Request::DockerStream { .. }
             | Request::DockerCancel { .. }
             | Request::DockerCompose { .. }
+            | Request::StackRead { .. }
+            | Request::StackWrite { .. }
             | Request::DockerShell { .. } => {
                 out(Output::Docker(request));
                 None

@@ -857,12 +857,18 @@ settings-password-prompts-hint = When a password prompt shows up, a bar offers t
 ## Plugins (step 27a)
 nav-plugins = Plugins
 settings-section-plugins = Plugins
-status-plugin = Plugin “{ $name }” · unofficial · sees no secret
+status-plugin = Plugin “{ $name }” · unofficial · sees no SSHRUST secret
 palette-plugin-section = { $name }
 palette-plugin-detail = Plugin { $plugin }
 plugin-permission-hosts-read = Read the host list (names, addresses, users; never a secret)
 plugin-permission-storage = Keep its own data (1 MiB at most)
+plugin-editor-position = Line { $line }, column { $column } · { $lines ->
+        [one] { $lines } line
+       *[other] { $lines } lines
+    }
+plugin-editor-full = Text too long: the last change was refused (60 KB at most).
 plugin-permission-docker = Use Docker on the chosen hosts (through the SSH connection)
+plugin-permission-docker-files = Read and change the compose and .env files of the stacks on these hosts
 plugin-permission-tailscale-read = Read the Tailscale status of this computer (machine names, addresses, tags; never a key)
 plugin-permission-hosts-propose = Propose hosts to add (SSHRUST asks you every time; never deletes or changes a host)
 plugins-docker-root = Docker access = root access: this plugin will be able to do anything on the ticked hosts (run containers, read their files).
@@ -900,7 +906,7 @@ plugin-stopped = Plugin stopped: { $reason }
 plugin-restart = Restart the plugin
 plugin-loading = Starting the plugin…
 plugin-refused = Request “{ $request }” refused: { $reason }
-plugins-warning = A plugin is a program written by someone else. It runs isolated: it sees no secret, has no access to files or the network, and only does what you allow below.
+plugins-warning = A plugin is a program written by someone else. It runs isolated: it sees no SSHRUST secret, has no access to files or the network, and only does what you allow below.
 plugins-folder = Plugin folder (one subfolder per plugin: plugin.toml and plugin.wasm)
 plugins-rescan = Refresh
 plugins-none = No plugin installed.
@@ -1009,7 +1015,7 @@ palette-install-plugin = Install a plugin from GitHub
 # Official plugins and updates (27b-2)
 plugin-official = Official plugin
 plugin-header-detail-official = { $section } · by { $author } · official plugin verified by SSHRUST
-status-plugin-official = Plugin “{ $name }” · official · sees no secret
+status-plugin-official = Plugin “{ $name }” · official · sees no SSHRUST secret
 plugins-install-official-key = Signed by the SSHRUST “plugins” key.
 plugins-official-note = OFFICIAL plugin: its repository is in the signed SSHRUST list and this package is signed by the “plugins” key. Like any other plugin, it runs isolated and only does what you allow.
 plugins-checking = Checking the official list and updates…

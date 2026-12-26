@@ -111,6 +111,8 @@ pub enum DockerError {
     SudoRefused(String),
     #[error("the Docker command failed: {0}")]
     CommandFailed(String),
+    #[error("stack file: {0}")]
+    File(#[from] crate::stack_file::FileProblem),
 }
 
 impl DockerError {

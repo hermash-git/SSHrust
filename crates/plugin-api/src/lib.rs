@@ -1,7 +1,8 @@
 //! Protocole des plugins SSHRUST, version 0.5 (INSTABLE : peut changer jusqu'à la 1.0). Un
 //! plugin écrit pour une version plus ancienne est toujours accepté (la 0.2 ajoute Docker, la
 //! 0.3 `docker compose` et « Shell dans le conteneur », la 0.4 Tailscale, la 0.5 des éléments
-//! de page plus riches — icônes, grille, jauges, courbes, onglets — et une minuterie).
+//! de page plus riches — icônes, grille, jauges, courbes, onglets, éditeur —, une minuterie et
+//! les fichiers des stacks compose).
 //!
 //! Un plugin est un module WebAssembly SANS aucun import : il ne peut rien faire seul. C'est
 //! une machine à messages : SSHRUST lui envoie un [`Event`], il répond par une [`Response`]
@@ -43,6 +44,11 @@ pub enum Permission {
     /// Docker = droits de root sur ces machines.
     #[serde(rename = "docker")]
     Docker,
+    /// Lire et modifier les fichiers des stacks compose (API 0.5), sur les hôtes où Docker est
+    /// permis seulement : SSHRUST n'accepte que les fichiers compose que `docker compose ls`
+    /// donne pour la stack, et le `.env` de leur dossier.
+    #[serde(rename = "docker.files")]
+    DockerFiles,
     /// Lire l'état de Tailscale sur CETTE machine (API 0.4) : SSHRUST lance lui-même
     /// `tailscale status --json` et ne donne que des champs filtrés (ni clé ni adresse de
     /// connexion).
@@ -55,10 +61,11 @@ pub enum Permission {
 }
 
 impl Permission {
-    pub const ALL: [Permission; 5] = [
+    pub const ALL: [Permission; 6] = [
         Self::HostsRead,
         Self::Storage,
         Self::Docker,
+        Self::DockerFiles,
         Self::TailscaleRead,
         Self::HostsPropose,
     ];
@@ -69,6 +76,7 @@ impl Permission {
             Self::HostsRead => "hosts.read",
             Self::Storage => "storage",
             Self::Docker => "docker",
+            Self::DockerFiles => "docker.files",
             Self::TailscaleRead => "tailscale.read",
             Self::HostsPropose => "hosts.propose",
         }
@@ -138,7 +146,26 @@ pub enum Event {
         #[serde(default)]
         cancelled: bool,
     },
-    /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques).
+    /// Réponse à [`Request::StackRead`] (API 0.5). `content` absent = le fichier n'existe pas
+    /// encore (`.env`). `version` est l'empreinte à redonner pour écrire.
+    StackFile {
+        id: String,
+        file: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+    },
+    /// Fichier écrit par [`Request::StackWrite`] (API 0.5), avec sa nouvelle empreinte.
+    StackSaved {
+        id: String,
+        file: String,
+        version: String,
+    },
+    /// Le fichier a changé sur le serveur depuis sa lecture (API 0.5) : RIEN n'a été écrit.
+    StackConflict { id: String, file: String },
+    /// Morceau d'un flux [`Request::DockerStream`] (journaux, statistiques) ou de la sortie
+    /// d'un [`Request::DockerCompose`] suivi en direct (`live`).
     DockerData { id: String, data: String },
     /// Fin d'une minuterie [`Request::Timer`] (API 0.5).
     Timer { id: String },
@@ -314,6 +341,38 @@ pub enum Request {
         project: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<String>,
+        /// Options de `up` (API 0.5), liste fermée.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<ComposeOption>,
+        /// Sortie envoyée au fur et à mesure (API 0.5) : [`Event::DockerData`] pendant la
+        /// commande, puis [`Event::DockerOutput`] avec le code et des sorties vides.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
+        /// Avec `config` seulement (API 0.5) : texte vérifié à la place de l'un des
+        /// `files`, sans rien écrire sur le serveur.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        draft: Option<ComposeDraft>,
+    },
+    /// Lire un fichier d'une stack ([`Permission::DockerFiles`], API 0.5) : un des fichiers
+    /// compose donnés par `compose ls`, ou le `.env` de leur dossier ; 60 Kio au plus, en
+    /// UTF-8. Réponse [`Event::StackFile`] ou [`Event::DockerEnd`] avec une erreur.
+    StackRead {
+        id: String,
+        host: u64,
+        project: String,
+        file: String,
+    },
+    /// Écrire un fichier d'une stack ([`Permission::DockerFiles`], API 0.5), mêmes fichiers
+    /// et mêmes limites. `version` = empreinte lue (absente = le fichier ne doit pas exister).
+    /// Réponse [`Event::StackSaved`], [`Event::StackConflict`] ou [`Event::DockerEnd`].
+    StackWrite {
+        id: String,
+        host: u64,
+        project: String,
+        file: String,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
     },
     /// Demande à SSHRUST d'ouvrir un onglet terminal dans le conteneur (API 0.3) : SSHRUST
     /// demande d'abord confirmation à l'utilisateur ; aucune réponse au plugin.
@@ -342,6 +401,31 @@ pub enum ComposeAction {
     Down,
     Restart,
     Pull,
+    /// Vérification des fichiers (`config -q`, API 0.5) : ne donne que les erreurs, jamais le
+    /// fichier résolu (il contiendrait les valeurs du `.env`).
+    Config,
+}
+
+/// Options de `docker compose up` (API 0.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComposeOption {
+    /// `--pull always` : cherche une image plus récente.
+    PullAlways,
+    /// `--build` : reconstruit les images locales.
+    Build,
+    /// `--force-recreate` : recrée même les conteneurs inchangés.
+    ForceRecreate,
+    /// `--remove-orphans` : supprime les conteneurs des services retirés du fichier.
+    RemoveOrphans,
+}
+
+/// Texte à vérifier à la place d'un fichier compose (API 0.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComposeDraft {
+    /// Un des `files` de la demande.
+    pub file: String,
+    pub content: String,
 }
 
 impl Request {
@@ -356,6 +440,7 @@ impl Request {
             | Self::DockerCancel { .. }
             | Self::DockerCompose { .. }
             | Self::DockerShell { .. } => Permission::Docker,
+            Self::StackRead { .. } | Self::StackWrite { .. } => Permission::DockerFiles,
             Self::TailscaleStatus { .. } => Permission::TailscaleRead,
             Self::ProposeHosts { .. } => Permission::HostsPropose,
         })
@@ -372,6 +457,8 @@ impl Request {
             Self::DockerCancel { .. } => "docker_cancel",
             Self::DockerCompose { .. } => "docker_compose",
             Self::DockerShell { .. } => "docker_shell",
+            Self::StackRead { .. } => "stack_read",
+            Self::StackWrite { .. } => "stack_write",
             Self::TailscaleStatus { .. } => "tailscale_status",
             Self::ProposeHosts { .. } => "propose_hosts",
             Self::Timer { .. } => "timer",
@@ -384,6 +471,8 @@ impl Request {
             Self::Docker { host, .. }
             | Self::DockerStream { host, .. }
             | Self::DockerCompose { host, .. }
+            | Self::StackRead { host, .. }
+            | Self::StackWrite { host, .. }
             | Self::DockerShell { host, .. } => Some(*host),
             _ => None,
         }
@@ -515,6 +604,25 @@ pub struct TabItem {
     /// Compteur affiché après le libellé.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+}
+
+/// Coloration de [`View::Editor`] (API 0.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    Plain,
+    Yaml,
+    /// Fichier `.env` (`NOM=valeur`).
+    Env,
+}
+
+/// Ligne signalée dans la marge de [`View::Editor`] (API 0.5), à partir de 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditorMark {
+    pub line: u32,
+    #[serde(default)]
+    pub tone: Tone,
 }
 
 /// Colonne de [`View::Grid`] (API 0.5).
@@ -682,6 +790,27 @@ pub enum View {
         #[serde(default)]
         placeholder: String,
     },
+    /// Deux colonnes, `side` plus étroite à droite ; l'une sous l'autre quand la place manque
+    /// (API 0.5).
+    Split {
+        main: Vec<View>,
+        side: Vec<View>,
+    },
+    /// Éditeur de texte avec numéros de ligne (API 0.5). SSHRUST garde le texte tapé et envoie
+    /// [`UiEvent::Input`] avec le texte entier à chaque modification, [`UiEvent::Submit`] à
+    /// Ctrl+S. `value` n'est repris QUE quand `revision` change : chargement, correction
+    /// faite par le plugin ; le curseur va alors à `line` (à partir de 1) si elle est donnée.
+    Editor {
+        id: String,
+        value: String,
+        revision: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        #[serde(default)]
+        language: Language,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        marks: Vec<EditorMark>,
+    },
     /// Tableau dont chaque cellule est un élément (API 0.5). Un clic hors d'un bouton donne
     /// [`UiEvent::Row`]. `check_all` : case de l'en-tête (absente = pas de case).
     Grid {
@@ -703,7 +832,11 @@ impl View {
             | Self::Wrap { children }
             | Self::Lines { children }
             | Self::Notice { children, .. } => children.iter().collect(),
-            Self::Bar { start, end } => start.iter().chain(end).collect(),
+            Self::Bar { start, end }
+            | Self::Split {
+                main: start,
+                side: end,
+            } => start.iter().chain(end).collect(),
             Self::Grid { rows, .. } => rows.iter().flat_map(|r| &r.cells).collect(),
             _ => Vec::new(),
         }
@@ -714,6 +847,7 @@ impl View {
         let own = match self {
             Self::Grid { rows, columns, .. } => 1 + rows.len() + columns.len(),
             Self::Tabs { items, .. } => 1 + items.len(),
+            Self::Editor { marks, .. } => 1 + marks.len(),
             _ => 1,
         };
         match self {
@@ -756,6 +890,7 @@ impl View {
                 value,
                 placeholder,
             } => id.len().max(value.len()).max(placeholder.len()),
+            Self::Editor { id, value, .. } => id.len().max(value.len()),
             Self::Select { id, options, .. } => id.len().max(many(&mut options.iter())),
             Self::Table { id, columns, rows } => id.len().max(many(&mut columns.iter())).max(many(
                 &mut rows
@@ -869,6 +1004,43 @@ mod tests {
         assert_eq!(bar.size(), (7, 4));
         let json = serde_json::to_string(&bar).unwrap();
         assert_eq!(serde_json::from_str::<View>(&json).unwrap(), bar);
+    }
+
+    #[test]
+    fn stack_files_have_their_own_permission_and_count_in_the_limits() {
+        let read = Request::StackRead {
+            id: "r".into(),
+            host: 3,
+            project: "web".into(),
+            file: "/srv/web/compose.yml".into(),
+        };
+        assert_eq!(read.permission(), Some(Permission::DockerFiles));
+        assert_eq!(read.docker_host(), Some(3));
+        // Une demande compose écrite pour l'API 0.3 garde son sens.
+        let old: Request = serde_json::from_str(
+            r#"{"type":"docker_compose","id":"u","host":3,"action":"up","project":"web"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            &old,
+            Request::DockerCompose { options, live: false, draft: None, .. } if options.is_empty()
+        ));
+        let split = View::Split {
+            main: vec![View::Editor {
+                id: "e".into(),
+                value: "x".repeat(300),
+                revision: 1,
+                line: None,
+                language: Language::Yaml,
+                marks: vec![EditorMark {
+                    line: 1,
+                    tone: Tone::Error,
+                }],
+            }],
+            side: vec![View::Space],
+        };
+        assert_eq!(split.size(), (4, 2));
+        assert_eq!(split.longest_text(), 300);
     }
 
     #[test]
