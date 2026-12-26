@@ -18,12 +18,12 @@ serialport.workspace = true
 tokio = { workspace = true, features = ["time", "fs", "io-util", "net", "sync", "macros"] }
 # Étape 30 : pseudo-terminal local (openpty / ConPTY), déjà dans l’arbre par crates/terminal.
 alacritty_terminal.workspace = true
+# Étape 37 : identifiants tirés au hasard (déjà dans l'arbre via russh ; sert aussi aux tests).
+rand = { version = "0.10", features = ["thread_rng"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync"] }
 crossterm.workspace = true
-# Clé d'hôte aléatoire du serveur russh de `tests/kex_pq.rs` (déjà dans l'arbre via russh).
-rand = { version = "0.10", features = ["thread_rng"] }
 
 [lints]
 workspace = true

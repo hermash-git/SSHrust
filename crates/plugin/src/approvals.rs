@@ -187,6 +187,21 @@ impl Approvals {
         Ok(())
     }
 
+    /// Hôte supprimé : plus aucun plugin n'y a Docker. Renvoie les plugins concernés.
+    pub fn forget_docker_host(&mut self, host: u64) -> std::io::Result<Vec<String>> {
+        let mut changed = Vec::new();
+        for (id, approval) in &mut self.entries {
+            if approval.docker_hosts.contains(&host) {
+                approval.docker_hosts.retain(|h| *h != host);
+                changed.push(id.clone());
+            }
+        }
+        if !changed.is_empty() {
+            self.save()?;
+        }
+        Ok(changed)
+    }
+
     /// Oublie l'accord (plugin supprimé).
     pub fn forget(&mut self, id: &str) -> std::io::Result<()> {
         if self.entries.remove(id).is_some() {
@@ -326,6 +341,22 @@ mod tests {
         );
         approvals.approve(&found("cc", "\"docker\""), &[]).unwrap();
         assert!(hosts(&approvals).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_host_loses_docker_in_every_plugin() {
+        let dir = crate::files::temp_dir();
+        let path = dir.join("plugins.toml");
+        let mut approvals = Approvals::load(&path).unwrap();
+        approvals
+            .approve(&found("aa", "\"docker\""), &[Permission::Docker])
+            .unwrap();
+        approvals.set_docker_host("hello", 3, true).unwrap();
+        approvals.set_docker_host("hello", 9, true).unwrap();
+        assert_eq!(approvals.forget_docker_host(3).unwrap(), ["hello"]);
+        assert!(approvals.forget_docker_host(3).unwrap().is_empty());
+        let saved = Approvals::load(&path).unwrap();
+        assert_eq!(saved.get("hello").unwrap().docker_hosts, [9]);
     }
 
     #[test]

@@ -302,6 +302,45 @@ impl App {
         self.request_vault_save()
     }
 
+    /// Hôte supprimé : rien ne reste sous son identifiant (accès Docker des plugins, secrets
+    /// en mémoire et dans le trousseau). Trousseau fermé : son secret est oublié au prochain
+    /// déverrouillage.
+    pub(crate) fn forget_deleted_host(&mut self, host_id: u64) -> Task<Message> {
+        self.remembered_sudo.remove(&host_id);
+        self.docker.links.remove(&host_id);
+        self.docker.opening.remove(&host_id);
+        if let Err(e) = self.plugins.forget_docker_host(host_id) {
+            self.error(t!("plugins-save-failed", error = e.to_string()));
+        }
+        if matches!(self.vault, VaultState::Locked) {
+            self.settings.secrets_to_forget.push(host_id);
+            self.save_settings();
+        }
+        let secret = self.forget_secret(host_id);
+        Task::batch([secret, self.prune_action_secrets()])
+    }
+
+    /// Trousseau déverrouillé : oublie les secrets des hôtes supprimés pendant qu'il était
+    /// fermé. Une liste d'hôtes illisible ne fait rien perdre.
+    fn forget_pending_secrets(&mut self) -> Task<Message> {
+        let Ok(store) = &self.store else {
+            return Task::none();
+        };
+        if self.settings.secrets_to_forget.is_empty() {
+            return Task::none();
+        }
+        let mut deleted = std::mem::take(&mut self.settings.secrets_to_forget);
+        // Un hôte revenu entre-temps (fichier restauré) garde son secret.
+        deleted.retain(|&id| store.raw(id).is_none());
+        self.save_settings();
+        let mut tasks: Vec<_> = deleted
+            .into_iter()
+            .map(|id| self.forget_secret(id))
+            .collect();
+        tasks.push(self.prune_action_secrets());
+        Task::batch(tasks)
+    }
+
     /// Oublie le secret d'un hôte (hôte supprimé, ou secret devenu faux).
     pub(crate) fn forget_secret(&mut self, host_id: u64) -> Task<Message> {
         self.remembered.remove(&host_id);
@@ -414,6 +453,7 @@ impl App {
                     // L'activité n'est pas suivie sous l'écran de verrouillage : on repart de
                     // maintenant, sinon le coffre se reverrouillerait aussitôt.
                     self.last_activity = Instant::now();
+                    return self.forget_pending_secrets();
                 }
             }
             VaultMessage::Unlocked(Err(error)) => {
@@ -779,6 +819,85 @@ mod tests {
         );
         assert!(!q.finished(), "puis plus rien");
         assert!(q.request());
+    }
+
+    /// Un hôte supprimé trousseau fermé ne laisse rien : ni accès Docker, ni secret une fois
+    /// le trousseau ouvert ; l'hôte créé ensuite n'hérite de rien, les autres gardent tout.
+    #[test]
+    fn a_deleted_host_leaves_nothing_behind() {
+        let root = crate::plugins::tests::temp_dir();
+        let paths = crate::storage::Paths {
+            hosts_file: root.join("hosts.toml"),
+            home: root.join("home"),
+            ssh_config: root.join("ssh_config"),
+            known_hosts: root.join("known_hosts"),
+            ssh_known_hosts: root.join("openssh_known_hosts"),
+            vault_file: root.join("vault.age"),
+        };
+        // Fichier d'une version précédente : petits identifiants.
+        std::fs::write(
+            &paths.hosts_file,
+            "version = 1\n\
+             [[hosts]]\nid = 1\nname = \"garde\"\naddress = \"a\"\nport = 22\nuser = \"u\"\n\
+             auth = { method = \"password\" }\n\
+             [[hosts]]\nid = 2\nname = \"retire\"\naddress = \"b\"\nport = 22\nuser = \"u\"\n\
+             auth = { method = \"password\" }\n",
+        )
+        .unwrap();
+        let mut vault = Vault::create(
+            paths.vault_file.clone(),
+            SecretString::from("maitre-de-test"),
+        )
+        .unwrap();
+        for id in [1, 2] {
+            let _ = vault
+                .set(id, Zeroizing::new(format!("secret-{id}")))
+                .unwrap();
+        }
+        let settings_path = root.join("settings.toml");
+        let mut app = App::with(
+            Some(paths),
+            crate::settings::Settings::default(),
+            Some(settings_path.clone()),
+        );
+        app.plugins = crate::plugins::tests::install(&root, "\"docker\"");
+        let found = app.plugins.entries[0].found.clone();
+        let approvals = app.plugins.approvals.as_mut().unwrap();
+        approvals
+            .approve(&found, &[sshrust_plugin::api::Permission::Docker])
+            .unwrap();
+        for id in [1, 2] {
+            approvals.set_docker_host("hello", id, true).unwrap();
+        }
+        let docker_hosts = |app: &App| {
+            let approvals = app.plugins.approvals.as_ref().unwrap();
+            approvals.get("hello").unwrap().docker_hosts.clone()
+        };
+
+        assert!(matches!(app.vault, VaultState::Locked));
+        let _ = app.update(Message::Vault(VaultMessage::Skip));
+        app.modal = Some(Modal::ConfirmDelete(2));
+        let _ = app.update(Message::ConfirmDelete);
+        assert_eq!(docker_hosts(&app), [1]);
+        // Retenu sur le disque : l'app peut être fermée avant le déverrouillage.
+        let saved = crate::settings::Settings::load(&settings_path);
+        assert_eq!(saved.secrets_to_forget, [2]);
+
+        let _ = app.update(Message::Vault(VaultMessage::Unlocked(Ok(
+            VaultHandoff::new(vault),
+        ))));
+        assert!(app.vault_contains(1), "le secret d'un autre hôte reste");
+        assert!(!app.vault_contains(2));
+        let saved = crate::settings::Settings::load(&settings_path);
+        assert!(saved.secrets_to_forget.is_empty());
+
+        let store = app.store.as_mut().unwrap();
+        let mut new = store.raw(1).unwrap().clone();
+        new.id = 0;
+        new.name = "nouveau".into();
+        let new = store.upsert(new);
+        assert!(!app.vault_contains(new));
+        assert!(!docker_hosts(&app).contains(&new));
     }
 
     #[test]

@@ -492,7 +492,7 @@ impl App {
             }
             "13-snippets" => {
                 if let Ok(store) = &mut self.store {
-                    for (name, command) in [
+                    for (id, (name, command)) in (1..).zip([
                         (
                             tr("Redémarrer l'API", "Restart the API"),
                             "sudo systemctl restart api\nsystemctl status api --no-pager",
@@ -513,9 +513,9 @@ impl App {
                             tr("Espace disque", "Disk space"),
                             "df -h && du -sh /var/* | sort -h",
                         ),
-                    ] {
+                    ]) {
                         store.upsert_snippet(sshrust_core::Snippet {
-                            id: 0,
+                            id,
                             name: name.into(),
                             command: command.into(),
                             run: true,

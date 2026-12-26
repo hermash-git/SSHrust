@@ -737,6 +737,22 @@ annulation, identifiant en double, socket absent), `worker::docker_requests_go_o
 - **Fin :** fermer l’onglet envoie SIGHUP au shell (Unix) et attend sa fin dans un autre fil ; `exit` affiche « Session terminée » avec « Relancer », jamais de relance automatique.
 - Non vérifié : Windows (ConPTY) et macOS ont seulement été compilés, pas lancés.
 
+## Identifiants uniques (37) — 2026-12-26, à relire
+
+- **Défaut corrigé** (présent jusqu'à la 0.4.1) : un nouvel hôte prenait « le plus grand
+  identifiant + 1 », donc parfois celui du dernier hôte supprimé. Il héritait alors de sa case dans
+  l'accès Docker d'un plugin (root sur l'hôte), et de son mot de passe si l'hôte avait été supprimé
+  trousseau fermé.
+- Les nouveaux hôtes, snippets, actions et mots de passe reçoivent un identifiant au hasard entre
+  2^32 et 2^53 (`rand`, générateur du fil). Un identifiant n'est pas un secret ; le hasard évite
+  seulement les doublons, y compris entre deux machines. Les petits identifiants existants restent.
+- Supprimer un hôte le retire de l'accès Docker de chaque plugin (ces plugins redémarrent), ferme sa
+  connexion Docker et oublie ses secrets en mémoire et dans le trousseau. Trousseau fermé :
+  l'identifiant attend dans `settings.toml` (`secrets_to_forget`) et le secret est oublié au
+  prochain déverrouillage, sauf si l'hôte est revenu dans la liste.
+- Limite : une case héritée **avant** cette version ne se distingue pas d'une case choisie.
+  Vérifiez une fois les hôtes cochés dans la carte du plugin Docker.
+
 ## Dossiers et réglages hérités (22) — 2026-12-15
 
 Code : `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).
