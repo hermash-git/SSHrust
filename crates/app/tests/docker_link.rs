@@ -76,6 +76,19 @@ async fn serve(mut conn: UnixStream) {
         );
         let _ = conn.write_all(head.as_bytes()).await;
         let _ = conn.write_all(body.as_bytes()).await;
+    } else if line.starts_with("POST /images/create?fromImage=big:1 ") {
+        // Avancement d'un téléchargement : 1 Mo, plus que la limite d'une réponse simple.
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let _ = conn.write_all(head.as_bytes()).await;
+        let line = format!("{{\"status\":\"{}\"}}\r\n", "x".repeat(1000));
+        for i in 0..1000 {
+            let _ = conn.write_all(&chunk(line.as_bytes())).await;
+            if i % 40 == 0 {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        }
+        let _ = conn.write_all(&chunk(b"{\"status\":\"done\"}\r\n")).await;
+        let _ = conn.write_all(b"0\r\n\r\n").await;
     } else if line.starts_with("GET /containers/abc/logs?") {
         let head =
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -167,11 +180,39 @@ async fn plugins_reach_docker_through_the_link_task() {
         other => panic!("réponse attendue : {other:?}"),
     }
 
+    // Téléchargement d'une image : un POST suivi, sans limite sur la réponse entière.
+    commands
+        .send(DockerCommand::Stream {
+            owner,
+            id: "pull".into(),
+            path: "/images/create?fromImage=big:1".into(),
+            post: true,
+        })
+        .unwrap();
+    let mut size = 0;
+    let mut last = String::new();
+    loop {
+        match next(&mut events).await {
+            DockerEvent::Data { data, .. } => {
+                size += data.len();
+                last = data;
+            }
+            DockerEvent::End { id, error, .. } => {
+                assert_eq!((id.as_str(), error), ("pull", None));
+                break;
+            }
+            other => panic!("avancement attendu : {other:?}"),
+        }
+    }
+    assert!(size > 900_000, "{size}");
+    assert!(last.ends_with("{\"status\":\"done\"}\r\n"), "{last:?}");
+
     // Même identifiant deux fois pendant un flux = refus ; caractère coupé recollé.
     let stream = DockerCommand::Stream {
         owner,
         id: "logs".into(),
         path: "/containers/abc/logs?follow=1&stdout=1".into(),
+        post: false,
     };
     commands.send(stream.clone()).unwrap();
     commands.send(stream).unwrap();

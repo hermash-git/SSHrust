@@ -84,6 +84,8 @@ pub enum DockerCommand {
         owner: Owner,
         id: String,
         path: String,
+        /// POST sans corps (téléchargement d'une image) au lieu d'un GET.
+        post: bool,
     },
     Cancel {
         owner: Owner,
@@ -478,8 +480,15 @@ async fn execute(
             };
             let _ = results.send(event);
         }
-        DockerCommand::Stream { owner, id, path } => {
-            let error = follow(&session, &route, owner, &id, &path, &results)
+        DockerCommand::Stream {
+            owner,
+            id,
+            path,
+            post,
+        } => {
+            let method = if post { "POST" } else { "GET" };
+            let batch = Batch::new(owner, &id, &results);
+            let error = follow(&session, &route, method, &path, batch)
                 .await
                 .err()
                 .map(|e| describe(&e));
@@ -712,12 +721,11 @@ async fn compose_live(
 async fn follow(
     session: &Session,
     route: &DockerRoute,
-    owner: Owner,
-    id: &str,
+    method: &str,
     path: &str,
-    results: &UnboundedSender<DockerEvent>,
+    mut batch: Batch,
 ) -> Result<(), DockerError> {
-    let mut stream = session.docker_stream(route, path).await?;
+    let mut stream = session.docker_stream(route, method, path).await?;
     if !(200..300).contains(&stream.status) {
         // Message d'erreur du démon (JSON court) donné tel quel.
         let mut body = Vec::new();
@@ -733,7 +741,6 @@ async fn follow(
             String::from_utf8_lossy(&body).trim()
         )));
     }
-    let mut batch = Batch::new(owner, id, results);
     let mut tick = tokio::time::interval(STREAM_EVERY);
     loop {
         // Le même `next()` est gardé d'un tic à l'autre : un morceau à moitié lu n'est

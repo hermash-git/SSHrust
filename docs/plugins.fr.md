@@ -86,7 +86,7 @@ Refusés au chargement : tout import, une fonction de démarrage, plusieurs mém
 
 Réponse : `{"view": …, "requests": […]}`, les deux facultatifs. Demandes (`type`) : `hosts`,
 `storage_get` (`key`), `storage_set` (`key`, `value` ou `null` pour effacer), et en 0.2 `docker` (`id`, `host`,
-`method`, `path`, `body`), `docker_stream` (`id`, `host`, `path`), `docker_cancel` (`id`).
+`method`, `path`, `body`), `docker_stream` (`id`, `host`, `path`, `post`), `docker_cancel` (`id`).
 Leurs réponses reviennent en événements (`hosts`, `stored`, `docker_*`, ou `refused`).
 
 Éléments de page (`type`) : `column`, `row`, `card` (`children`), `text` (`text`, `style` :
@@ -129,7 +129,10 @@ ferme après 10 minutes sans demande.
 - `docker_stream` : un GET qui continue d’envoyer (journaux avec `follow=1`, `stats`). Les
   données arrivent dans des événements `docker_data`, regroupées (au plus toutes les 250 ms,
   64 Kio chacun ; au-delà, une ligne dit combien d’octets ont été sautés), puis un `docker_end`.
-  Les journaux sont démultiplexés (stdout et stderr ensemble). `docker_cancel` l’arrête.
+  Les journaux sont démultiplexés (stdout et stderr ensemble). `docker_cancel` l’arrête. Avec
+  `post: true` (API 0.5), c’est un POST sans corps dont la réponse décrit l’avancement :
+  `/images/create` pour une image, quelle que soit sa taille ; l’annuler fait arrêter le
+  téléchargement par Docker.
 - Au plus 16 demandes et 4 flux à la fois par plugin ; un `id` déjà en cours est refusé.
 
 ## API 0.4 : Tailscale, hôtes proposés, pastille

@@ -89,7 +89,12 @@ impl App {
                 path,
                 body,
             },
-            Request::DockerStream { id, path, .. } => DockerCommand::Stream { owner, id, path },
+            Request::DockerStream { id, path, post, .. } => DockerCommand::Stream {
+                owner,
+                id,
+                path,
+                post,
+            },
             Request::DockerCompose {
                 id,
                 action,

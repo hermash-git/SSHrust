@@ -338,8 +338,15 @@ pub enum Request {
         body: Option<String>,
     },
     /// GET dont la réponse arrive en morceaux ([`Event::DockerData`] puis
-    /// [`Event::DockerEnd`]) : journaux avec `follow=1`, statistiques.
-    DockerStream { id: String, host: u64, path: String },
+    /// [`Event::DockerEnd`]) : journaux avec `follow=1`, statistiques. Avec `post`, un POST
+    /// sans corps dont la réponse décrit l'avancement (API 0.5) : téléchargement d'une image.
+    DockerStream {
+        id: String,
+        host: u64,
+        path: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        post: bool,
+    },
     /// Arrête un flux ; [`Event::DockerEnd`] suit.
     DockerCancel { id: String },
     /// `docker compose` (API 0.3), liste fermée d'actions : SSHRUST vérifie le projet

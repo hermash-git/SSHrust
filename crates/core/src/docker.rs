@@ -202,14 +202,16 @@ impl Session {
         })
     }
 
-    /// Starts a request whose answer comes in pieces (logs with `follow`, stats): read them
-    /// with [`DockerStream::next`]; dropping the stream closes the channel.
+    /// Starts a request whose answer comes in pieces (logs with `follow`, stats, progress of
+    /// an image download): read them with [`DockerStream::next`]; dropping the stream closes the
+    /// channel.
     pub async fn docker_stream(
         &self,
         route: &DockerRoute,
+        method: &str,
         path: &str,
     ) -> Result<DockerStream, DockerError> {
-        self.docker_open(route, "GET", path, None).await
+        self.docker_open(route, method, path, None).await
     }
 
     async fn docker_open(

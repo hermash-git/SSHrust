@@ -11,6 +11,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 - **Docker plugin: new container list** (plugin 0.3.0): containers grouped by compose project, search, filters with counts (All, Running, Stopped, Problems), health, CPU curve and memory bar live, Shell / Log / Restart / Stop / Start / Delete on each row, and the same actions on several ticked containers after a confirmation.
 - **Plugin API 0.5** (0.1 to 0.4 still accepted): tables with rich cells and tick boxes, tabs, search field, icon buttons, status pills, meters, curves, notices, 28 icons drawn by SSHRUST, and a timer that only runs while the plugin is shown.
 - **Compose files for plugins** (API 0.5): a `docker.files` permission to read and change only the compose files and `.env` of the stacks Docker lists; SSHRUST does it, never overwrites a file changed on the server, finds the real file of a stack made by a tool in a container (Dockhand, Portainer…), and uses Docker's sudo when needed. A text editor element (line numbers, YAML and `.env` colours, undo), side-by-side layout, compose check of an unsaved text, deployment options and live output.
+- **Followed POST for plugins** (API 0.5): `docker_stream` can also send a POST, so that an image of any size is downloaded with its progress, and can be cancelled.
 
 ### Changed
 

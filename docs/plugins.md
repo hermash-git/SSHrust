@@ -84,7 +84,7 @@ Events (`type`): `init` (`api`, `lang` = `fr` or `en`, `granted`, `docker_hosts`
 
 Response: `{"view": …, "requests": […]}`, both optional. Requests (`type`): `hosts`,
 `storage_get` (`key`), `storage_set` (`key`, `value` or `null` to delete), and in 0.2 `docker` (`id`, `host`,
-`method`, `path`, `body`), `docker_stream` (`id`, `host`, `path`), `docker_cancel` (`id`).
+`method`, `path`, `body`), `docker_stream` (`id`, `host`, `path`, `post`), `docker_cancel` (`id`).
 Their answers come back as events (`hosts`, `stored`, `docker_*`, or `refused`).
 
 Page elements (`type`): `column`, `row`, `card` (`children`), `text` (`text`, `style`: `title`,
@@ -110,7 +110,9 @@ after 10 minutes without a request.
 - `docker_stream`: a GET that keeps sending (logs with `follow=1`, `stats`). Its data arrives
   in `docker_data` events, grouped (at most every 250 ms, 64 KiB each; beyond, a line says how
   many bytes were skipped), then one `docker_end`. Logs are de-multiplexed (stdout and stderr
-  together). `docker_cancel` stops it.
+  together). `docker_cancel` stops it. With `post: true` (API 0.5) it is a POST without a body
+  whose answer tells the progress: `/images/create` for an image, however big; cancelling it
+  makes Docker stop the download.
 - At most 16 requests and 4 streams at once per plugin; an `id` already running is refused.
 
 ### API 0.3: compose and shell in a container

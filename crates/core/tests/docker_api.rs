@@ -316,7 +316,11 @@ async fn exercise(
     // Logs followed: pieces arrive as they are written, closing the stream ends the
     // request on the daemon side.
     let mut stream = session
-        .docker_stream(route, "/containers/abc123/logs?follow=1&stdout=1&stderr=1")
+        .docker_stream(
+            route,
+            "GET",
+            "/containers/abc123/logs?follow=1&stdout=1&stderr=1",
+        )
         .await
         .unwrap();
     let mut lines = Vec::new();
