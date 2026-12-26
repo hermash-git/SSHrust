@@ -169,7 +169,6 @@ Other tools:
 | `crates/app` | iced application (screens, theme, fonts, settings) |
 | `crates/plugin-api`, `crates/plugin` | Plugin protocol, then sandbox, manifest, approvals and storage (no iced dependency) |
 | `crates/plugin-sdk`, `examples/plugin-hello`, `templates/plugin` | Library to write a plugin in Rust (git dependency with the SSHRUST tag), the example plugin, the template of a plugin repository |
-| `plugins/docker` | Official Docker plugin (published in its own repository) |
 | `plugins/tailscale` | Official Tailscale plugin, read only (published in its own repository) |
 | `docs/` | Screen specification, security document, screenshots (English in `docs/captures/en`, French in `docs/captures`) |
 | `docker/` | Local SSH test server (throwaway credentials) |

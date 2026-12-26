@@ -167,7 +167,6 @@ Autres outils :
 | `crates/app` | Application iced (écrans, thème, polices, réglages) |
 | `crates/plugin-api`, `crates/plugin` | Protocole des plugins, puis bac à sable, manifeste, accords et stockage (sans dépendance à iced) |
 | `crates/plugin-sdk`, `examples/plugin-hello`, `templates/plugin` | Bibliothèque pour écrire un plugin en Rust (dépendance git avec le tag de SSHRUST), plugin d’exemple, modèle de dépôt de plugin |
-| `plugins/docker` | Plugin Docker officiel (publié dans son propre dépôt) |
 | `plugins/tailscale` | Plugin Tailscale officiel, en lecture seule (publié dans son propre dépôt) |
 | `docs/` | Spécification des écrans, document de sécurité, captures (françaises dans `docs/captures`, anglaises dans `docs/captures/en`) |
 | `docker/` | Serveur SSH de test local (identifiants jetables) |

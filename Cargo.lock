@@ -5159,6 +5159,7 @@ dependencies = [
  "russh-sftp",
  "serde",
  "serialport",
+ "sha2",
  "ssh2-config",
  "thiserror 2.0.21",
  "tokio",
@@ -5190,14 +5191,6 @@ version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "sshrust-plugin-docker"
-version = "0.3.0"
-dependencies = [
- "serde_json",
- "sshrust-plugin-sdk",
 ]
 
 [[package]]

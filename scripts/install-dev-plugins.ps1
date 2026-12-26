@@ -1,15 +1,16 @@
-# Builds the Docker and Tailscale plugins from this checkout and copies them where
-# SSHRUST looks for plugins on Windows. For testing before they are published on GitHub.
+# Builds the Tailscale plugin from this checkout and copies it where SSHRUST looks for
+# plugins on Windows. For testing before it is published on GitHub. The Docker plugin has its
+# own repository and script: https://github.com/hermash-git/sshrust-docker
 # Run from the repository root:  powershell -ExecutionPolicy Bypass -File scripts\install-dev-plugins.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 rustup target add wasm32-unknown-unknown
-cargo build --release -p sshrust-plugin-docker -p sshrust-plugin-tailscale --target wasm32-unknown-unknown
+cargo build --release -p sshrust-plugin-tailscale --target wasm32-unknown-unknown
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 $root = Join-Path $env:APPDATA "sshrust\data\plugins"
-foreach ($id in "docker", "tailscale") {
+foreach ($id in @("tailscale")) {
     $dir = Join-Path $root $id
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item "plugins\$id\plugin.toml" (Join-Path $dir "plugin.toml") -Force
