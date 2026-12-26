@@ -58,6 +58,7 @@ de passe / Password(s). Un champ inconnu est refusé.
 | `storage` | Son propre stockage clé → texte, 1 Mio au plus, gardé entre deux lancements. |
 | `tailscale.read` (0.4) | L’état Tailscale de **cet ordinateur**, lu par SSHRUST lui-même (voir plus bas) : noms, MagicDNS, adresses, OS, en ligne, tags, dernière connexion, état. Jamais de clé, d’adresse de connexion ni de compte. |
 | `hosts.propose` (0.4) | Proposer des hôtes à ajouter. SSHRUST vous demande **à chaque fois** et se contente de les ajouter, dans le dossier du plugin : il ne supprime ni ne modifie jamais un hôte. |
+| `docker.files` (0.5) | Avec `docker`, sur les mêmes hôtes cochés : lire et modifier les fichiers compose et le `.env` des projets compose que Docker donne, rien d’autre. C’est SSHRUST qui lit et écrit. |
 | `docker` (0.2) | L’API Docker Engine des hôtes **que vous cochez un par un** dans la carte du plugin, par la connexion SSH de SSHRUST. L’accès Docker est un accès root sur ces hôtes. |
 
 Vous les choisissez en autorisant le plugin et pouvez en retirer une à tout moment ; un plugin qui
@@ -112,7 +113,7 @@ champ.
   plugin ; un refus (nom invalide, page non affichée, autre fenêtre ouverte) arrive en `refused`.
 - Un plugin écrit pour la 0.2 continue de marcher ; déclarez `api = "0.3"` pour ces demandes.
 
-Exemple complet : le plugin Docker officiel dans `plugins/docker/` (listes, actions, journaux suivis, statistiques, compose, shell).
+Exemple complet : le plugin Docker officiel, [`sshrust-docker`](https://github.com/hermash-git/sshrust-docker) (listes, actions, journaux suivis, statistiques, compose, shell).
 
 `init` donne `docker_hosts`, les identifiants des hôtes où vous avez coché Docker. Une demande
 en nomme un ; tout autre hôte est refusé. SSHRUST ouvre **une connexion SSH par hôte** pour
@@ -185,6 +186,28 @@ donne toujours ni couleur, ni police, ni image.
   `folder`, `dashboard`, `activity`, `warning`, `copy`, `key`, `back`, `more`,
   `chevron_down`, `chevron_right`.
 
+### Éditeur de texte et fichiers compose
+
+- `split` (`main`, `side`) : deux parties côte à côte, l’une sous l’autre en fenêtre étroite.
+- `editor` (`id`, `value`, `revision`, `line`, `language` : `plain`, `yaml`, `env`, `marks` avec
+  `line` à partir de 1 et `tone`) : un éditeur avec numéros de ligne, couleurs et annulation,
+  60 Kio au plus. Le texte appartient à SSHRUST : `value` n’est prise que quand l’éditeur apparaît
+  et quand `revision` change (lecture, correction), curseur sur `line`. Chaque modification donne
+  `input` avec tout le texte, Ctrl+S donne `submit`. Le calcul est compté par événement : faites
+  peu de chose à chaque frappe.
+- `stack_read` (`id`, `host`, `project`, `file` ; permission `docker.files`) → `stack_file` (`id`,
+  `file`, `content` et `version`, absents si le fichier n’existe pas), ou `docker_end` avec une erreur.
+- `stack_write` (`id`, `host`, `project`, `file`, `content`, `version` lue, absente = le fichier ne
+  doit pas encore exister) → `stack_saved` (`id`, `file`, `version`), `stack_conflict` (`id`,
+  `file` : le fichier a changé sur le serveur, rien n’a été écrit) ou `docker_end`.
+- `file` est un chemin absolu en `.yml` ou `.yaml` que `docker compose ls` donne pour ce projet, ou
+  le `.env` à côté de l’un d’eux. Un projet supprimé par `down` garde ses fichiers jusqu’à la
+  fermeture de la connexion.
+- `docker_compose` accepte aussi `config` (vérifier seulement), `options` pour `up` (`pull_always`,
+  `build`, `force_recreate`, `remove_orphans`), `draft` (`file`, `content`) pour `config` : vérifie le
+  texte de l’éditeur à la place de ce fichier sans l’écrire, et `live` : la sortie arrive en
+  `docker_data` pendant la commande, puis `docker_output` donne le code avec des sorties vides.
+
 Demande `timer` (`id`, `seconds` de 1 à 3600, sans permission) : un événement `timer` (`id`),
 une seule fois, et seulement quand une page du plugin est affichée et SSHRUST déverrouillé ; une
 minuterie échue pendant que la page est cachée attend son retour. Le même `id` remplace la
@@ -193,8 +216,8 @@ arrêtez-vous quand une demande échoue : une demande sur une connexion perdue f
 SSHRUST.
 
 Un plugin écrit pour les API 0.1 à 0.4 continue de marcher ; déclarez `api = "0.5"` pour ces
-éléments. Exemple complet : la liste des conteneurs du plugin Docker
-(`plugins/docker/src/containers.rs`).
+éléments. Exemple complet : le plugin Docker, [`sshrust-docker`](https://github.com/hermash-git/sshrust-docker)
+(`src/containers.rs` pour la liste, `src/stacks.rs` pour l’éditeur).
 
 ## Limites
 

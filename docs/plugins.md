@@ -57,6 +57,7 @@ Mot(s) de passe. An unknown field is refused.
 | `storage` | Its own key → text storage, 1 MiB at most, kept between launches. |
 | `tailscale.read` (0.4) | The Tailscale status of **this computer**, read by SSHRUST itself (see below): names, MagicDNS, addresses, OS, online, tags, last seen, state. Never a key, a login URL or an account. |
 | `hosts.propose` (0.4) | Propose hosts to add. SSHRUST asks you **every time** and only adds them, in the plugin's folder: it never deletes or changes a host. |
+| `docker.files` (0.5) | With `docker`, on the same ticked hosts: read and change the compose files and the `.env` of the compose projects Docker lists, nothing else. SSHRUST does the reading and writing. |
 | `docker` (0.2) | The Docker Engine API of the hosts **you tick one by one** in the plugin card, through SSHRUST's own SSH connection. Docker access is root access on those hosts. |
 
 You choose them when allowing the plugin and can remove one at any time; a plugin that asks for a
@@ -126,7 +127,7 @@ after 10 minutes without a request.
   refusal (invalid name, page not shown, another window open) arrives as `refused`.
 - A plugin written for 0.2 keeps working; declare `api = "0.3"` to use these requests.
 
-A complete example is the official Docker plugin in `plugins/docker/` (lists, actions, followed logs, statistics, compose, shell).
+A complete example is the official Docker plugin, [`sshrust-docker`](https://github.com/hermash-git/sshrust-docker) (lists, actions, followed logs, statistics, compose, shell).
 
 ## API 0.4: Tailscale, proposed hosts, badge
 
@@ -179,6 +180,27 @@ colour, font or image.
   `folder`, `dashboard`, `activity`, `warning`, `copy`, `key`, `back`, `more`,
   `chevron_down`, `chevron_right`.
 
+### Text editor and compose files
+
+- `split` (`main`, `side`): two parts side by side, one above the other when narrow.
+- `editor` (`id`, `value`, `revision`, `line`, `language`: `plain`, `yaml`, `env`, `marks` with
+  `line` from 1 and `tone`): a text editor with line numbers, colours and undo, 60 KiB at most.
+  SSHRUST owns the text: `value` is taken when the editor appears and when `revision` changes
+  (loading, correction), with the cursor on `line`. Each change gives `input` with the whole text,
+  Ctrl+S gives `submit`. Computing is counted per event: keep what you do on each key light.
+- `stack_read` (`id`, `host`, `project`, `file`; permission `docker.files`) → `stack_file` (`id`, `file`,
+  `content` and `version`, both absent if the file does not exist), or `docker_end` with an error.
+- `stack_write` (`id`, `host`, `project`, `file`, `content`, `version` as read, absent = the file must
+  not exist yet) → `stack_saved` (`id`, `file`, `version`), `stack_conflict` (`id`, `file`: the file
+  changed on the server, nothing was written) or `docker_end`.
+- `file` must be an absolute `.yml` or `.yaml` path that `docker compose ls` gives for that project,
+  or the `.env` next to one of them. A project removed by `down` keeps its files until the
+  connection closes.
+- `docker_compose` also takes `config` (check only), `options` for `up` (`pull_always`, `build`,
+  `force_recreate`, `remove_orphans`), `draft` (`file`, `content`) for `config`: checks the text of the
+  editor in place of that file without writing it, and `live`: the output arrives in `docker_data`
+  while the command runs, then `docker_output` gives the exit code with empty outputs.
+
 Request `timer` (`id`, `seconds` from 1 to 3600, no permission): one `timer` event (`id`), once,
 and only while a page of the plugin is shown and SSHRUST is unlocked; a timer that ends while the
 page is hidden waits for its return. The same `id` replaces the previous one, 8 at most. Ask for
@@ -186,7 +208,7 @@ the next one after your answers have arrived, never before, and stop when a requ
 request on a lost connection makes SSHRUST connect again.
 
 A plugin written for 0.1 to 0.4 keeps working; declare `api = "0.5"` to use these. Complete
-example: the container list of the Docker plugin (`plugins/docker/src/containers.rs`).
+example: the Docker plugin, [`sshrust-docker`](https://github.com/hermash-git/sshrust-docker) (`src/containers.rs` for the list, `src/stacks.rs` for the editor).
 
 ## Limits
 
