@@ -190,6 +190,9 @@ colour, font or image.
   Ctrl+S gives `submit`. Computing is counted per event: keep what you do on each key light.
 - `stack_read` (`id`, `host`, `project`, `file`; permission `docker.files`) → `stack_file` (`id`, `file`,
   `content` and `version`, both absent if the file does not exist), or `docker_end` with an error.
+  A tool running in a container (Dockhand, Portainer…) gives Docker paths of ITS container: SSHRUST
+  finds the real file behind the mounts, and `place` (`path`, `container`) says where. Keep using the
+  path Docker gave in your requests.
 - `stack_write` (`id`, `host`, `project`, `file`, `content`, `version` as read, absent = the file must
   not exist yet) → `stack_saved` (`id`, `file`, `version`), `stack_conflict` (`id`, `file`: the file
   changed on the server, nothing was written) or `docker_end`.

@@ -197,6 +197,9 @@ donne toujours ni couleur, ni police, ni image.
   peu de chose à chaque frappe.
 - `stack_read` (`id`, `host`, `project`, `file` ; permission `docker.files`) → `stack_file` (`id`,
   `file`, `content` et `version`, absents si le fichier n’existe pas), ou `docker_end` avec une erreur.
+  Un outil qui tourne dans un conteneur (Dockhand, Portainer…) donne à Docker des chemins de SON
+  conteneur : SSHRUST retrouve le vrai fichier derrière les montages, et `place` (`path`,
+  `container`) dit où. Gardez dans vos demandes le chemin donné par Docker.
 - `stack_write` (`id`, `host`, `project`, `file`, `content`, `version` lue, absente = le fichier ne
   doit pas encore exister) → `stack_saved` (`id`, `file`, `version`), `stack_conflict` (`id`,
   `file` : le fichier a changé sur le serveur, rien n’a été écrit) ou `docker_end`.
