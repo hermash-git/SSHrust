@@ -6,6 +6,12 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), ver
 
 ## [Non publié]
 
+## [0.4.2] — 2026-12-26
+
+### Sécurité
+
+- Un nouvel hôte pouvait reprendre l’identifiant d’un hôte supprimé, et avec lui son accès Docker dans un plugin ou son mot de passe enregistré. Les identifiants sont désormais tirés au hasard et jamais réutilisés, et supprimer un hôte retire son accès Docker et ses secrets (au prochain déverrouillage si le trousseau est fermé). Vérifiez une fois les hôtes cochés dans le plugin Docker.
+
 ## [0.4.1] — 2026-12-25
 
 ### Ajouté

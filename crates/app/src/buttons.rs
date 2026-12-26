@@ -270,16 +270,22 @@ mod tests {
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let mut store = HostStore::load(dir.join("hosts.toml")).unwrap();
-        let snippet = |name: &str, command: &str| Snippet {
-            id: 0,
+        let snippet = |id: u64, name: &str, command: &str| Snippet {
+            id,
             name: name.into(),
             command: command.into(),
             run: true,
         };
-        let disk = store.upsert_snippet(snippet("Disque", "df -h"));
-        let up = store.upsert_snippet(snippet("Uptime", "uptime"));
-        let r1 = store.upsert(host("r1", vec![disk]));
-        let r2 = store.upsert(host("r2", vec![up, disk]));
+        let disk = store.upsert_snippet(snippet(1, "Disque", "df -h"));
+        let up = store.upsert_snippet(snippet(2, "Uptime", "uptime"));
+        let mut add = |id, name: &str, buttons| {
+            store.upsert(Host {
+                id,
+                ..host(name, buttons)
+            })
+        };
+        let r1 = add(1, "r1", vec![disk]);
+        let r2 = add(2, "r2", vec![up, disk]);
         let mut app = App::with(None, Settings::default(), None);
         app.store = Ok(store);
         let mut receivers = Vec::new();

@@ -816,10 +816,10 @@ mod tests {
             N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         let mut store = HostStore::load(dir.join("hosts.toml")).unwrap();
-        for name in ["prod-api", "prod-db", "staging"] {
+        for (id, name) in [(1, "prod-api"), (2, "prod-db"), (3, "staging")] {
             store.upsert(Host {
                 passwords: Vec::new(),
-                id: 0,
+                id,
                 name: name.into(),
                 address: format!("{name}.example"),
                 port: 22,
@@ -842,7 +842,7 @@ mod tests {
             });
         }
         store.upsert_snippet(Snippet {
-            id: 0,
+            id: 1,
             name: "Espace disque".into(),
             command: "df -h".into(),
             run: true,
@@ -1012,9 +1012,9 @@ mod tests {
         let mut app = app();
         let mut session = with_session(&mut app);
         let store = app.store.as_mut().unwrap();
-        for (name, command) in [("Journaux", "journalctl -f"), ("Charge", "uptime")] {
+        for (id, name, command) in [(2, "Journaux", "journalctl -f"), (3, "Charge", "uptime")] {
             store.upsert_snippet(Snippet {
-                id: 0,
+                id,
                 name: name.into(),
                 command: command.into(),
                 run: true,

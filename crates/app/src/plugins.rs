@@ -440,6 +440,22 @@ impl PluginsState {
         }
     }
 
+    /// Hôte supprimé : retiré des accès Docker ; les plugins concernés sont relancés (leurs
+    /// hôtes permis sont donnés au démarrage).
+    pub(crate) fn forget_docker_host(&mut self, host: u64) -> std::io::Result<()> {
+        let Ok(approvals) = &mut self.approvals else {
+            return Ok(());
+        };
+        let changed = approvals.forget_docker_host(host)?;
+        for index in 0..self.entries.len() {
+            if changed.contains(&self.entries[index].found.manifest.id) {
+                self.refresh(index);
+                self.restart(index);
+            }
+        }
+        Ok(())
+    }
+
     pub fn page(&self, page: PluginPage) -> Option<(&Entry, &sshrust_plugin::manifest::Section)> {
         let entry = self.entries.get(usize::from(page.entry))?;
         let section = entry
