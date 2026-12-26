@@ -1559,8 +1559,7 @@ impl App {
                             Ok(()) => self.info(format!("« {} » supprimé.", host.name)),
                             Err(e) => self.error(e),
                         }
-                        let pruned = self.prune_action_secrets();
-                        return Task::batch([self.forget_secret(id), pruned]);
+                        return self.forget_deleted_host(id);
                     }
                 }
             }

@@ -594,7 +594,7 @@ mod tests {
         draft(&mut app, "Disque", "df -h");
         let _ = app.snippets_update(SnippetMsg::Save);
         let id = app.snippets.draft.as_ref().unwrap().id;
-        assert_eq!(id, 1);
+        assert_ne!(id, 0);
         let _ = app.snippets_update(SnippetMsg::Name("Espace disque".into()));
         let _ = app.snippets_update(SnippetMsg::Save);
         let store = app.store.as_ref().unwrap();

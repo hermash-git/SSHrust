@@ -268,15 +268,15 @@ pub(crate) mod tests {
         };
         let mut app = App::with(Some(paths.clone()), Settings::default(), None);
         let mut store = HostStore::load(&paths.hosts_file).unwrap();
-        for (name, jump) in [
-            ("bastion", None),
-            ("interne", Some(1)),
-            ("base", Some(2)),
-            ("direct", None),
+        for (id, name, jump) in [
+            (1, "bastion", None),
+            (2, "interne", Some(1)),
+            (3, "base", Some(2)),
+            (4, "direct", None),
         ] {
             store.upsert(Host {
                 passwords: Vec::new(),
-                id: 0,
+                id,
                 name: name.into(),
                 address: format!("{name}.example"),
                 port: 22,

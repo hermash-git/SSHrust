@@ -102,6 +102,10 @@ pub struct Settings {
     pub log_timestamps: bool,
     /// Taille d’un fichier avant de passer au suivant (Mo, une des `SIZE_CHOICES_MB`).
     pub log_max_mb: u32,
+    /// Hôtes supprimés trousseau fermé : leur secret est oublié au prochain déverrouillage
+    /// (des identifiants, jamais un secret).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub secrets_to_forget: Vec<u64>,
     /// Affichage choisi par l’utilisateur pour une section de plugin (`"<plugin>/<section>"`),
     /// s’il diffère de celui que demande le plugin.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -133,6 +137,7 @@ impl Default for Settings {
             log_timestamps: false,
             log_max_mb: crate::session_log::DEFAULT_SIZE_MB,
             highlight_presets: Vec::new(),
+            secrets_to_forget: Vec::new(),
             plugin_display: std::collections::BTreeMap::new(),
             highlights: Vec::new(),
         }
@@ -240,6 +245,7 @@ mod tests {
             check_updates: false,
             last_update_check: 1_765_600_000,
             last_plugin_check: 1_765_600_100,
+            secrets_to_forget: vec![4_294_967_300],
             show_button_bar: false,
             password_prompts: false,
             local_shell: "/bin/zsh -l".into(),

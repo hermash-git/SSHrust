@@ -10,6 +10,21 @@ use crate::{HostKeyPolicy, Target};
 /// Version du format de `hosts.toml`.
 pub const FORMAT_VERSION: u32 = 1;
 
+/// Nouveaux identifiants : tirés au hasard, pour que deux machines ne donnent jamais le même
+/// et qu'un élément créé ne reprenne pas celui d'un élément supprimé (secret du trousseau,
+/// accès Docker d'un plugin). Au-dessus de 2^32, ils ne croisent pas ceux d'avant l'étape 37
+/// (1, 2, 3…) ; sous 2^53, ils restent exacts dans tout lecteur JSON.
+const NEW_IDS: std::ops::Range<u64> = (1 << 32)..(1 << 53);
+
+fn new_id(taken: impl Fn(u64) -> bool) -> u64 {
+    loop {
+        let id = rand::random_range(NEW_IDS);
+        if !taken(id) {
+            return id;
+        }
+    }
+}
+
 /// Méthode d'authentification d'un hôte (le secret éventuel est demandé à la connexion).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "kebab-case")]
@@ -687,10 +702,6 @@ impl HostStore {
             .filter(|e| !matches!(e, JumpError::Missing { .. }))
     }
 
-    fn next_id(&self) -> u64 {
-        self.raw.iter().map(|h| h.id).max().unwrap_or(0) + 1
-    }
-
     /// Toutes les actions enregistrées (hôtes et dossiers).
     fn all_actions(&self) -> impl Iterator<Item = &LogonAction> {
         self.raw
@@ -764,7 +775,7 @@ impl HostStore {
     fn number_secrets(&self, actions: &mut Vec<LogonAction>, passwords: &mut Vec<SessionPassword>) {
         actions.truncate(MAX_ACTIONS);
         passwords.truncate(MAX_PASSWORDS);
-        let mut next = self.secret_ids().into_iter().max().unwrap_or(0) + 1;
+        let taken = self.secret_ids();
         let mut seen = std::collections::HashSet::new();
         let ids = actions
             .iter_mut()
@@ -772,14 +783,14 @@ impl HostStore {
             .chain(passwords.iter_mut().map(|p| &mut p.id));
         for id in ids {
             if *id == 0 || !seen.insert(*id) {
-                *id = next;
-                seen.insert(next);
-                next += 1;
+                *id = new_id(|id| taken.contains(&id) || seen.contains(&id));
+                seen.insert(*id);
             }
         }
     }
 
-    /// Ajoute (si `host.id == 0` ou inconnu) ou remplace un hôte ; renvoie son identifiant.
+    /// Ajoute ou remplace un hôte ; renvoie son identifiant. `host.id == 0` : nouvel
+    /// identifiant ; identifiant inconnu : ajouté tel quel.
     /// `host` contient les valeurs PROPRES de l'hôte (formulaire, [`raw`](Self::raw)).
     pub fn upsert(&mut self, mut host: Host) -> u64 {
         self.number_secrets(&mut host.actions, &mut host.passwords);
@@ -793,7 +804,9 @@ impl HostStore {
             self.resolve();
             return id;
         }
-        host.id = self.next_id();
+        if host.id == 0 {
+            host.id = new_id(|id| self.raw.iter().any(|h| h.id == id));
+        }
         let id = host.id;
         self.raw.push(host);
         self.resolve();
@@ -808,7 +821,8 @@ impl HostStore {
         self.snippets.iter().find(|s| s.id == id)
     }
 
-    /// Ajoute (`id` 0 ou inconnu) ou remplace un snippet ; renvoie son identifiant.
+    /// Ajoute ou remplace un snippet ; renvoie son identifiant (0 = nouveau, comme
+    /// [`upsert`](Self::upsert)).
     pub fn upsert_snippet(&mut self, mut snippet: Snippet) -> u64 {
         if let Some(existing) = self
             .snippets
@@ -818,7 +832,9 @@ impl HostStore {
             *existing = snippet;
             return existing.id;
         }
-        snippet.id = self.snippets.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        if snippet.id == 0 {
+            snippet.id = new_id(|id| self.snippets.iter().any(|s| s.id == id));
+        }
         let id = snippet.id;
         self.snippets.push(snippet);
         id
@@ -1115,7 +1131,8 @@ pub(crate) mod tests {
         assert_eq!(names(&store, target), ["bastion", "inner"]);
         assert!(store.jump_chain(bastion).unwrap().is_empty());
         store.save().unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("jump = 2"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("jump = {inner}")), "{text}");
         let store = HostStore::load(&path).unwrap();
         assert_eq!(names(&store, target), ["bastion", "inner"]);
 
@@ -1218,7 +1235,7 @@ pub(crate) mod tests {
 
         let reloaded = HostStore::load(&path).unwrap();
         assert_eq!(reloaded.hosts(), store.hosts());
-        assert_eq!((a, b), (1, 2));
+        assert!(a != b && NEW_IDS.contains(&a) && NEW_IDS.contains(&b));
         assert_eq!(reloaded.get(a).unwrap().last_connected, Some(1_700_000_000));
 
         #[cfg(unix)]
@@ -1241,7 +1258,7 @@ pub(crate) mod tests {
         };
         let disk = store.upsert_snippet(snippet("Disque", "df -h"));
         let logs = store.upsert_snippet(snippet("Journaux", "journalctl -fu app\nexit"));
-        assert_eq!((disk, logs), (1, 2));
+        assert!(disk != logs && NEW_IDS.contains(&disk) && NEW_IDS.contains(&logs));
         let mut edited = store.snippet(disk).cloned().unwrap();
         edited.run = false;
         store.upsert_snippet(edited);
@@ -1409,8 +1426,63 @@ pub(crate) mod tests {
         assert_eq!(store.get(copy).unwrap().name, "renamed (copie)");
         assert_eq!(store.remove(id).unwrap().name, "renamed");
         assert_eq!(store.hosts().len(), 1);
-        // Les identifiants ne sont pas réutilisés tant qu'un plus grand existe.
-        assert_eq!(store.upsert(host("c")), 3);
+        // L'identifiant d'un hôte supprimé n'est pas redonné, même si c'était le plus grand.
+        store.remove(copy).unwrap();
+        let new = store.upsert(host("c"));
+        assert!(new != copy && new != id);
+    }
+
+    #[test]
+    fn two_machines_never_give_the_same_ids() {
+        let ids = || {
+            let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+            let action = || LogonAction {
+                id: 0,
+                expect: "$".into(),
+                regex: false,
+                send: "ls".into(),
+                secret: false,
+                timeout_secs: 5,
+            };
+            let mut ids = Vec::new();
+            for n in 0..50 {
+                let mut new = host(&format!("h{n}"));
+                new.actions = vec![action(), action()];
+                ids.push(store.upsert(new));
+                ids.push(store.upsert_snippet(Snippet {
+                    id: 0,
+                    name: "s".into(),
+                    command: "ls".into(),
+                    run: false,
+                }));
+            }
+            ids.extend(store.secret_ids());
+            store.save().unwrap();
+            let reloaded = HostStore::load(store.path()).unwrap();
+            assert_eq!(reloaded.hosts(), store.hosts(), "relus à l'identique");
+            ids
+        };
+        let mut all = ids();
+        all.extend(ids());
+        assert!(all.iter().all(|id| NEW_IDS.contains(id)));
+        let count = all.len();
+        assert_eq!(count, 2 * 50 * 4);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
+    }
+
+    #[test]
+    fn older_small_ids_are_kept() {
+        let mut store = HostStore::load(temp_dir().join("h.toml")).unwrap();
+        let mut old = host("ancien");
+        old.id = 1;
+        assert_eq!(store.upsert(old), 1);
+        let mut edited = store.raw(1).unwrap().clone();
+        edited.name = "modifié".into();
+        assert_eq!(store.upsert(edited), 1);
+        assert!(store.upsert(host("nouveau")) > 1 << 32);
+        assert_eq!(store.hosts().len(), 2);
     }
 
     #[test]

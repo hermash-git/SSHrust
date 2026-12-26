@@ -727,6 +727,21 @@ Tests: `stack_file` (in place, conflict, mode, refused files, sudo, password nev
 - **End:** closing the tab sends SIGHUP to the shell (Unix) and waits for it in another thread; `exit` shows "Session ended" with "Restart", never an automatic restart.
 - Not verified: Windows (ConPTY) and macOS were only compiled, not run.
 
+## Unique identifiers (37) — 2026-12-26, to be reviewed
+
+- **Flaw fixed** (present up to 0.4.1): a new host took "highest identifier + 1", so it could get
+  the identifier of the last deleted host. It then inherited its tick in a plugin's Docker access
+  (root on the host), and its password if the host had been deleted while the keychain was locked.
+- New hosts, snippets, actions and passwords get a random identifier between 2^32 and 2^53
+  (`rand`, thread generator). Identifiers are not secrets; randomness only avoids collisions,
+  including between two machines. Existing small identifiers are kept.
+- Deleting a host removes it from the Docker access of every plugin (those plugins restart),
+  closes its Docker connection, and forgets its secrets in memory and in the keychain. Keychain
+  locked: the identifier waits in `settings.toml` (`secrets_to_forget`) and the secret is
+  forgotten at the next unlock, unless the host is back in the list.
+- Limit: a tick inherited **before** this version cannot be told from a chosen one. Check the hosts
+  ticked in the Docker plugin's card once.
+
 ## Folders and inherited settings (22) — 2026-12-15
 
 Code: `crates/core/src/hosts.rs` (`Folder`, `HostStore::resolve`, `first_jump_error`).

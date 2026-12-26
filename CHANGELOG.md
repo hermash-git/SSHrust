@@ -16,6 +16,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versio
 
 - The Docker plugin now lives only in [its own repository](https://github.com/hermash-git/sshrust-docker); the copy in `plugins/docker` is gone.
 
+## [0.4.2] — 2026-12-26
+
+### Security
+
+- A new host could take the identifier of a deleted one, and with it its Docker access in a plugin or its saved password. Identifiers are now random and never reused, and deleting a host removes its Docker access and its secrets (at the next unlock if the keychain is locked). Check once the hosts ticked in the Docker plugin.
+
 ## [0.4.1] — 2026-12-25
 
 ### Added
