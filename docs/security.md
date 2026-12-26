@@ -708,6 +708,17 @@ Code: `crates/core/src/stack_file.rs` (read and write), `crates/app/src/stacks.r
 
 Tests: `stack_file` (in place, conflict, mode, refused files, sudo, password never in a file) and `docker_link::{a_stack_is_read_checked_saved_and_deployed_live, stacks_of_a_tool_in_a_container_are_opened_where_they_really_are}` through the test sshd with a fake `docker` and a fake `sudo`. Not verified: a real Docker, a real sudo, a real Dockhand.
 
+## Images, volumes and networks in the Docker plugin (34) — 2026-12-26, to be reviewed
+
+- **Followed POST** (`docker_stream` with `post`, API 0.5): same permission, same ticked hosts, same check of the path as every Docker request; no body. Cancelling closes the channel. It adds no power: a plugin could already send any POST, only with an answer limited to 512 KiB.
+- **Browsing a volume starts a container on the server**, because Docker has no request to read a volume. It is made by the plugin through the usual requests, only after a click on "Browse": `busybox` or `alpine` already on the server (otherwise the download of `busybox` is offered, never started alone), volume mounted **read only**, no network, read-only root, every capability dropped except `DAC_READ_SEARCH` (read files of any owner), `no-new-privileges`, 32 processes. It is deleted when you close, change tab or host; if SSHRUST is cut, it stops and deletes itself after 10 minutes. Deleting it never deletes a volume.
+- **Two fixed commands** run in it: list a folder, read the first 32 KiB of a regular file. The path is an argument of its own, never pasted in the command (tried with quotes, `$(…)` and spaces through a real busybox); links and pipes are not opened; names with a line break or control characters cannot be opened. The content of a file you open is given to the plugin.
+- **Deletions**: always confirmed, never forced (Docker refuses what is still used), and impossible until the plugin has read which containers use what. Volumes are deleted one by one from the list shown, not by `prune`, whose rule changes between Docker versions. Limit: a volume whose stack was removed by `down` looks unused; the page says so.
+- **Not shown**: values of an image's variables, password in the options of a network share. Build arguments written in the history of an image are shown, as `docker history` does.
+- **Registries**: SSHRUST sends no credentials; the server contacts the registry itself, only when you check or download.
+
+Tests: plugin (78) with recorded answers, `docker_link` for the followed POST (1 MB through the test sshd). Not verified: a real Docker, a real registry.
+
 ## Tailscale status and proposed hosts (29) — 2026-12-24, to be reviewed
 
 - **SSHRUST runs the command, not the plugin:** `tailscale.read` makes SSHRUST run a fixed command, `tailscale status --json`, with no argument coming from the plugin, on THIS computer (Tailscale runs locally; nothing goes through a server). The program is the first `tailscale` found in `PATH`, then the usual Windows and macOS locations (`SSHRUST_TAILSCALE` overrides it for tests). 10 s at most, 8 MiB of output read at most, no console window on Windows.
