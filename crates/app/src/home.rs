@@ -693,9 +693,14 @@ impl App {
                             t!("secret-action"),
                         )
                     }
-                    SecretKind::DockerSudo { .. } => {
-                        (t!("secret-docker-sudo-title"), t!("secret-docker-sudo"))
-                    }
+                    SecretKind::DockerSudo { files, .. } => (
+                        if files {
+                            t!("secret-files-sudo-title")
+                        } else {
+                            t!("secret-docker-sudo-title")
+                        },
+                        t!("secret-docker-sudo"),
+                    ),
                     SecretKind::SessionPassword { tab, password } => {
                         let name = self
                             .tab_passwords(tab)
@@ -719,9 +724,13 @@ impl App {
                 // sudo pour Docker : ce que ça veut dire, et les mots de passe enregistrés de
                 // l'hôte utilisables sans invite.
                 let sudo = match prompt.kind {
-                    SecretKind::DockerSudo { retry } => {
-                        let mut info = column![ui::danger_box(t, t!("secret-docker-sudo-info"))]
-                            .spacing(t.spacing.x(1.0));
+                    SecretKind::DockerSudo { retry, files } => {
+                        let why = if files {
+                            t!("secret-files-sudo-info")
+                        } else {
+                            t!("secret-docker-sudo-info")
+                        };
+                        let mut info = column![ui::danger_box(t, why)].spacing(t.spacing.x(1.0));
                         if retry {
                             info = info.push(
                                 text(t!("secret-docker-sudo-retry"))

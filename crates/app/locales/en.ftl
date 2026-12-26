@@ -848,6 +848,8 @@ secret-session-password = Password to type in the session
 secret-docker-sudo-title = Use sudo for Docker?
 secret-docker-sudo = sudo password
 secret-docker-sudo-info = Docker refuses this user. SSHRUST can run Docker with sudo: the password goes to sudo on the server, never to the plugin, and is kept for this connection only. Root access. Cancel = Docker without sudo.
+secret-files-sudo-title = Use sudo for the files of this stack?
+secret-files-sudo-info = The folder of this stack is reserved to root. SSHRUST can open it with sudo: the password goes to sudo on the server, never to the plugin, and is kept for this connection only. Root access. Cancel = the file stays closed.
 secret-docker-sudo-retry = Password refused by sudo.
 secret-docker-sudo-saved = Use "{ $name }"
 keychain-kind-session-password = password "{ $name }"

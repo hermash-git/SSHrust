@@ -20,6 +20,15 @@ pub const MAX_STACK_FILE: usize = 60 * 1024;
 pub enum FileProblem {
     #[error("permission denied or missing folder")]
     Denied,
+    /// Refused to this user, and `sudo` asks for a password: the caller may ask the user.
+    #[error("permission denied, sudo asks for a password")]
+    SudoPassword,
+    /// Its folder does not exist: often a path INSIDE the container of the tool that made
+    /// the stack.
+    #[error("no such folder on this server")]
+    Missing,
+    #[error("several containers have a file at this path")]
+    Ambiguous,
     #[error("not a regular file")]
     NotAFile,
     #[error("too large (60 KiB at most)")]
@@ -52,6 +61,18 @@ pub enum Written {
     Changed,
 }
 
+/// What is at the path of a stack file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// A file that can be read, through `sudo` if `true`.
+    File(bool),
+    /// Its folder exists, not the file.
+    NoFile,
+    /// Its folder does not exist, or this is not a regular file.
+    Nothing,
+}
+
+const MISSING: u32 = 43;
 const ABSENT: u32 = 44;
 const NOT_A_FILE: u32 = 45;
 const DENIED: u32 = 46;
@@ -64,7 +85,18 @@ const DAMAGED: u32 = 51;
 const MARK: &str = "sshrust-file";
 
 // The scripts hold no quote `'`, backslash nor `!`: they stay one argument in any login shell.
-const READ: &str = r#"f=$1; d=${f%/*}; if [ -e "$f" ]; then :; elif [ -h "$f" ]; then exit 45; elif [ -x "${d:-/}" ]; then exit 44; else exit 46; fi; [ -f "$f" ] || exit 45; [ -r "$f" ] || exit 46; [ "$(wc -c < "$f")" -le "$2" ] || exit 47; exec cat < "$f""#;
+macro_rules! find {
+    () => {
+        r#"f=$1; d=${f%/*}; if [ -e "$f" ]; then :; elif [ -h "$f" ]; then exit 45; elif [ -x "${d:-/}" ]; then exit 44; else a=$d; until [ -z "$a" ] || [ -e "$a" ]; do a=${a%/*}; done; [ "$a" = "$d" ] && exit 46; [ -x "${a:-/}" ] && exit 43; exit 46; fi; [ -f "$f" ] || exit 45; [ -r "$f" ] || exit 46;"#
+    };
+}
+
+const PROBE: &str = concat!(find!(), " exit 0");
+
+const READ: &str = concat!(
+    find!(),
+    r#" [ "$(wc -c < "$f")" -le "$2" ] || exit 47; exec cat < "$f""#
+);
 
 const WRITE: &str = r#"umask 077; trap "" HUP; f=$1; d=${f%/*}; d=${d:-/}; IFS= read -r m; [ "$m" = "$4" ] || exit 49; if [ "$3" = new ]; then [ -e "$f" ] && exit 48; [ -h "$f" ] && exit 45; [ -w "$d" ] && [ -x "$d" ] || exit 46; else [ -f "$f" ] || exit 48; [ -r "$f" ] && [ -w "$f" ] || exit 46; fi; t=$(mktemp) || exit 49; b=$(mktemp) || { rm -f "$t"; exit 49; }; cat > "$t"; [ "$(wc -c < "$t")" -eq "$2" ] || { rm -f "$t" "$b"; exit 49; }; if [ "$3" = new ]; then if cat < "$t" > "$f"; then chown "$(stat -c %u:%g "$d" 2>/dev/null)" "$f" 2>/dev/null; rm -f "$t" "$b"; exit 0; fi; rm -f "$f" "$t" "$b"; exit 49; fi; cat < "$f" > "$b" || { rm -f "$t" "$b"; exit 49; }; if cat < "$t" > "$f"; then rm -f "$t" "$b"; exit 0; fi; rm -f "$t"; if cat < "$b" > "$f"; then rm -f "$b"; exit 49; fi; echo "$b"; exit 51"#;
 
@@ -79,6 +111,7 @@ fn version(bytes: &[u8]) -> String {
 fn problem(out: &CliOutput) -> Option<FileProblem> {
     Some(match out.status {
         Some(0) => return None,
+        Some(MISSING) => FileProblem::Missing,
         Some(NOT_A_FILE) => FileProblem::NotAFile,
         Some(DENIED) => FileProblem::Denied,
         Some(TOO_LARGE) => FileProblem::TooLarge,
@@ -95,15 +128,16 @@ fn problem(out: &CliOutput) -> Option<FileProblem> {
 }
 
 impl Session {
-    /// Runs a script as the user; if the file is refused, again with the `sudo` Docker uses on
-    /// this host, or with a `sudo` that asks no password.
+    /// Runs a script as the user; if the file is refused, again with the `sudo` of the route,
+    /// or with a `sudo` that asks no password ([`FileProblem::SudoPassword`] if it does).
+    /// `true`: `sudo` was used.
     async fn file_script(
         &self,
         route: &DockerRoute,
         script: &str,
         args: &[&str],
         input: &[u8],
-    ) -> Result<CliOutput, DockerError> {
+    ) -> Result<(CliOutput, bool), DockerError> {
         let words: Vec<String> = ["-c", script, "sshrust"]
             .iter()
             .chain(args)
@@ -114,7 +148,7 @@ impl Session {
             .run_command(None, with_sudo(None, "sh", &words), input, max, &mut |_| {})
             .await?;
         if own.status != Some(DENIED) {
-            return Ok(own);
+            return Ok((own, false));
         }
         let sudo = match route {
             DockerRoute::Command(Some(sudo)) => sudo,
@@ -126,10 +160,46 @@ impl Session {
             .await
         {
             // Without `sudo` at all, the shell answers 127 (126: not allowed).
-            Ok(out) if !matches!(out.status, Some(1 | 126 | 127) | None) => Ok(out),
-            Ok(_) | Err(DockerError::SudoPasswordNeeded | DockerError::SudoRefused(_)) => Ok(own),
+            Ok(out) if !matches!(out.status, Some(1 | 126 | 127) | None) => Ok((out, true)),
+            Err(DockerError::SudoPasswordNeeded) => Err(FileProblem::SudoPassword.into()),
+            Ok(_) | Err(DockerError::SudoRefused(_)) => Ok((own, false)),
             Err(e) => Err(e),
         }
+    }
+
+    /// Tries a `sudo` for the stack files (the password, if any, was just typed).
+    pub async fn check_file_sudo(&self, sudo: &Sudo) -> Result<(), DockerError> {
+        let command = with_sudo(Some(sudo), "sh", &["-c".to_owned(), ":".to_owned()]);
+        let out = self
+            .run_command(Some(sudo), command, &[], 4096, &mut |_| {})
+            .await?;
+        match out.status {
+            Some(0) => Ok(()),
+            _ => Err(DockerError::CommandFailed(
+                String::from_utf8_lossy(&out.stderr)
+                    .chars()
+                    .take(300)
+                    .collect(),
+            )),
+        }
+    }
+
+    /// Looks for a stack file without reading it.
+    pub async fn probe_stack_file(
+        &self,
+        route: &DockerRoute,
+        path: &str,
+    ) -> Result<Probe, DockerError> {
+        if !is_compose_file(path) {
+            return Err(DockerError::Invalid("invalid stack file path"));
+        }
+        let (out, sudo) = self.file_script(route, PROBE, &[path], &[]).await?;
+        Ok(match out.status {
+            Some(0) => Probe::File(sudo),
+            Some(ABSENT) => Probe::NoFile,
+            Some(MISSING | NOT_A_FILE) => Probe::Nothing,
+            _ => return Err(FileProblem::Denied.into()),
+        })
     }
 
     /// Reads a stack file; `None` if it does not exist (its folder does).
@@ -142,7 +212,7 @@ impl Session {
             return Err(DockerError::Invalid("invalid stack file path"));
         }
         let max = MAX_STACK_FILE.to_string();
-        let out = self.file_script(route, READ, &[path, &max], &[]).await?;
+        let (out, _) = self.file_script(route, READ, &[path, &max], &[]).await?;
         if out.status == Some(ABSENT) {
             return Ok(None);
         }
@@ -194,7 +264,7 @@ impl Session {
         let mut input = format!("{MARK}\n").into_bytes();
         input.extend_from_slice(content.as_bytes());
         let size = content.len().to_string();
-        let out = self
+        let (out, _) = self
             .file_script(route, WRITE, &[path, &size, mode, MARK], &input)
             .await?;
         if out.status == Some(CHANGED) {
@@ -213,7 +283,7 @@ mod tests {
 
     #[test]
     fn scripts_stay_one_argument_in_any_shell() {
-        for script in [READ, WRITE] {
+        for script in [PROBE, READ, WRITE] {
             assert!(!script.contains(['\'', '\\', '!', '\n']), "{script}");
         }
         assert_eq!(

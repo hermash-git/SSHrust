@@ -155,6 +155,9 @@ pub enum Event {
         content: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<String>,
+        /// Présent si `file` est un chemin vu dans un conteneur : le vrai fichier.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<StackPlace>,
     },
     /// Fichier écrit par [`Request::StackWrite`] (API 0.5), avec sa nouvelle empreinte.
     StackSaved {
@@ -176,6 +179,16 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+}
+
+/// Emplacement réel d'un fichier de stack (API 0.5). Un outil qui tourne dans un conteneur
+/// donne à Docker des chemins de CE conteneur : SSHRUST les traduit par ses montages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackPlace {
+    /// Chemin sur le serveur.
+    pub path: String,
+    /// Conteneur de l'outil.
+    pub container: String,
 }
 
 /// Geste dans la page : `id` est celui donné à l'élément dans la [`View`].

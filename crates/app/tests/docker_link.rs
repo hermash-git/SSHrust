@@ -40,7 +40,10 @@ fn chunk(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Faux démon : `/version`, et un flux de journaux sans fin dont un « é » est coupé entre
+/// Conteneurs donnés par le faux démon (montages).
+static CONTAINERS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Faux démon : `/version`, la liste [`CONTAINERS`], un volume, et un flux de journaux sans fin dont un « é » est coupé entre
 /// deux morceaux.
 async fn serve(mut conn: UnixStream) {
     let mut head = Vec::new();
@@ -56,14 +59,23 @@ async fn serve(mut conn: UnixStream) {
         .next()
         .unwrap_or_default()
         .to_owned();
-    if line.starts_with("GET /version ") {
-        let body = br#"{"Version":"27.0.0","ApiVersion":"1.46"}"#;
+    let known = if line.starts_with("GET /version ") {
+        Some(r#"{"Version":"27.0.0","ApiVersion":"1.46"}"#.to_owned())
+    } else if line.starts_with("GET /containers/json?all=1 ") {
+        Some(CONTAINERS.lock().unwrap().clone())
+    } else if line.starts_with("GET /volumes/vault_data ") {
+        let folder = std::env::temp_dir().join(format!("sshrust-vault-{}", std::process::id()));
+        Some(serde_json::json!({ "Mountpoint": folder }).to_string())
+    } else {
+        None
+    };
+    if let Some(body) = known {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
             body.len()
         );
         let _ = conn.write_all(head.as_bytes()).await;
-        let _ = conn.write_all(body).await;
+        let _ = conn.write_all(body.as_bytes()).await;
     } else if line.starts_with("GET /containers/abc/logs?") {
         let head =
             "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n";
@@ -268,14 +280,20 @@ async fn plugins_reach_docker_through_the_link_task() {
     commands.send(version("s")).unwrap();
     assert!(matches!(
         next(&mut events).await,
-        DockerEvent::NeedSudo { retry: false }
+        DockerEvent::NeedSudo {
+            retry: false,
+            files: false
+        }
     ));
     let answer = |p: &str| DockerCommand::Sudo(SudoAnswer(Some(Zeroizing::new(p.into()))));
     assert!(!format!("{:?}", answer("sshrust-test")).contains("sshrust-test"));
     commands.send(answer("wrong")).unwrap();
     assert!(matches!(
         next(&mut events).await,
-        DockerEvent::NeedSudo { retry: true }
+        DockerEvent::NeedSudo {
+            retry: true,
+            files: false
+        }
     ));
     commands.send(answer("sshrust-test")).unwrap();
     assert!(matches!(
@@ -299,7 +317,10 @@ async fn plugins_reach_docker_through_the_link_task() {
     commands.send(version("n")).unwrap();
     assert!(matches!(
         next(&mut events).await,
-        DockerEvent::NeedSudo { retry: false }
+        DockerEvent::NeedSudo {
+            retry: false,
+            files: false
+        }
     ));
     commands
         .send(DockerCommand::Sudo(SudoAnswer(None)))
@@ -444,7 +465,10 @@ async fn compose_arguments_are_quoted_and_the_shell_tab_runs_docker_exec() {
         .unwrap();
     assert!(matches!(
         next(&mut events).await,
-        DockerEvent::NeedSudo { retry: false }
+        DockerEvent::NeedSudo {
+            retry: false,
+            files: false
+        }
     ));
     commands
         .send(DockerCommand::Sudo(SudoAnswer(Some(Zeroizing::new(
@@ -705,5 +729,207 @@ impl Drop for FakeDocker {
         let _ = std::fs::remove_file(self.0.join("fakedocker.target"));
         let _ = std::fs::remove_file(self.0.join("fakedocker.mode"));
         let _ = std::fs::remove_file(self.0.join("fakecompose.json"));
+    }
+}
+
+/// Stacks créées par un outil dans un conteneur : `compose ls` donne le chemin vu dans ce
+/// conteneur. Lues, écrites et déployées à leur vrai emplacement, par sudo s'il le faut.
+#[tokio::test]
+#[ignore = "nécessite le serveur SSH de test, son faux docker et son faux sudo"]
+async fn stacks_of_a_tool_in_a_container_are_opened_where_they_really_are() {
+    use std::os::unix::fs::PermissionsExt;
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("sshrust-place-{pid}"));
+    let volume = std::env::temp_dir().join(format!("sshrust-vault-{pid}"));
+    for old in [&dir, &volume] {
+        let _ = std::fs::remove_dir_all(old);
+    }
+    let real = dir.join("host/stacks/Pi/cloudflare");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::create_dir_all(volume.join("safe")).unwrap();
+    let compose = real.join("compose.yaml");
+    std::fs::write(&compose, "services: {}\n").unwrap();
+    let locked = volume.join("safe/compose.yaml");
+    std::fs::write(&locked, "services: { safe: {} }\n").unwrap();
+    std::fs::set_permissions(&locked, PermissionsExt::from_mode(0o000)).unwrap();
+
+    let socket = dir.join("docker.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    tokio::spawn(async move {
+        while let Ok((conn, _)) = listener.accept().await {
+            tokio::spawn(serve(conn));
+        }
+    });
+    *CONTAINERS.lock().unwrap() = serde_json::json!([
+        { "Names": ["/dockhand"], "State": "running", "Mounts": [
+            { "Type": "bind", "Source": dir.join("host"), "Destination": "/app/data" },
+            { "Type": "volume", "Name": "vault_data", "Source": "", "Destination": "/vault" },
+        ]},
+    ])
+    .to_string();
+    let run = std::path::PathBuf::from(std::env::var("HOME").unwrap()).join("sshtest/run");
+    let _fake = FakeDocker(run.clone());
+    let list = serde_json::json!([
+        { "Name": "cloudflare", "Status": "running(1)", "ConfigFiles": "/app/data/stacks/Pi/cloudflare/compose.yaml" },
+        { "Name": "safe", "Status": "running(1)", "ConfigFiles": "/vault/safe/compose.yaml" },
+        { "Name": "far", "Status": "running(1)", "ConfigFiles": "/elsewhere/far/compose.yaml" },
+    ]);
+    std::fs::write(run.join("fakecompose.json"), list.to_string()).unwrap();
+    let unlock = run.join("fakesudo.unlock");
+    std::fs::write(&unlock, locked.to_str().unwrap()).unwrap();
+
+    let connection = Connection {
+        host_id: 9,
+        target: target(),
+        auth: HostAuth::Password,
+        jumps: Vec::new(),
+        log: None,
+        protocol: Protocol::Ssh,
+        serial: None,
+        exec: None,
+        local: None,
+    };
+    let secret = SecretSlot::new(Some(Zeroizing::new("sshrust-test".into())));
+    let data = (9, connection, secret, socket.to_string_lossy().into_owned());
+    let mut events = Box::pin(docker_link::stream(&data));
+    let DockerEvent::Ready(commands) = next(&mut events).await else {
+        panic!("Ready attendu")
+    };
+    assert!(matches!(next(&mut events).await, DockerEvent::Route { .. }));
+    let owner = (0, 1);
+    let read = |project: &str, file: &str| DockerCommand::StackRead {
+        owner,
+        id: "read".into(),
+        project: project.into(),
+        file: file.into(),
+    };
+    let run_compose = |project: &str, file: &str, action| DockerCommand::Compose {
+        owner,
+        id: "compose".into(),
+        action,
+        project: Some(project.into()),
+        files: vec![file.into()],
+        options: Vec::new(),
+        live: false,
+        draft: None,
+    };
+    let last_call = || {
+        let log = std::fs::read_to_string(run.join("fakedocker-calls.log")).unwrap();
+        log.lines().last().unwrap().to_owned()
+    };
+
+    // Dossier monté : le vrai fichier, et le conteneur d'où vient le chemin.
+    let file = "/app/data/stacks/Pi/cloudflare/compose.yaml";
+    commands.send(read("cloudflare", file)).unwrap();
+    let DockerEvent::StackFile {
+        found: Some((content, version)),
+        place,
+        ..
+    } = next(&mut events).await
+    else {
+        panic!("fichier attendu")
+    };
+    assert_eq!(content, "services: {}\n");
+    assert_eq!(place.path, compose.to_str().unwrap());
+    assert_eq!(place.container.as_deref(), Some("dockhand"));
+    let env = "/app/data/stacks/Pi/cloudflare/.env";
+    commands.send(read("cloudflare", env)).unwrap();
+    match next(&mut events).await {
+        DockerEvent::StackFile {
+            found: None, place, ..
+        } => assert_eq!(place.path, real.join(".env").to_str().unwrap()),
+        other => panic!("pas de .env attendu : {other:?}"),
+    }
+    commands
+        .send(DockerCommand::StackWrite {
+            owner,
+            id: "write".into(),
+            project: "cloudflare".into(),
+            file: file.into(),
+            content: "services: { web: {} }\n".into(),
+            version: Some(version),
+        })
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::StackSaved {
+            version: Some(_),
+            ..
+        }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(&compose).unwrap(),
+        "services: { web: {} }\n"
+    );
+    commands
+        .send(run_compose("cloudflare", file, ComposeAction::Up))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Output {
+            status: Some(0),
+            ..
+        }
+    ));
+    let call = last_call();
+    assert!(call.contains(compose.to_str().unwrap()), "{call}");
+    assert!(!call.contains("/app/data"), "{call}");
+
+    // Volume réservé à root : SSHRUST demande sudo, refuse un mauvais mot de passe, puis lit
+    // et lance compose par sudo sans redemander.
+    let safe = "/vault/safe/compose.yaml";
+    let answer = |p: &str| DockerCommand::Sudo(SudoAnswer(Some(Zeroizing::new(p.into()))));
+    commands.send(read("safe", safe)).unwrap();
+    for (retry, password) in [(false, "mauvais"), (true, "sshrust-test")] {
+        match next(&mut events).await {
+            DockerEvent::NeedSudo { retry: r, files } => assert_eq!((r, files), (retry, true)),
+            other => panic!("question sudo attendue : {other:?}"),
+        }
+        commands.send(answer(password)).unwrap();
+    }
+    match next(&mut events).await {
+        DockerEvent::StackFile {
+            found: Some((content, _)),
+            place,
+            ..
+        } => {
+            assert_eq!(content, "services: { safe: {} }\n");
+            assert!(place.sudo);
+        }
+        other => panic!("fichier attendu : {other:?}"),
+    }
+    commands
+        .send(run_compose("safe", safe, ComposeAction::Config))
+        .unwrap();
+    match next(&mut events).await {
+        DockerEvent::Output { status, stderr, .. } => assert_eq!(status, Some(0), "{stderr}"),
+        other => panic!("vérification attendue : {other:?}"),
+    }
+
+    // Outil sur une autre machine : dit clairement, et l'arrêt marche par le nom.
+    let far = "/elsewhere/far/compose.yaml";
+    for command in [read("far", far), run_compose("far", far, ComposeAction::Up)] {
+        commands.send(command).unwrap();
+        match next(&mut events).await {
+            DockerEvent::End { error: Some(e), .. } => {
+                assert!(e.contains("no such folder on this server"), "{e}");
+            }
+            other => panic!("refus attendu : {other:?}"),
+        }
+    }
+    commands
+        .send(run_compose("far", far, ComposeAction::Down))
+        .unwrap();
+    assert!(matches!(
+        next(&mut events).await,
+        DockerEvent::Output {
+            status: Some(0),
+            ..
+        }
+    ));
+    assert_eq!(last_call(), r#"["compose","-p","far","down"]"#);
+    let _ = std::fs::remove_file(&unlock);
+    for old in [&dir, &volume] {
+        let _ = std::fs::remove_dir_all(old);
     }
 }

@@ -26,7 +26,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::session::{self, Connection, SecretSlot};
-use crate::stacks::{self, Stacks};
+use crate::stacks::{self, Place, Stacks};
 
 /// Lancement de plugin qui a fait la demande : (entrée, numéro de lancement).
 pub type Owner = (usize, u64);
@@ -45,7 +45,7 @@ pub const MAX_STREAMS: usize = 4;
 pub const MAX_SUDO_TRIES: usize = 3;
 /// Sans réponse à la question sudo (fenêtre fermée par le verrouillage…), Docker est utilisé
 /// sans sudo.
-const SUDO_WAIT: Duration = Duration::from_secs(5 * 60);
+pub const SUDO_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Réponse de l'utilisateur à la question sudo : `None` = sans sudo.
 #[derive(Clone, PartialEq, Eq)]
@@ -153,9 +153,11 @@ impl DockerCommand {
 pub enum DockerEvent {
     Ready(UnboundedSender<DockerCommand>),
     /// Le démon refuse l'utilisateur et sudo demande un mot de passe : SSHRUST pose la
-    /// question (`retry` = le mot de passe précédent a été refusé).
+    /// question (`retry` = le mot de passe précédent a été refusé). `files` : c'est un fichier
+    /// de stack qui est refusé, pas Docker.
     NeedSudo {
         retry: bool,
+        files: bool,
     },
     /// Chemin choisi (affiché à l'utilisateur) : `true` = par sudo.
     Route {
@@ -187,6 +189,7 @@ pub enum DockerEvent {
         id: String,
         file: String,
         found: Option<(String, String)>,
+        place: Place,
     },
     /// Fichier de stack écrit (nouvelle empreinte), ou changé entre-temps (`None` : rien
     /// n'a été écrit).
@@ -257,7 +260,8 @@ async fn run(
     let _ = output.send((host_id, DockerEvent::Route { sudo })).await;
     let route = Arc::new(route);
     // Fichiers des stacks déjà données par `compose ls` pendant cette connexion.
-    let stacks = Arc::new(Stacks::default());
+    let (answers, asked) = unbounded_channel();
+    let stacks = Arc::new(Stacks::new(asked));
     let (results, mut done) = unbounded_channel::<DockerEvent>();
     let mut running: HashMap<(Owner, String), (bool, JoinHandle<()>)> = HashMap::new();
     let mut probe = tokio::time::interval(Duration::from_secs(15));
@@ -273,8 +277,10 @@ async fn run(
                 let Some(order) = order else { break };
                 let key = (order.owner(), order.id().to_owned());
                 match order {
-                    // Plus de question après le choix du chemin.
-                    DockerCommand::Sudo(_) => {}
+                    // Après le choix du chemin, la question vient d'un fichier de stack.
+                    DockerCommand::Sudo(answer) => {
+                        let _ = answers.send(answer);
+                    }
                     DockerCommand::Cancel { owner, id } => {
                         if let Some((_, task)) = running.remove(&key) {
                             task.abort();
@@ -392,7 +398,10 @@ async fn resolve_route(
         Err(_) => return Some(command),
     }
     for attempt in 0..MAX_SUDO_TRIES {
-        let ask = DockerEvent::NeedSudo { retry: attempt > 0 };
+        let ask = DockerEvent::NeedSudo {
+            retry: attempt > 0,
+            files: false,
+        };
         let _ = output.send((host_id, ask)).await;
         let answer = loop {
             let order = match tokio::time::timeout(SUDO_WAIT, orders.recv()).await {
@@ -486,15 +495,30 @@ async fn execute(
             live,
             draft,
         } => {
-            let file = draft.as_ref().map(|(file, _)| file.as_str());
-            let args = docker_cli::compose_args(action, project.as_deref(), &files, &options, file);
+            // Les arguments sont vérifiés d'abord tels que le plugin les donne.
+            let args = async {
+                let file = draft.as_ref().map(|(file, _)| file.as_str());
+                let project = project.as_deref();
+                let args = docker_cli::compose_args(action, project, &files, &options, file)?;
+                let Some(name) = project else {
+                    return Ok((args, DockerRoute::clone(&route)));
+                };
+                let (real, route) = stacks::compose_files(
+                    &session, &route, &stacks, action, name, &files, &results,
+                )
+                .await?;
+                let file = files.iter().position(|f| Some(f.as_str()) == file);
+                let file = file.and_then(|i| real.get(i)).map(String::as_str);
+                let args = docker_cli::compose_args(action, project, &real, &options, file)?;
+                Ok((args, route))
+            };
             let input = draft.as_ref().map_or("", |(_, text)| text.as_str());
-            let result = match args {
-                Ok(args) if live => {
+            let result = match args.await {
+                Ok((args, route)) if live => {
                     let batch = Batch::new(owner, &id, &results);
                     compose_live(&session, &route, &args, input, batch).await
                 }
-                Ok(args) => {
+                Ok((args, route)) => {
                     session
                         .docker_cli_with(&route, &args, input.as_bytes(), MAX_REPLY, &mut |_| {})
                         .await
@@ -531,14 +555,23 @@ async fn execute(
         } => {
             let read = async {
                 stacks::allow(&session, &route, &stacks, &project, &file).await?;
-                session.read_stack_file(&route, &file).await
+                let ask = Some(&results);
+                let place = stacks.place(&session, &route, &project, &file, ask).await?;
+                let files = stacks.route(&route).await;
+                let found = session.read_stack_file(&files, &place.path).await?;
+                Ok::<_, DockerError>((found, place))
             };
-            let event = match read.await {
-                Ok(found) => DockerEvent::StackFile {
+            let read = read.await;
+            if read.is_err() {
+                stacks.forget(&project, &file);
+            }
+            let event = match read {
+                Ok((found, place)) => DockerEvent::StackFile {
                     owner,
                     id,
                     file,
                     found: found.map(|f| (f.content, f.version)),
+                    place,
                 },
                 Err(e) => failed(owner, id, &e),
             };
@@ -554,8 +587,11 @@ async fn execute(
         } => {
             let write = async {
                 stacks::allow(&session, &route, &stacks, &project, &file).await?;
+                let ask = Some(&results);
+                let place = stacks.place(&session, &route, &project, &file, ask).await?;
+                let files = stacks.route(&route).await;
                 session
-                    .write_stack_file(&route, &file, &content, version.as_deref())
+                    .write_stack_file(&files, &place.path, &content, version.as_deref())
                     .await
             };
             let event = match write.await {

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use iced::Task;
 use sshrust_core::Host;
 use sshrust_core::docker_cli::{self, UpOption};
-use sshrust_plugin::api::{ComposeAction, ComposeOption, Event, Request};
+use sshrust_plugin::api::{ComposeAction, ComposeOption, Event, Request, StackPlace};
 use tokio::sync::mpsc::UnboundedSender;
 
 use sshrust_core::Zeroizing;
@@ -289,7 +289,9 @@ impl App {
                 }
                 link.commands = Some(commands);
             }
-            DockerEvent::NeedSudo { retry } => self.docker_need_sudo(host_id, retry),
+            DockerEvent::NeedSudo { retry, files } => {
+                self.docker_need_sudo(host_id, retry, files);
+            }
             DockerEvent::Route { sudo } => {
                 if let Some(link) = self.docker.links.get_mut(&host_id) {
                     link.sudo = Some(sudo);
@@ -327,6 +329,7 @@ impl App {
                 id,
                 file,
                 found,
+                place,
             } => {
                 self.docker_done(host_id, owner, &id);
                 let (content, version) = found.unzip();
@@ -335,6 +338,10 @@ impl App {
                     file,
                     content,
                     version,
+                    place: place.container.map(|container| StackPlace {
+                        path: place.path,
+                        container,
+                    }),
                 };
                 self.docker_to_plugin(owner, event);
             }
@@ -376,9 +383,9 @@ impl App {
         }
     }
 
-    /// Docker refuse l'utilisateur : SSHRUST demande s'il faut sudo (mot de passe mémorisé
+    /// Docker (ou un fichier de stack : `files`) refuse l'utilisateur : SSHRUST demande s'il faut sudo (mot de passe mémorisé
     /// pour cette session de SSHRUST : réutilisé sans question, sauf s'il vient d'être refusé).
-    fn docker_need_sudo(&mut self, host_id: u64, retry: bool) {
+    fn docker_need_sudo(&mut self, host_id: u64, retry: bool, files: bool) {
         if retry {
             self.remembered_sudo.remove(&host_id);
         } else if let Some(secret) = self.remembered_sudo.get(&host_id).cloned() {
@@ -393,7 +400,7 @@ impl App {
         }
         self.modal = Some(Modal::Secret(SecretPrompt {
             host_id,
-            kind: SecretKind::DockerSudo { retry },
+            kind: SecretKind::DockerSudo { retry, files },
             value: Zeroizing::new(String::new()),
             remember: false,
             save_to_vault: false,
@@ -571,12 +578,21 @@ mod tests {
         app.docker.links.insert(7, link);
 
         // Fenêtre de SSHRUST : Annuler = sans sudo.
-        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        app.on_docker_event(
+            7,
+            DockerEvent::NeedSudo {
+                retry: false,
+                files: false,
+            },
+        );
         assert!(matches!(
             &app.modal,
             Some(Modal::Secret(SecretPrompt {
                 host_id: 7,
-                kind: SecretKind::DockerSudo { retry: false },
+                kind: SecretKind::DockerSudo {
+                    retry: false,
+                    files: false
+                },
                 save_to_vault: false,
                 ..
             }))
@@ -586,20 +602,41 @@ mod tests {
         assert_eq!(answer(&mut rx), Some(String::new()));
 
         // Mot de passe tapé et mémorisé : envoyé à la connexion, réutilisé sans question.
-        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        app.on_docker_event(
+            7,
+            DockerEvent::NeedSudo {
+                retry: false,
+                files: false,
+            },
+        );
         let _ = app.update(Message::SecretInput("pw".into()));
         let _ = app.update(Message::SecretRemember(true));
         let _ = app.update(Message::SecretSubmit);
         assert_eq!(answer(&mut rx), Some("pw".into()));
-        app.on_docker_event(7, DockerEvent::NeedSudo { retry: false });
+        app.on_docker_event(
+            7,
+            DockerEvent::NeedSudo {
+                retry: false,
+                files: false,
+            },
+        );
         assert!(app.modal.is_none(), "mémorisé : pas de question");
         assert_eq!(answer(&mut rx), Some("pw".into()));
         // Refusé par sudo : oublié et redemandé.
-        app.on_docker_event(7, DockerEvent::NeedSudo { retry: true });
+        app.on_docker_event(
+            7,
+            DockerEvent::NeedSudo {
+                retry: true,
+                files: false,
+            },
+        );
         assert!(matches!(
             &app.modal,
             Some(Modal::Secret(SecretPrompt {
-                kind: SecretKind::DockerSudo { retry: true },
+                kind: SecretKind::DockerSudo {
+                    retry: true,
+                    files: false
+                },
                 ..
             }))
         ));

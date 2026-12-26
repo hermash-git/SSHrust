@@ -10,7 +10,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use sshrust_core::docker::{DockerError, DockerRoute, Sudo};
-use sshrust_core::stack_file::{FileProblem, MAX_STACK_FILE, Written};
+use sshrust_core::stack_file::{FileProblem, MAX_STACK_FILE, Probe, Written};
 use sshrust_core::{Auth, HostKeyPolicy, Session, Target, Zeroizing};
 
 async fn session() -> Session {
@@ -161,7 +161,25 @@ async fn an_env_file_is_created_private_and_bad_files_are_refused() {
     assert_eq!(read("binary.yml").await, FileProblem::NotText);
     assert_eq!(read("folder.yml").await, FileProblem::NotAFile);
     assert_eq!(read("dead.yml").await, FileProblem::NotAFile);
-    assert_eq!(read("missing/compose.yml").await, FileProblem::Denied);
+    assert_eq!(read("missing/compose.yml").await, FileProblem::Missing);
+    // A folder this user cannot enter may hide the file: refused, not missing.
+    let hidden = dir.join("hidden");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::set_permissions(&hidden, PermissionsExt::from_mode(0o000)).unwrap();
+    for name in ["hidden/compose.yml", "hidden/deep/compose.yml"] {
+        assert_eq!(read(name).await, FileProblem::SudoPassword, "{name}");
+    }
+    std::fs::set_permissions(&hidden, PermissionsExt::from_mode(0o700)).unwrap();
+    let probe = async |name: &str| {
+        let path = dir.join(name);
+        session
+            .probe_stack_file(&socket(), path.to_str().unwrap())
+            .await
+            .unwrap()
+    };
+    assert_eq!(probe("latin.yml").await, Probe::File(false));
+    assert_eq!(probe("other.yml").await, Probe::NoFile);
+    assert_eq!(probe("missing/compose.yml").await, Probe::Nothing);
     let big = session
         .write_stack_file(&socket(), path, &"x".repeat(MAX_STACK_FILE + 1), None)
         .await;
@@ -190,9 +208,20 @@ async fn a_refused_file_goes_through_the_sudo_of_docker_and_its_password_stays_o
         .read_stack_file(&DockerRoute::Command(None), path)
         .await;
     assert!(
-        matches!(refused, Err(DockerError::File(FileProblem::Denied))),
+        matches!(refused, Err(DockerError::File(FileProblem::SudoPassword))),
         "{refused:?}"
     );
+    assert_eq!(
+        session.probe_stack_file(&sudo, path).await.unwrap(),
+        Probe::File(true)
+    );
+    let wrong = Sudo::Password(Zeroizing::new("wrong".into()));
+    assert!(matches!(
+        session.check_file_sudo(&wrong).await,
+        Err(DockerError::SudoRefused(_))
+    ));
+    let right = Sudo::Password(Zeroizing::new("sshrust-test".into()));
+    session.check_file_sudo(&right).await.unwrap();
     let read = session.read_stack_file(&sudo, path).await.unwrap().unwrap();
     assert_eq!(read.content, "services: {}\n");
     let saved = session

@@ -50,9 +50,11 @@ pub enum SecretKind {
         password: u64,
     },
     /// Mot de passe sudo pour la connexion Docker de l'hôte (étape 28c) : donné à `sudo`
-    /// sur le serveur, jamais au plugin. `retry` = le précédent a été refusé.
+    /// sur le serveur, jamais au plugin. `retry` = le précédent a été refusé ; `files` = pour
+    /// ouvrir les fichiers d'une stack (étape 33), pas pour Docker.
     DockerSudo {
         retry: bool,
+        files: bool,
     },
 }
 
