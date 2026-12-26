@@ -31,7 +31,16 @@ jobs:
         run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Les tests Docker sont marqués #[ignore] : ils ne tournent qu'en local.
-      - run: cargo test --workspace
+      # En cas d'échec, les tests en cause sont repris en annotation : elle se lit sans être
+      # administrateur du dépôt, contrairement au journal.
+      - name: Tests
+        shell: bash
+        run: |
+          cargo test --workspace --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/tests.log" || {
+            grep -aE -A3 'FAILED$|panicked at|^error|signal:' "$RUNNER_TEMP/tests.log" | grep -av '\.\.\. ok$' | head -40 | tr '\n' '~' | sed 's/%/%25/g; s/~/%0A/g; s/^/::error title=Tests::/'
+            echo
+            exit 1
+          }
       # Plugin d'exemple et modèle de plugin compilés en WebAssembly puis lancés dans le bac à sable (Linux suffit :
       # le moteur est le même partout).
       - name: Plugin d'exemple (WebAssembly)
